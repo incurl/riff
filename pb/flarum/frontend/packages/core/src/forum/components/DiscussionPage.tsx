@@ -15,7 +15,7 @@ import { ApiResponseSingle } from '../../common/Store';
 import PageStructure from './PageStructure';
 import Placeholder from '../../common/components/Placeholder';
 import RequestError from '../../common/utils/RequestError';
-import { registerLiveRefresh } from '../utils/liveRefresh';
+import { discussionChannel, type PresenceUser, type RealtimeEvent } from '../utils/realtimeClient';
 
 export interface IDiscussionPageAttrs extends IPageAttrs {
   id: string;
@@ -66,9 +66,24 @@ export default class DiscussionPage<CustomAttrs extends IDiscussionPageAttrs = I
   protected useBrowserScrollRestoration = true;
 
   /**
-   * Drops this page's live-refresh registration.
+   * Drops this page's realtime subscriptions.
    */
-  protected unregisterLiveRefresh: (() => void) | null = null;
+  protected unregisterRealtime: (() => void) | null = null;
+  protected unregisterPresence: (() => void) | null = null;
+
+  /**
+   * The channel this page is subscribed to, so a navigation from one
+   * discussion to another re-subscribes exactly once.
+   */
+  protected subscribedChannel: string | null = null;
+
+  /**
+   * The accounts currently viewing this discussion.
+   *
+   * It is pushed by the realtime presence channel, never fetched: the hero
+   * renders it, and the presence handler redraws when it changes.
+   */
+  viewers: PresenceUser[] = [];
 
   oninit(vnode: Mithril.Vnode<CustomAttrs, this>) {
     super.oninit(vnode);
@@ -93,14 +108,26 @@ export default class DiscussionPage<CustomAttrs extends IDiscussionPageAttrs = I
   oncreate(vnode: Mithril.VnodeDOM<CustomAttrs, this>) {
     super.oncreate(vnode);
 
-    this.unregisterLiveRefresh = registerLiveRefresh(() => this.catchUp());
+    this.syncRealtime();
+  }
+
+  onupdate(vnode: Mithril.VnodeDOM<CustomAttrs, this>) {
+    super.onupdate(vnode);
+
+    // The discussion arrives asynchronously (and changes when the reader
+    // navigates from one discussion to the next), so the subscription is
+    // reconciled here rather than in `oncreate`.
+    this.syncRealtime();
   }
 
   onremove(vnode: Mithril.VnodeDOM<CustomAttrs, this>) {
     super.onremove(vnode);
 
-    this.unregisterLiveRefresh?.();
-    this.unregisterLiveRefresh = null;
+    this.unregisterRealtime?.();
+    this.unregisterPresence?.();
+    this.unregisterRealtime = null;
+    this.unregisterPresence = null;
+    this.subscribedChannel = null;
 
     // If we are indeed navigating away from this discussion, then disable the
     // discussion list pane. Also, if we're composing a reply to this
@@ -171,6 +198,77 @@ export default class DiscussionPage<CustomAttrs extends IDiscussionPageAttrs = I
    */
   hero(): Mithril.Children {
     return <DiscussionHero discussion={this.discussion} />;
+  }
+
+  /**
+   * Reconciles this page's realtime subscription with the discussion it is
+   * showing.
+   *
+   * The discussion is loaded asynchronously, so this runs on every update and
+   * subscribes the first time an id is known. Navigating from one discussion to
+   * another drops the old channel and subscribes the new one — a page that kept
+   * both subscriptions would hold a channel for a discussion the reader has
+   * left.
+   */
+  protected syncRealtime(): void {
+    const discussion = this.discussion;
+    if (!discussion) return;
+
+    const id = discussion.id();
+    if (!id) return;
+
+    const channel = discussionChannel(id);
+    if (channel === this.subscribedChannel) return;
+
+    this.unregisterRealtime?.();
+    this.unregisterPresence?.();
+    this.subscribedChannel = channel;
+
+    this.unregisterRealtime = app.realtime.subscribe(channel, (event: RealtimeEvent) => this.onRealtimeEvent(event));
+    this.unregisterPresence = app.realtime.onPresence(channel, (users: PresenceUser[]) => {
+      this.viewers = users;
+      m.redraw();
+    });
+  }
+
+  /**
+   * Reacts to a pushed event.
+   *
+   * The page does not trust the payload as a replacement for its own state: it
+   * re-reads the discussion and fetches only the posts it does not hold. That
+   * keeps the visible window, the scroll position and the reader's place
+   * intact, and it means a missed event is self-healing rather than a
+   * permanently stale page.
+   */
+  protected onRealtimeEvent(event: RealtimeEvent): void {
+    switch (event.type) {
+      case 'post.created':
+      case 'post.deleted':
+        // A reply is the case the page was written for: append the new posts
+        // when the reader is at the end, and leave a reader scrolled up where
+        // they are.
+        this.catchUp();
+        return;
+
+      case 'post.updated':
+        // An edit can be a body change or a hide; both are answered by
+        // re-reading the discussion and the window.
+        app.store.find('discussions', this.discussion?.id() as string).then(
+          () => this.catchUp(),
+          () => {}
+        );
+        return;
+
+      case 'discussion.updated':
+        // Renamed, locked, stickied or hidden. The hero and the controls read
+        // the discussion model, so re-reading it is enough.
+        app.store.find('discussions', this.discussion?.id() as string).catch(() => {});
+        m.redraw();
+        return;
+
+      default:
+        return;
+    }
   }
 
   /**

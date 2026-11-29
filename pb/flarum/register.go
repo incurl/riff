@@ -126,6 +126,10 @@ type Module struct {
 	api *api.Server
 	// assets are the built frontend bundles.
 	assets *frontend.Assets
+	// realtime is the forum's Centrifuge node: the live feed's transport.
+	// It is created with the rest of the services and started in `mount`,
+	// which is the point at which the app is serving.
+	realtime *realtimeHub
 }
 
 // Register mounts the forum on a PocketBase app.
@@ -159,10 +163,22 @@ func Register(app core.App, opts Options) error {
 			return err
 		}
 		module.mount(e.Router)
-		return e.Next()
-	})
+		module.realtime.start()
 
-	app.OnTerminate().BindFunc(func(e *core.TerminateEvent) error {
+		// The teardown is bound here rather than in Register: it needs the
+		// module, which only exists once the app serves. Both hooks are bound
+		// because a test triggers `OnBootstrapClear` and never `OnTerminate`
+		// (see AGENTS.md's teardown notes) — binding only the latter leaves
+		// the node's goroutines running after the app is gone.
+		app.OnBootstrapClear().BindFunc(func(ev *core.BootstrapEvent) error {
+			module.realtime.stop()
+			return ev.Next()
+		})
+		app.OnTerminate().BindFunc(func(ev *core.TerminateEvent) error {
+			module.realtime.stop()
+			return ev.Next()
+		})
+
 		return e.Next()
 	})
 
@@ -274,6 +290,11 @@ func newModule(app core.App, opts Options) (*Module, error) {
 
 	manager := plugin.NewManager(CoreVersion, bus, container, logger, registry)
 
+	realtime, err := newRealtimeHub(app, opts.BasePath, repo, permissions, sessions, logger)
+	if err != nil {
+		return nil, err
+	}
+
 	module := &Module{
 		app:         app,
 		opts:        opts,
@@ -287,6 +308,7 @@ func newModule(app core.App, opts Options) (*Module, error) {
 		plugins:     manager,
 		api:         apiServer,
 		assets:      assets,
+		realtime:    realtime,
 	}
 
 	// The core services are bound first, so a plugin's binding (which

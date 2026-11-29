@@ -32,6 +32,7 @@ import Notices from './components/Notices';
 import Footer from './components/Footer';
 import SearchManager from '../common/SearchManager';
 import homepageAddress from './utils/homepageAddress';
+import RealtimeClient, { realtimeUrl, userChannel } from './utils/realtimeClient';
 
 export interface ForumApplicationData extends ApplicationData {}
 
@@ -87,6 +88,53 @@ export default class ForumApplication extends Application {
 
   data!: ForumApplicationData;
 
+  /**
+   * The realtime client, created on first use.
+   *
+   * It is lazy because the URL depends on the forum's mount path, which is
+   * only known once the boot payload has been read; a field initialiser would
+   * run before that.
+   */
+  protected realtimeClient: RealtimeClient | null = null;
+
+  /**
+   * The forum's live connection.
+   *
+   * A page subscribes to its channel and receives the events the server
+   * publishes on it — there is no polling anywhere in the application.
+   */
+  get realtime(): RealtimeClient {
+    if (!this.realtimeClient) {
+      this.realtimeClient = new RealtimeClient({
+        url: realtimeUrl(this.forum.attribute<string>('basePath') || ''),
+      });
+    }
+
+    return this.realtimeClient;
+  }
+
+  /** Drops the notification-badge subscription. */
+  protected unregisterNotifications: (() => void) | null = null;
+
+  /**
+   * Subscribes the signed-in account's badge to its own channel.
+   *
+   * A guest has no channel and no badge, so there is nothing to subscribe to.
+   */
+  protected subscribeToNotifications(): void {
+    const user = this.session.user;
+    const id = user?.id();
+    if (!user || !id) return;
+
+    this.unregisterNotifications?.();
+    this.unregisterNotifications = this.realtime.subscribe(userChannel(id), (event) => {
+      if (event.type !== 'notification.created') return;
+
+      user.pushAttributes({ newNotificationCount: (user.newNotificationCount() ?? 0) + 1 });
+      m.redraw();
+    });
+  }
+
   constructor() {
     super();
 
@@ -121,6 +169,14 @@ export default class ForumApplication extends Application {
     if (homepage) window.history.replaceState(window.history.state, '', homepage);
 
     super.mount(this.forum.attribute('basePath'));
+
+    // The notification badge is PUSHED, not polled: the server publishes
+    // `notification.created` on the signed-in account's own channel, so the
+    // badge count is incremented the moment the inbox row exists. Polling the
+    // user record was never an option — `newNotificationCount` is a
+    // client-side counter that opening the list zeroes, so a refetch would
+    // resurrect a badge the reader had already cleared.
+    this.subscribeToNotifications();
 
     // We mount navigation and header components after the page, so components
     // like the back button can access the updated state when rendering.

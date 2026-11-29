@@ -14,7 +14,7 @@ import type Discussion from '../../common/models/Discussion';
 import PageStructure from './PageStructure';
 import IndexSidebar from './IndexSidebar';
 import PostsPage from './PostsPage';
-import { registerLiveRefresh } from '../utils/liveRefresh';
+import { FORUM_CHANNEL, type RealtimeEvent } from '../utils/realtimeClient';
 
 export interface IIndexPageAttrs extends IPageAttrs {}
 
@@ -27,13 +27,36 @@ export default class IndexPage<CustomAttrs extends IIndexPageAttrs = IIndexPageA
   lastDiscussion?: Discussion;
 
   /**
-   * Drops this page's live-refresh registration.
+   * Drops this page's realtime subscription.
    *
-   * The list is shared (`app.discussions`), but the refresh belongs to the page:
-   * a reader on the discussion page or a user profile must not keep polling the
-   * index list behind the scene.
+   * The list is shared (`app.discussions`), but the subscription belongs to the
+   * page: a reader on the discussion page or a user profile must not keep
+   * revalidating the index list behind the scene.
    */
-  protected unregisterLiveRefresh: (() => void) | null = null;
+  protected unregisterRealtime: (() => void) | null = null;
+
+  /**
+   * Revalidates the list for the events that can change it.
+   *
+   * A missed event is not fatal: the list is revalidated again on the next
+   * one, and on reconnect the socket recovers what it can from the stream.
+   */
+  protected onRealtimeEvent(event: RealtimeEvent): void {
+    switch (event.type) {
+      case 'discussion.created':
+      case 'discussion.updated':
+      case 'discussion.deleted':
+      case 'post.created':
+        app.discussions.revalidate().then(
+          () => m.redraw(),
+          () => {}
+        );
+        return;
+
+      default:
+        return;
+    }
+  }
 
   oninit(vnode: Mithril.Vnode<CustomAttrs, this>) {
     super.oninit(vnode);
@@ -107,13 +130,11 @@ export default class IndexPage<CustomAttrs extends IIndexPageAttrs = IIndexPageA
 
     this.setTitle();
 
-    // Keep the list current while the page is visible.
-    //
-    // It revalidates rather than reloads: page 1 is re-read and the pages are
-    // rebuilt in place, so the reader's scroll position, the open page number
-    // and the active filter (a tag page's tag, a search) all survive. Without
-    // this a new post only appeared on a manual reload.
-    this.unregisterLiveRefresh = registerLiveRefresh(() => app.discussions.revalidate());
+    // THE INDEX IS LIVE: every change that adds or reorders a row arrives on
+    // the forum channel, and revalidating page 1 keeps the reader's scroll
+    // position, open page and active filter — a reload would throw all three
+    // away. There is no timer: an idle page costs nothing.
+    this.unregisterRealtime = app.realtime.subscribe(FORUM_CHANNEL, (event: RealtimeEvent) => this.onRealtimeEvent(event));
 
     // Work out the difference between the height of this hero and that of the
     // previous hero. Maintain the same scroll position relative to the bottom
@@ -166,8 +187,8 @@ export default class IndexPage<CustomAttrs extends IIndexPageAttrs = IIndexPageA
   onremove(vnode: Mithril.VnodeDOM<CustomAttrs, this>) {
     super.onremove(vnode);
 
-    this.unregisterLiveRefresh?.();
-    this.unregisterLiveRefresh = null;
+    this.unregisterRealtime?.();
+    this.unregisterRealtime = null;
 
     $('#app').css('min-height', '');
   }

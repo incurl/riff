@@ -1,6 +1,7 @@
 import Hero, { IHeroAttrs } from './Hero';
 import ItemList from '../../common/utils/ItemList';
 import listItems from '../../common/helpers/listItems';
+import ViewersBadge from './ViewersBadge';
 
 import type Discussion from '../../common/models/Discussion';
 import type Mithril from 'mithril';
@@ -33,6 +34,10 @@ export default class DiscussionHero<CustomAttrs extends IDiscussionHeroAttrs = I
     }
 
     items.add('title', <h1 className="DiscussionHero-title">{discussion.title()}</h1>);
+
+    // Who else is reading, live. It renders nothing when the reader is alone,
+    // so a quiet discussion has no visual noise.
+    items.add('viewers', <ViewersBadge discussion={discussion} />, 20);
 
     return items;
   }

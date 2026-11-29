@@ -30,6 +30,13 @@ func (m *Module) mount(r *router.Router[*core.RequestEvent]) {
 	// --- the JSON:API --------------------------------------------------
 	m.api.Mount(r)
 
+	// --- the realtime feed ---------------------------------------------
+	// The WebSocket endpoint. It is a single literal path, a sibling of the
+	// SPA catch-all: `/forum/{path...}` would otherwise answer the handshake
+	// with the SPA shell and a 200, which a WebSocket client reports as "not
+	// a websocket" with nothing else to go on.
+	r.GET(m.opts.BasePath+realtimePath, m.realtime.handler)
+
 	// --- the session ---------------------------------------------------
 	// The login and logout routes are not under /api: upstream Flarum
 	// posts them to the forum's own root, and the reused frontend's
@@ -1286,6 +1293,14 @@ func (m *Module) loginHandler(e *core.RequestEvent) error {
 // restricted to a path inside the forum: an absolute URL would make
 // the logout an open redirect.
 func (m *Module) logoutHandler(e *core.RequestEvent) error {
+	// The live connection belongs to the session being ended: without this a
+	// signed-out browser keeps receiving the account's private events until
+	// its socket happens to drop.
+	actor, err := m.sessions.Resolve(e)
+	if err == nil {
+		m.realtime.DisconnectUser(actor.ID())
+	}
+
 	m.sessions.ClearSessionCookie(e)
 
 	return e.Redirect(http.StatusFound, m.logoutReturnURL(e))

@@ -1278,6 +1278,10 @@ core:
     discussion:
       next_page_button: => core.ref.next_page
       previous_page_button: => core.ref.previous_page
+      # Shown in the discussion hero while other readers are on the page. The
+      # count comes from the realtime presence channel, so it changes live.
+      viewing_count: "{count} viewing"
+      viewing_one: "1 viewing"
 
     # Translations in this namespace are displayed when Flarum encounters an error.
     error:

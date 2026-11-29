@@ -158,11 +158,30 @@ func (r *Resolver) Resolve(e *core.RequestEvent) (Actor, error) {
 // recordFromRequest resolves the PocketBase record behind the request's
 // credential, or nil when there is none.
 func (r *Resolver) recordFromRequest(e *core.RequestEvent) *core.Record {
-	if e.Auth != nil {
-		return e.Auth
+	return r.ResolveRequest(e.Request, e.Auth)
+}
+
+// ResolveRequest resolves the record behind a bare HTTP request.
+//
+// It is the same rule as [Resolver.Resolve], exposed for a surface that has
+// no `*core.RequestEvent`: the WebSocket handshake is served by Centrifuge's
+// own HTTP handler, which takes an `http.ResponseWriter` and an
+// `*http.Request` and knows nothing about PocketBase. Both spellings must
+// accept the same three credentials — the `e.Auth` a middleware may have
+// resolved, a bearer PocketBase token or `memos_pat_*` personal access token,
+// and the HttpOnly session cookie — or a reader could read a page but not
+// receive its live updates.
+//
+// `auth` is the record a middleware already resolved (nil when none did).
+func (r *Resolver) ResolveRequest(request *http.Request, auth *core.Record) *core.Record {
+	if auth != nil {
+		return auth
+	}
+	if request == nil {
+		return nil
 	}
 
-	if token := BearerToken(e.Request); token != "" {
+	if token := BearerToken(request); token != "" {
 		if record, err := r.app.FindAuthRecordByToken(token, core.TokenTypeAuth); err == nil {
 			return record
 		}
@@ -179,7 +198,22 @@ func (r *Resolver) recordFromRequest(e *core.RequestEvent) *core.Record {
 		return nil
 	}
 
-	cookie, err := e.Request.Cookie(AccessCookieName)
+	// A query parameter is the one spelling a WebSocket client can always
+	// use: the browser does not let JavaScript set an Authorization header on
+	// a handshake, and a cross-origin or a test client may not carry the
+	// cookie. It is checked LAST, so a request that presents a bearer token
+	// is never downgraded by a stale query parameter.
+	if token := request.URL.Query().Get("access_token"); token != "" {
+		if record, err := r.app.FindAuthRecordByToken(token, core.TokenTypeAuth); err == nil {
+			return record
+		}
+		if record, err := pattoken.Verify(r.app, token); err == nil && record != nil {
+			return record
+		}
+		return nil
+	}
+
+	cookie, err := request.Cookie(AccessCookieName)
 	if err != nil || cookie.Value == "" {
 		return nil
 	}
