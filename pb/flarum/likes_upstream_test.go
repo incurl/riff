@@ -380,6 +380,12 @@ func TestLikes_TheNotificationPreferenceIsPublishedToItsOwner(t *testing.T) {
 	require.Equal(t, true, preferences["notify_postLiked_alert"],
 		"the like notification's preference must default to on")
 
+	// The EMAIL channel too: the dispatcher sends a like by mail, so the member
+	// needs the checkbox that turns it off. A channel the resource does not
+	// publish is a checkbox the grid disables forever.
+	require.Equal(t, true, preferences["notify_postLiked_email"],
+		"the like notification's email preference must be published and default to on")
+
 	// Somebody else's preferences are not exposed.
 	require.Empty(t, userAttributes(t, handler, owner.Id, otherCookies)["preferences"],
 		"preferences belong to the account itself")

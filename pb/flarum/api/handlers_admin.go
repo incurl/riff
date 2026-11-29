@@ -207,8 +207,12 @@ func (s *Server) saveSettingsHandler(e *core.RequestEvent) error {
 	// transport: a save that touches `mail_*` writes PocketBase's SMTP
 	// configuration, which is what the forum and the memos inbox both send
 	// through. A save that touches anything else must not rewrite it.
+	//
+	// A rejection is a 422 with PocketBase's own reason attached: the operator
+	// typed the values, so "the mail settings could not be applied" with no
+	// further detail is the failure they cannot fix.
 	if err := s.applyForumMailSettings(settings); err != nil {
-		return fail(e, errInternal("The mail settings could not be applied.", err))
+		return fail(e, errValidation("The mail settings were rejected: "+err.Error()))
 	}
 
 	return s.writeEmpty(e, http.StatusNoContent)

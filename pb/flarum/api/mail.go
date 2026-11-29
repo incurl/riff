@@ -202,17 +202,11 @@ func (s *Server) applyForumMailSettings(saved map[string]any) error {
 
 	next := MailSettingsFromForum(stored)
 
-	// POCKETBASE MASKS THE SMTP PASSWORD, so the Mail page cannot show it and a
-	// save submits an empty one. Keeping the stored password while the RELAY is
-	// unchanged is what makes a second visit to the form harmless; a changed
-	// host with no password means "this relay needs no auth", because carrying
-	// the old credentials to a new server would send them to a stranger.
-	current := mail.FromApp(s.app)
-	if next.Password == "" && next.Host == current.Host {
-		next.Password = current.Password
-	}
-
-	return mail.Apply(s.app, next)
+	// PocketBase masks the SMTP password, so the form can never show it and a
+	// save submits an empty one; the rule (and the "only while the relay is
+	// unchanged" half) lives in `mail.WithPreservedPassword` so both admin pages
+	// answer it the same way.
+	return mail.Apply(s.app, mail.WithPreservedPassword(s.app, next))
 }
 
 // mailSettingsResource renders GET /api/mail/settings.

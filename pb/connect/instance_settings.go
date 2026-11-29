@@ -6,7 +6,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/pocketbase/pocketbase/core"
-	"github.com/pocketbase/pocketbase/tools/mailer"
+	pbmailer "github.com/pocketbase/pocketbase/tools/mailer"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/emptypb"
 
@@ -129,9 +129,13 @@ func (s *InstanceServer) UpdateInstanceSetting(ctx context.Context, req *v1.Upda
 	// dashboard and used by its system mail too, and a "test email" can use
 	// exactly what was just saved.
 	if key == "NOTIFICATION" {
-		emailSetting := req.GetSetting().GetNotificationSetting().GetEmail()
-		if emailSetting != nil {
-			if err := mail.Apply(s.app, mail.FromNotificationSetting(emailSetting)); err != nil {
+		// THE PASSWORD FIELD IS INPUT_ONLY AND MAY BE BLANK. The form's own
+		// help text says "leave blank to keep the existing SMTP password", so a
+		// save that omitted it must not clear the credential — one visit to the
+		// page would stop every send with an auth failure.
+		if emailSetting := req.GetSetting().GetNotificationSetting().GetEmail(); emailSetting != nil {
+			next := mail.WithPreservedPassword(s.app, mail.FromNotificationSetting(emailSetting))
+			if err := mail.Apply(s.app, next); err != nil {
 				return nil, connect.NewError(connect.CodeInternal, err.Error())
 			}
 		}
@@ -160,38 +164,43 @@ func (s *InstanceServer) UpdateInstanceSetting(ctx context.Context, req *v1.Upda
 //
 // It used to be a TCP dial: it proved the port was open and nothing else — not
 // the credentials, not the TLS mode, not that the sender address would be
-// accepted. Now the operator's click goes through PocketBase's mailer with the
-// settings they just typed, and the provider's error is returned verbatim, so
-// the settings page shows what actually failed.
+// accepted. The operator's click now goes through PocketBase's mailer and the
+// provider's error is returned verbatim, so the settings page shows what
+// actually failed.
 //
-// The values in the request are APPLIED before the send, which is what the
-// settings page has already done by the time the button is enabled (it saves,
-// then tests). A caller that omits the body tests the saved configuration.
+// Two shapes, because the memos page has a test button that works BEFORE the
+// form is saved:
+//
+//   - a body means "test THESE values": a client is built from them directly
+//     and NOTHING is persisted, so testing a draft cannot reconfigure the
+//     instance;
+//   - no body means "test what is saved": the instance's own mailer is used.
 func (s *InstanceServer) TestInstanceEmailSetting(ctx context.Context, req *v1.TestInstanceEmailSettingRequest) (*emptypb.Empty, error) {
 	if err := requireAdmin(ctx); err != nil {
 		return nil, err
 	}
 
-	emailSetting := req.GetEmail()
-	if emailSetting == nil {
-		stored := mail.FromInstanceSetting(s.app)
-		if !stored.Enabled {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, "email notifications are not enabled")
-		}
-	} else {
+	var (
+		settings mail.Settings
+		client   pbmailer.Mailer
+	)
+
+	if emailSetting := req.GetEmail(); emailSetting != nil {
 		if !emailSetting.GetEnabled() {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, "email notifications are not enabled")
 		}
 		if strings.TrimSpace(emailSetting.GetSmtpHost()) == "" {
 			return nil, connect.NewError(connect.CodeInvalidArgument, "smtp_host is required")
 		}
-		if err := mail.Apply(s.app, mail.FromNotificationSetting(emailSetting)); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err.Error())
-		}
-	}
 
-	if !mail.Configured(s.app) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "the mailer is not configured")
+		settings = mail.WithPreservedPassword(s.app, mail.FromNotificationSetting(emailSetting))
+		client = mail.ClientFor(settings)
+	} else {
+		if !mail.Configured(s.app) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "the mailer is not configured")
+		}
+		settings = mail.FromApp(s.app)
+		client = mail.Client(s.app)
 	}
 
 	recipient := strings.TrimSpace(req.GetRecipientEmail())
@@ -206,8 +215,13 @@ func (s *InstanceServer) TestInstanceEmailSetting(ctx context.Context, req *v1.T
 		return nil, connect.NewError(connect.CodeInvalidArgument, "no recipient email address")
 	}
 
-	message := &mailer.Message{
-		From:    mail.Address(mail.DefaultFrom(s.app), s.app.Settings().Meta.SenderName),
+	from := strings.TrimSpace(settings.From)
+	if from == "" {
+		from = mail.DefaultFrom(s.app)
+	}
+
+	message := &pbmailer.Message{
+		From:    mail.Address(from, settings.FromName),
 		To:      mail.Addresses(recipient),
 		Subject: "[Riff] Test email",
 		Text:    "This is a test email from your Riff notification settings.",
@@ -216,7 +230,7 @@ func (s *InstanceServer) TestInstanceEmailSetting(ctx context.Context, req *v1.T
 		message.Headers = map[string]string{"Reply-To": replyTo}
 	}
 
-	if err := mail.Client(s.app).Send(message); err != nil {
+	if err := client.Send(message); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "the test email could not be sent: "+err.Error())
 	}
 

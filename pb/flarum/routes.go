@@ -880,17 +880,22 @@ func (m *Module) adminSettings() map[string]any {
 	// stored itself still wins (the stored merge below runs after this), and the
 	// password is deliberately absent: PocketBase masks it, and this page must
 	// not be a way to read it.
-	live := mail.FromApp(m.app)
-	settings["mail_from"] = live.From
-	settings["mail_host"] = live.Host
-	settings["mail_port"] = strconv.Itoa(live.Port)
-	settings["mail_username"] = live.Username
-	if live.TLS {
-		settings["mail_encryption"] = "ssl"
-	} else {
-		settings["mail_encryption"] = "tls"
-	}
-	if live.Enabled {
+	//
+	// ONLY A CONFIGURED MAILER IS COPIED. PocketBase's default settings already
+	// carry a placeholder host (`smtp.example.com`) with the mailer disabled, and
+	// copying that into the form would make a fresh instance's FIRST save
+	// (driver=smtp, host=smtp.example.com) ENABLE a mailer pointing at a host
+	// nobody owns — every notification email would then fail on a fresh install.
+	if live := mail.FromApp(m.app); mail.Configured(m.app) {
+		settings["mail_from"] = live.From
+		settings["mail_host"] = live.Host
+		settings["mail_port"] = strconv.Itoa(live.Port)
+		settings["mail_username"] = live.Username
+		if live.TLS {
+			settings["mail_encryption"] = "ssl"
+		} else {
+			settings["mail_encryption"] = "tls"
+		}
 		settings["mail_driver"] = "smtp"
 	}
 

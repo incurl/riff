@@ -242,3 +242,79 @@ func TestBatchGetInstanceSettings_FillsDefaults(t *testing.T) {
 	require.NotNil(t, byName["instance/settings/STORAGE"].GetStorageSetting())
 	require.NotNil(t, byName["instance/settings/ACCESS"].GetAccessSetting())
 }
+
+// TestUpdateInstanceSetting_KeepsThePasswordTheFormOmitted pins the memos
+// form's own contract: the password field is INPUT_ONLY and its help text says
+// "leave blank to keep the existing SMTP password".
+//
+// Without this a second visit to the settings page clears the credential and
+// every send starts failing auth — with the form still showing the host, the
+// port and the sender, so nothing looks wrong.
+func TestUpdateInstanceSetting_KeepsThePasswordTheFormOmitted(t *testing.T) {
+	app := newHookedApp(t)
+	inst := NewInstanceServer(app)
+	ctx := withViewer(context.Background(), newSettingsAdmin(t, app))
+
+	save := func(host, password string) {
+		t.Helper()
+
+		_, err := inst.UpdateInstanceSetting(ctx, &v1.UpdateInstanceSettingRequest{
+			Setting: &v1.InstanceSetting{
+				Name: "instance/settings/NOTIFICATION",
+				Value: &v1.InstanceSetting_NotificationSetting_{
+					NotificationSetting: &v1.InstanceSetting_NotificationSetting{
+						Email: &v1.InstanceSetting_NotificationSetting_EmailSetting{
+							Enabled:      true,
+							SmtpHost:     host,
+							SmtpPort:     587,
+							SmtpPassword: password,
+							FromEmail:    "noreply@example.com",
+						},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+	}
+
+	save("smtp.example.com", "secret")
+	assert.Equal(t, "secret", app.Settings().SMTP.Password)
+
+	// A blank password on the SAME relay keeps the stored one.
+	save("smtp.example.com", "")
+	assert.Equal(t, "secret", app.Settings().SMTP.Password)
+
+	// A NEW relay with no password means "this one needs no auth": carrying the
+	// old credential to a server the operator just typed would hand it over.
+	save("smtp.other.example", "")
+	assert.Empty(t, app.Settings().SMTP.Password)
+}
+
+// TestTestInstanceEmailSetting_DoesNotSaveTheDraft pins the test button's
+// reach. The memos page can test a form that has NOT been saved, which is the
+// useful case — and it must test it without reconfiguring the instance.
+func TestTestInstanceEmailSetting_DoesNotSaveTheDraft(t *testing.T) {
+	app := newHookedApp(t)
+	inst := NewInstanceServer(app)
+	ctx := withViewer(context.Background(), newSettingsAdmin(t, app))
+
+	// A draft pointing at a port nothing listens on: the send fails, which is
+	// the expected outcome of a test against a server that is not there.
+	_, err := inst.TestInstanceEmailSetting(ctx, &v1.TestInstanceEmailSettingRequest{
+		Email: &v1.InstanceSetting_NotificationSetting_EmailSetting{
+			Enabled:   true,
+			SmtpHost:  "127.0.0.1",
+			SmtpPort:  1,
+			FromEmail: "draft@example.com",
+		},
+		RecipientEmail: "admin@example.com",
+	})
+	require.Error(t, err)
+
+	// PocketBase's defaults ship a placeholder host (`smtp.example.com`) with the
+	// mailer DISABLED, so the assertion is on the switch and on the draft never
+	// reaching the settings — not on an empty host.
+	assert.False(t, app.Settings().SMTP.Enabled, "testing a draft must not configure the instance")
+	assert.NotEqual(t, "127.0.0.1", app.Settings().SMTP.Host)
+	assert.Empty(t, app.Settings().SMTP.Username)
+}

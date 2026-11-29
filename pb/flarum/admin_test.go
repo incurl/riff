@@ -457,3 +457,28 @@ func TestAdmin_ShellIsNotCached(t *testing.T) {
 	require.Empty(t, forum.Header().Get("Cache-Control"),
 		"the forum shell keeps its own caching behaviour")
 }
+
+// TestAdmin_AFreshInstanceDoesNotShipAPlaceholderRelay pins the fresh-install
+// path.
+//
+// PocketBase's DEFAULT settings carry `smtp.example.com` with the mailer
+// disabled. Mirroring that placeHolder into the Mail form made the instance's
+// FIRST save (driver=smtp, host=smtp.example.com) ENABLE a mailer pointing at a
+// host nobody owns — so a brand-new forum would report mail as configured and
+// every notification email would fail. The boot payload therefore copies the
+// live values only from a CONFIGURED mailer, and a save with an empty host stays
+// disabled.
+func TestAdmin_AFreshInstanceDoesNotShipAPlaceholderRelay(t *testing.T) {
+	app, handler, module := newTestForumModule(t)
+
+	settings := module.adminSettings()
+	assert.Empty(t, settings["mail_host"], "a fresh instance must not show PocketBase's placeholder host")
+	assert.Empty(t, settings["mail_username"])
+
+	cookies := testSuperuser(t, app)
+	recorder := do(t, handler, http.MethodPost, "/forum/api/settings",
+		`{"mail_driver":"smtp","mail_host":"","mail_from":"noreply@localhost"}`, cookies)
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+	assert.False(t, app.Settings().SMTP.Enabled, "saving the empty form must not enable the mailer")
+}

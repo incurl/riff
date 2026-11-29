@@ -173,10 +173,18 @@ func Apply(app core.App, settings Settings) error {
 	clone.SMTP.TLS = settings.TLS
 	clone.SMTP.LocalName = settings.LocalName
 
-	if settings.From != "" {
+	// THE SENDER IDENTITY IS ONLY WRITTEN WHEN THE MAILER IS ON.
+	//
+	// PocketBase validates `Meta.SenderAddress` as an email address, and
+	// upstream Flarum's default `mail_from` is `noreply@localhost` — a value that
+	// validator rejects (no TLD). Writing it unconditionally would make the very
+	// first save of the Mail form fail with a message about the mailer, on a form
+	// the operator has not enabled yet. A DISABLED mailer needs no sender, so the
+	// identity is left alone until there is something to send.
+	if settings.From != "" && clone.SMTP.Enabled {
 		clone.Meta.SenderAddress = settings.From
 	}
-	if settings.FromName != "" {
+	if settings.FromName != "" && clone.SMTP.Enabled {
 		clone.Meta.SenderName = settings.FromName
 	}
 
@@ -185,6 +193,35 @@ func Apply(app core.App, settings Settings) error {
 	}
 
 	return nil
+}
+
+// WithPreservedPassword fills in the instance's current SMTP password when the
+// caller submitted none and the relay is unchanged.
+//
+// BOTH ADMIN FORMS TREAT AN EMPTY PASSWORD AS "KEEP THE ONE YOU HAVE" — the
+// memos field says so in its own help text ("leave blank to keep the existing
+// SMTP password"), and PocketBase masks the password so the forum's form cannot
+// show it at all. Without this rule a second visit to either page silently
+// blanks the credential and every send starts failing auth.
+//
+// The relay comparison is the other half: carrying the old password to a NEW
+// host would hand the operator's credential to a server they just typed in.
+// A changed host with no password means "this relay needs no auth".
+func WithPreservedPassword(app core.App, next Settings) Settings {
+	if next.Password != "" {
+		return next
+	}
+
+	current := FromInstanceSetting(app)
+	if current.Host != next.Host || current.Password == "" {
+		current = FromApp(app)
+	}
+	if current.Host != next.Host {
+		return next
+	}
+
+	next.Password = current.Password
+	return next
 }
 
 // DefaultFrom is the sender address a message uses when the caller has none.

@@ -198,8 +198,15 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	// not email a like, so an `email` preference would be a checkbox that
 	// toggles nothing.
 	ext.AddNotificationType(plugin.NotificationType{
-		Type:     NotificationType,
-		Channels: []string{"alert"},
+		Type: NotificationType,
+		// BOTH CHANNELS, which is one place this port goes beyond upstream:
+		// `flarum/likes` declares `['alert']`, so a like never emails there.
+		// Here it does, because the forum's mail is wired (PocketBase's mailer)
+		// and a message a member cannot switch off is worse than no message — a
+		// declared channel is what makes `notify_postLiked_email` appear in the
+		// settings grid. The default is ON (the grid's own default), so the
+		// member can turn it off and the dispatcher honours it.
+		Channels: []string{"alert", "email"},
 	})
 
 	// --- the permission key --------------------------------------------
