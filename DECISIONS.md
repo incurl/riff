@@ -5,6 +5,61 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## ONE MAILER: THE FORUM AND THE MEMOS INBOX TALK TO POCKETBASE (2026-11-29)
+
+There were two ways to send email in this repo, and neither was PocketBase's.
+`internal/email` carried a `net/smtp` client with its own `use_ssl`/`use_tls`
+branches, its own config validation and a 128-slot channel that DROPPED a
+message when it filled; the forum had no transport at all (its Mail page was a
+form over settings nothing read), and PocketBase's own system mail — password
+resets — had a third configuration nobody could see. An operator could set up
+mail in three places and have two of them work.
+
+**Decision: PocketBase's mailer is the only transport, and `pb/mail` is the
+only translation.** `app.NewMailClient()` reads `app.Settings().SMTP` and the
+sender in `Meta`; every message — the forum's, the memos inbox's, PocketBase's
+own — goes through it, so there is one configuration and one `OnMailerSend`
+hook to observe. `internal/email` is deleted. The asynchrony that package
+provided is `pb/jobs`' email task, which is durable and retried instead of
+best-effort.
+
+The form shapes are not PocketBase's, so both admin pages WRITE the instance's
+mailer at the point they save: `UpdateInstanceSetting` translates the memos
+`EmailSetting`, and the forum's settings handler translates `mail_*`. The last
+writer wins, which is the honest model for a single instance: an operator
+configures mail in one place.
+
+Four details are load-bearing, and each one failed in a way that looks fine:
+
+  * **`use_ssl` is implicit TLS; `use_tls` is STARTTLS.** PocketBase has one
+    `TLS` flag. Mapping `use_tls` to it dials a 587 server with TLS and every
+    send fails; leaving `use_ssl` unmapped sends plaintext to 465.
+  * **An enabled mailer without a host is stored DISABLED.** PocketBase's
+    validation refuses the combination, and a save that fails is worse than an
+    inert mailer: the form is filled in top-to-bottom. It also keeps the
+    `sendmail` fallback away, which this instance does not want.
+  * **The forum has its own notifications table** (`forum_notifications`), so
+    the queue's email task carries the COLLECTION. An id alone makes the worker
+    choose between two tables, and the wrong choice is a silent no-op.
+  * **A partial settings save must not wipe the relay.** The form submits only
+    some keys, so the save is merged over the stored rows — and those rows are a
+    JSON column (`types.JSONRaw`), so a reader that handles only Go strings reads
+    `mail_host` as empty and disables the mailer. The admin test pins it.
+
+The email channel is honoured separately from the bell (`notify_{kind}_email`
+vs `_alert`), with one deliberate limit: the ROW is still created only when the
+bell is on. A row is what the email is built from, and this port has one inbox
+list — a row nobody wants to see would still appear in it. So "email on, bell
+off" delivers nothing, and the settings grid's email checkbox is an ADDITIONAL
+channel for an accepted notification rather than a way to receive a declined
+one.
+
+**The test buttons send for real.** The memos "test email" used to dial the SMTP
+host and answer success — no credentials, no TLS mode, no sender — so a relay
+that would reject every message still got a green tick. Both buttons now send
+synchronously through the mailer and return the provider's error, because a test
+email whose result arrives later cannot tell the operator it failed.
+
 ## POLLING IS GONE: AN EMBEDDED CENTRIFUGE NODE AND AN EMBEDDED BACKLITE QUEUE (2026-11-29)
 
 The forum used to stay current by asking again: `liveRefresh.ts` revalidated the
