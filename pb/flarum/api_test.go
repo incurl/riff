@@ -240,7 +240,7 @@ func TestForum_ExtensionManifestIsServed(t *testing.T) {
 		"riff/tags", "riff/likes", "riff/uploads",
 		"flarum/lock", "flarum/sticky", "flarum/suspend", "flarum/markdown", "flarum/mentions",
 		"flarum/statistics",
-		"fof/gamification", "fof/polls",
+		"fof/gamification", "fof/polls", "fof/sitemap",
 	}
 
 	for _, id := range want {

@@ -10,6 +10,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/plugins/markdown"
 	"github.com/incurl/riff/pb/flarum/plugins/mentions"
 	"github.com/incurl/riff/pb/flarum/plugins/polls"
+	"github.com/incurl/riff/pb/flarum/plugins/sitemap"
 	"github.com/incurl/riff/pb/flarum/plugins/statistics"
 	"github.com/incurl/riff/pb/flarum/plugins/sticky"
 	"github.com/incurl/riff/pb/flarum/plugins/suspend"
@@ -47,6 +48,7 @@ func defaultPlugins() []plugin.Plugin {
 		gamification.New(),
 		polls.New(),
 		statistics.New(),
+		sitemap.New(),
 		chinese.New(),
 		french.New(),
 	}

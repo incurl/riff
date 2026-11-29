@@ -5,6 +5,65 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE SITEMAP'S SET URL CANNOT BE UPSTREAM'S (2026-11-29)
+
+The forum now serves the documents upstream `fof/sitemap` serves — a
+`sitemapindex` at `<basePath>/sitemap.xml`, one `<urlset>` per 50000 URLs, and a
+generated `<basePath>/robots.txt` naming the index — with upstream's setting keys
+and upstream's XML shape. Three pieces could not be copied, and each one is a
+host fact rather than a preference.
+
+**The set URL is `/sitemap/<n>.xml`, not `/sitemap-<n>.xml`.** Upstream registers
+`/sitemap-{id:\d+}.xml`, a wildcard in the middle of a path segment. Go's
+`http.ServeMux` refuses the pattern at registration time — measured: `panic:
+parsing "GET /forum/sitemap-{id}.xml": at offset 11: bad wildcard segment (must
+start with '{')` — and a panic at mount takes the process down, so it cannot be
+registered even as an alias. Only the index names the sets, so nothing a crawler
+stores depends on the spelling: the two URLs an operator registers are
+`/sitemap.xml` and `/robots.txt`, and both are upstream's.
+
+**The cached mode is an in-memory snapshot refreshed by a cron job.** Upstream
+writes `sitemap-N.xml` files through a filesystem disk, publishes the index last,
+prunes surplus sets under a renewable cache lock, and drives builds from a console
+command plus the scheduler. This port has one binary, so the snapshot is a pointer
+replaced whole: nothing to prune, nothing to publish atomically, no lease to
+renew, and no second builder to serialise against (a mutex covers the one
+process).
+
+The refresh needed a scheduler a PLUGIN cannot reach — `Boot` gets extenders, not
+the app — so the plugin framework grew `plugin.CronTask`: a plugin declares an id,
+a five-field expression and a `Run(ctx, app)`, and the module installs it on
+PocketBase's own cron (`fof-sitemap:rebuild`, every ten minutes). That keeps the
+lifecycle the app's (started on `OnServe`, stopped on `OnBootstrapClear`) instead
+of a goroutine with its own teardown, and it fails the boot when an expression is
+unparseable rather than leaving a job that never fires. The job CHECKS and only
+builds when the snapshot is older than `fof-sitemap.frequency`, so `frequency`
+still means "rebuild when older than this"; the request path stays as the
+bootstrap (a fresh process has no snapshot, and only a request knows the origin
+and mount path the absolute URLs are built from) and as the guarantee that a
+stale document is never served. The build route (`DELETE`, plus the POST twin the
+frontend's method override needs) rebuilds on demand.
+
+**What is published is what a GUEST can open.** Upstream asks
+`whereVisibleTo(new Guest())` of Eloquent scopes; this port has no per-model
+scope, so the plugin asks the permission service with the GUEST actor (never the
+request's, or the document would depend on who warmed the cache). A forum whose
+guest group cannot `viewForum` publishes only its front door — a private forum
+must not publish discussion slugs — and a restricted tag is skipped because its
+page asks for a scoped permission a crawler does not hold. Hidden discussions are
+skipped by `state = "hidden"`, which is the discussion-hiding rule and the same
+clause the repository's own listing uses; `forum_posts` carries an `is_hidden`
+COLUMN, and reading that name on a discussion matches every row (a bug this
+plugin was written against, and one the uploads plugin still has).
+
+Two smaller decisions: `fof-sitemap.last_build_time` is WRITTEN but not declared
+in the settings schema, because the schema is the list of settings the server
+READS and the contract test rejects a declared-but-unread key; and
+`riskyPerformanceImprovements` is not ported at all, because this port's queries
+already select only the columns they use, so the switch would be a control that
+changes nothing. `fof/pages` is not ported either — there is no pages extension
+here to read.
+
 ## THE UMBRELLA IS ONE SETTING READ BY THREE MODULES (2026-11-29)
 
 One instance serves three modules — the memos SPA, the forum and the wiki — and

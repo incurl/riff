@@ -1,0 +1,27 @@
+/*
+ * The Sitemap extension's admin page.
+ *
+ * The page is a stack of form groups, so there is almost nothing to style: the
+ * two things worth the rules are the section headings (the page renders its own
+ * <h3>s, and core's form groups have no spacing of their own above them) and the
+ * rebuild button, which needs to sit apart from the help text that follows it.
+ */
+
+.FoFSitemapSettingsPage h3 {
+  margin: 24px 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.FoFSitemapSettingsPage h3:first-child {
+  margin-top: 0;
+}
+
+.FoFSitemapSettingsPage .Button--primary {
+  margin-bottom: 8px;
+}
+
+/* The "last built" line reads as a fact, not as an input. */
+.FoFSitemapSettingsPage .helpText strong {
+  color: var(--text-color, inherit);
+}

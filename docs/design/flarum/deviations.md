@@ -935,3 +935,68 @@ The upstream monorepo is a Yarn workspace with hoisting assumptions
 that npm's strict resolver rejects. The build therefore runs with
 `npm install --legacy-peer-deps`. This is a build-time detail with no
 effect on the shipped bundle.
+
+## 18. The Sitemap plugin's set URL, cache and content rules
+
+The forum serves upstream `fof/sitemap`'s documents: an index at
+`<basePath>/sitemap.xml`, one `<urlset>` per 50000 URLs, and a generated
+`<basePath>/robots.txt` that names the index. Four things differ from upstream,
+and three of them are forced by the host rather than chosen.
+
+**The set URL is `/sitemap/<n>.xml`, not `/sitemap-<n>.xml`.** Upstream registers
+`/sitemap-{id:\d+}.xml`, which is a wildcard in the MIDDLE of a path segment. Go's
+`http.ServeMux` refuses that pattern at registration time — measured:
+
+```
+panic: parsing "GET /forum/sitemap-{id}.xml": at offset 11: bad wildcard segment (must start with '{')
+```
+
+— and a panic at mount takes the process down, so the pattern cannot be carried
+over even as a compatibility alias. Only the index names the sets, so nothing a
+crawler stores depends on the spelling: `/sitemap.xml` and `/robots.txt` are the
+two URLs an operator registers, and both are upstream's.
+
+**The cached mode lives in memory, and its "frequency" is a max age.** Upstream
+writes `sitemap-N.xml` files through a filesystem disk, publishes the index last,
+prunes surplus sets under a renewable cache lock, and drives the build from a
+console command and the scheduler; a queued deploy can even build off-request.
+This port has one binary, so the cached snapshot is an in-memory pointer that is
+replaced whole: nothing to prune, nothing to publish atomically, no lease to
+renew. The refresh is a **plugin-declared cron job** — `plugin.CronTask`, which
+the module installs on PocketBase's own scheduler as `fof-sitemap:rebuild` — that
+fires every ten minutes and rebuilds only when the snapshot is older than
+`fof-sitemap.frequency` (hourly / 12 h / daily). The tick is a check, so an idle
+instance spends one settings read on it.
+
+The `frequency` setting therefore still means "rebuild when older than this"
+rather than "run the scheduler at this cadence", and two paths honour it: the job
+(ahead of traffic) and the request that finds a stale snapshot (the bootstrap — a
+process that just started has no snapshot, and only a request knows the origin
+and mount path the absolute URLs are built from).
+`DELETE /api/fof-sitemap/build` (plus the POST twin the frontend needs) rebuilds
+on demand.
+
+**What is published is what a GUEST can open.** Upstream asks
+`whereVisibleTo(new Guest())` of Eloquent scopes. This port has no per-model
+scope, so the plugin asks the same question through the permission service, with
+the guest actor: a forum whose guest group cannot `viewForum` publishes only its
+front door, a discussion with `state = "hidden"` is skipped (the repository's own
+listing excludes exactly that value; `forum_posts` has an `is_hidden` COLUMN, and
+reading that name on a discussion matches every row), and a restricted tag is
+skipped because its page asks for a scoped permission a crawler does not hold. A
+hidden tag IS listed, as upstream lists it: hidden means "not on the
+all-discussions page", not "private".
+
+**`fof/pages` and `riskyPerformanceImprovements` are not ported.** There is no
+pages extension here, so upstream's `Page` resource has no counterpart and is
+omitted rather than stubbed. `riskyPerformanceImprovements` trims the SELECT list
+of upstream's Eloquent queries for very large forums; this port's queries select
+what they need, so the switch is not DECLARED — a declared-but-unread setting is
+a control that changes nothing.
+
+Two smaller additions: `robots.txt` also disallows `/_` and `/_/`, because riff's
+PocketBase dashboard lives on the host root rather than inside the forum; and the
+plugin's own routes are served under the forum's mount path (`/forum/sitemap.xml`,
+`/forum/robots.txt`) like every other module surface, so an operator who wants
+`https://host/robots.txt` to point at them forwards those two paths at the proxy
+(the `Caddyfile` variants already forward `/forum/*` verbatim).

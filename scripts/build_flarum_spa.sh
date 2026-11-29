@@ -20,7 +20,7 @@ TARGET="$ROOT/pb/flarum/frontend/ui/dist"
 # builds its own forum.js/admin.js bundle. The Go plugin declares those
 # paths in its AssetBundle (plugins/<name>/forum.js and friends), so a
 # missing build here is a 404 in the forum shell.
-PLUGINS="tags likes uploads lock sticky suspend markdown gamification polls mentions statistics"
+PLUGINS="tags likes uploads lock sticky suspend markdown gamification polls mentions statistics sitemap"
 
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -66,7 +66,13 @@ for plugin in $PLUGINS; do
   # stylesheet is a plain file (the shared config has no CSS rule), so
   # it is copied rather than bundled.
   mkdir -p "$TARGET/plugins/$plugin"
-  cp "$plugin_dir/js/dist/forum.js" "$TARGET/plugins/$plugin/forum.js"
+  # An extension may legitimately have only ONE entry: the sitemap extension is
+  # server-side, so it ships an admin page and no forum code. Copying a bundle
+  # that was never built would abort the build, and staging an empty one would
+  # advertise a script that draws nothing.
+  if [ -f "$plugin_dir/js/dist/forum.js" ]; then
+    cp "$plugin_dir/js/dist/forum.js" "$TARGET/plugins/$plugin/forum.js"
+  fi
   cp "$plugin_dir/js/dist/admin.js" "$TARGET/plugins/$plugin/admin.js"
   cp "$plugin_dir/style.css" "$TARGET/plugins/$plugin/style.css"
 

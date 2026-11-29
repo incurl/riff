@@ -1,0 +1,10 @@
+{
+  "name": "fof/sitemap",
+  "description": "XML sitemaps and robots.txt for the riff forum, ported from FriendsOfFlarum/sitemap.",
+  "type": "flarum-extension",
+  "version": "1.0.0",
+  "license": "MIT",
+  "require": {
+    "flarum/core": "^2.0.0"
+  }
+}

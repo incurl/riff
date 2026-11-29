@@ -12,6 +12,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/api"
 	"github.com/incurl/riff/pb/flarum/plugins/gamification"
 	"github.com/incurl/riff/pb/flarum/plugins/likes"
+	"github.com/incurl/riff/pb/flarum/plugins/sitemap"
 	"github.com/incurl/riff/pb/flarum/plugins/tags"
 	"github.com/incurl/riff/pb/flarum/plugins/uploads"
 )
@@ -122,6 +123,16 @@ func TestForum_ThePluginSettingsAreTheOnesTheServerReads(t *testing.T) {
 		// (`api/handlers_discussions.go`), which decides whether a listing
 		// puts pinned discussions first.
 		api.SettingPinStickyToTop: true,
+		// The sitemap plugin reads eight settings, all of them while it builds
+		// a document (`plugins/sitemap/settings.go::readSettings`).
+		sitemap.SettingMode:              true,
+		sitemap.SettingFrequency:         true,
+		sitemap.SettingExcludeUsers:      true,
+		sitemap.SettingExcludeTags:       true,
+		sitemap.SettingUserThreshold:     true,
+		sitemap.SettingTagThreshold:      true,
+		sitemap.SettingIncludePriority:   true,
+		sitemap.SettingIncludeChangeFreq: true,
 	}
 
 	for _, schema := range module.PluginSettingSchemas() {
@@ -275,6 +286,16 @@ func TestForum_TheAdminBundlesCarryNoDeadSettings(t *testing.T) {
 		// Naming the CONSTANT rather than spelling the string means this entry
 		// tracks the reader: change the reader's key and this map changes with it.
 		api.AllowTagChangeSetting: true,
+		// The sitemap plugin's eight settings are read by its generator
+		// (`plugins/sitemap/settings.go`).
+		sitemap.SettingMode:              true,
+		sitemap.SettingFrequency:         true,
+		sitemap.SettingExcludeUsers:      true,
+		sitemap.SettingExcludeTags:       true,
+		sitemap.SettingUserThreshold:     true,
+		sitemap.SettingTagThreshold:      true,
+		sitemap.SettingIncludePriority:   true,
+		sitemap.SettingIncludeChangeFreq: true,
 	}
 
 	// The setting key as it appears in a bundle: a quoted string.
@@ -293,6 +314,10 @@ func TestForum_TheAdminBundlesCarryNoDeadSettings(t *testing.T) {
 		// The tags plugin registers the tag TREE page, and the count
 		// settings live on its second tab.
 		"tags": {"js/admin.js", "js/admin/TagsPage.js"},
+		// The sitemap plugin registers a custom page, like the tag tree: the
+		// mode explanation, the rebuild button and the last-build line live in
+		// it rather than in a plain settings list.
+		"sitemap": {"js/admin.js", "js/admin/SitemapSettingsPage.js"},
 	}
 
 	for plugin, files := range forms {
