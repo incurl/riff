@@ -1000,3 +1000,65 @@ plugin's own routes are served under the forum's mount path (`/forum/sitemap.xml
 `/forum/robots.txt`) like every other module surface, so an operator who wants
 `https://host/robots.txt` to point at them forwards those two paths at the proxy
 (the `Caddyfile` variants already forward `/forum/*` verbatim).
+
+## 19. The queue: what the admin panel sees, and what it does not
+
+Upstream's queue is a Laravel queue behind `QueueServiceProvider`: a driver
+(`sync`, `database`, or an extension's Redis/Horizon), a worker process, a
+scheduler, and four admin surfaces — the driver's own settings on the Advanced
+page, a pause switch per queue, a dashboard widget with pending / reserved /
+failed counts, and a failed-jobs modal with retry and delete.
+
+**The engine here is `pb/jobs`** (one embedded Backlite queue over PocketBase's
+SQLite), and the admin panel now reads it instead of a hardcoded `sync`. Four
+queues — `email`, `webhook`, `memo_links`, `motion_media` — are the four task
+kinds; the names are what `knownQueues` publishes, and the pause is per queue.
+
+What the panel gets, in upstream's vocabulary:
+
+* `queueDriver: "backlite"`. It is NOT `sync` (which is upstream's "jobs run
+  inline, there is no worker" and hid the whole widget) and not `database`
+  (which would render Laravel's `database-queue.retries` form and write settings
+  nothing reads). An unknown name renders the custom-driver tile — "provided by
+  an extension" — plus the pause switches, which is the truth: the engine is
+  this port's own.
+* `knownQueues` (the four names), `pausedQueues` (the stored pause set), and
+  `schedulerStatus`.
+* `GET /api/queue/stats`, `GET /api/queue/failed`,
+  `POST /api/queue/failed/retry`, `POST /api/queue/failed/{id}/retry`,
+  `DELETE /api/queue/failed/{id}` (+ the POST twin the frontend's method rewrite
+  needs) and `POST /api/queue/pause`. All administrator-only, like upstream's.
+
+**The pause is PERSISTED, which upstream's is not.** Upstream keeps it in its
+cache, so a restart resumes everything. A paused mail queue that resumed itself
+because the operator redeployed is exactly the surprise a pause exists to
+prevent, so the set lives in a setting (`queue_paused`) and the module's mount
+replays it into the dispatcher once at boot. Resuming clears the held tasks'
+`wait_until`, so it is immediate rather than "within a minute".
+
+**Not ported, deliberately:**
+
+* The `sync` driver. There is one dispatcher and it is durable; a switch to
+  "run everything inline" would be a second code path nothing uses.
+* `queue:work` / `queue:listen` / `queue:restart` and the scheduled
+  `queue:work` tick. The workers are goroutines in this process, started on
+  `OnServe` and stopped on `OnBootstrapClear`; a restart is a process restart,
+  and Backlite's claim-and-release (`ReleaseAfter`) is what recovers a task whose
+  worker died with the process.
+* `database-queue.retries` / `.memory`. Each task declares its own attempt budget
+  in its `Config()`, and the dashboard widget is the one Backlite ships at
+  `/forum/queue` (administrator-only) — upstream's widget here is a summary of
+  the same rows, not a replacement for it.
+* `schedule:run` and its `schedulerStatus`. PocketBase's own cron is the
+  scheduler (`app.Cron()`), and while it exposes a job's id and expression it
+  records no last-run time — so the field is published as `never-run` rather than
+  invented. The vendored admin application types it and never renders it.
+* A custom-driver registry. `pb/jobs` is the only driver, and the wire above is
+  what an extension would publish if it ever replaced it.
+
+**The failed list is this port's shape, read through Backlite's tables.**
+`name` is the queue (the payload carries no class name — the queue IS the task
+kind), `connection` is always `backlite`, `failed_at` is the row's last execution
+in RFC 3339, and `exception` is Backlite's error text. A retry reads the payload
+back out of the retained row and re-queues the SAME task, so a task whose body
+was not retained answers 422 rather than being replayed empty.

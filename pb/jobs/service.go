@@ -21,6 +21,14 @@ import (
 // at once would have them share one dispatcher.
 const storeKey = "riff.jobs"
 
+// releaseAfter is how long a claimed task may stay claimed before the queue
+// presumes its worker died and hands the task back.
+//
+// It must be comfortably larger than the longest per-task timeout (60 s), and it
+// is also what the queue dashboard and the stats endpoint mean by "reserved", so
+// all three agree on what "running" is.
+const releaseAfter = 10 * time.Minute
+
 // defaultWorkers is the pool size when the operator does not choose one.
 //
 // The workloads are I/O bound (SMTP, HTTP, a disk read), so a handful of
@@ -67,6 +75,11 @@ type Service struct {
 	cancel context.CancelFunc
 	// started reports whether the dispatcher is running.
 	started bool
+	// paused holds the queue names the operator has paused, matched
+	// exactly, plus `PausedAll` for "every queue". It lives in memory and is
+	// replayed from the setting at boot: the dispatcher is what consults it,
+	// and the setting is the durable copy.
+	paused []string
 }
 
 // Install binds the queue to an app.
@@ -159,9 +172,8 @@ func (s *Service) start(opts Options) error {
 		DB:     db,
 		Logger: loggerAdapter{logger: opts.Logger},
 		// A task still claimed after this long is presumed lost (the process
-		// died mid-execution) and is handed back to the queue. It must be
-		// comfortably larger than the longest per-task timeout (60 s).
-		ReleaseAfter: 10 * time.Minute,
+		// died mid-execution) and is handed back to the queue.
+		ReleaseAfter: releaseAfter,
 		// Finished tasks are deleted after their retention window. The
 		// interval is the sweep's cadence, not a poll of the queue.
 		CleanupInterval: 10 * time.Minute,
@@ -177,17 +189,36 @@ func (s *Service) start(opts Options) error {
 		return errors.Wrap(err, "jobs: could not install the queue schema")
 	}
 
+	// Every queue starts by asking whether it is PAUSED.
+	//
+	// The check lives here, in the one place the four processors are built,
+	// rather than in each task: a pause is a property of the queue, not of the
+	// work, and a queue added later must inherit it without remembering to.
+	// `holdIfPaused` re-queues the task with a wait and reports success, so a
+	// paused queue spends no attempt and loses nothing.
 	workers := opts.Workers
 	client.Register(backlite.NewQueue[EmailTask](func(ctx context.Context, task EmailTask) error {
+		if held, err := s.holdIfPaused(QueueEmail, task); held || err != nil {
+			return err
+		}
 		return runEmail(ctx, workers.Email, task)
 	}))
 	client.Register(backlite.NewQueue[WebhookTask](func(ctx context.Context, task WebhookTask) error {
+		if held, err := s.holdIfPaused(QueueWebhook, task); held || err != nil {
+			return err
+		}
 		return runWebhook(ctx, s.app, workers.Webhook, task)
 	}))
 	client.Register(backlite.NewQueue[MemoLinksTask](func(ctx context.Context, task MemoLinksTask) error {
+		if held, err := s.holdIfPaused(QueueMemoLinks, task); held || err != nil {
+			return err
+		}
 		return runMemoLinks(ctx, workers.MemoLinks, task)
 	}))
 	client.Register(backlite.NewQueue[MotionMediaTask](func(ctx context.Context, task MotionMediaTask) error {
+		if held, err := s.holdIfPaused(QueueMotionMedia, task); held || err != nil {
+			return err
+		}
 		return runMotionMedia(ctx, workers.MotionMedia, task)
 	}))
 

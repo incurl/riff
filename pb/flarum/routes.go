@@ -21,6 +21,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/plugins/uploads"
 	"github.com/incurl/riff/pb/flarum/repository"
 	"github.com/incurl/riff/pb/flarum/session"
+	"github.com/incurl/riff/pb/jobs"
 	"github.com/incurl/riff/pb/mail"
 )
 
@@ -186,6 +187,19 @@ func (m *Module) mount(r *router.Router[*core.RequestEvent]) error {
 				return errors.Wrapf(err, "the plugin %s declares the cron task %q", id, task.ID)
 			}
 		}
+	}
+
+	// --- the paused queues ---------------------------------------------
+	// A pause is PERSISTED as a setting (it must outlive a restart — a paused
+	// mail queue that resumed itself because the process was redeployed is a
+	// surprise nobody asked for) while the dispatcher only holds the in-memory
+	// copy it consults per task. This is where the two meet: replay the setting
+	// once, before the app serves.
+	//
+	// `jobs.FromApp` is nil on a bare test app and in any process that installed
+	// no queue, which is why the replay is silent in that case.
+	if service := jobs.FromApp(m.app); service != nil {
+		service.SetPaused(api.PausedQueues(m.app))
 	}
 
 	return nil
@@ -840,10 +854,18 @@ func (m *Module) adminPayload() *frontend.Admin {
 		DBVersionStatus:     nil,
 		DBOptions:           map[string]any{},
 		PHPVersion:          "",
-		// riff has no job queue, so the queue is synchronous.
-		QueueDriver:                 "sync",
-		PausedQueues:                []string{},
-		KnownQueues:                 []string{},
+		// The queue is riff's own (`pb/jobs`, Backlite), not a Laravel driver,
+		// so it names ITSELF: upstream's admin application renders the
+		// "custom driver" tile for a name it does not know, which is the
+		// honest answer (it used to say "sync", which hid a durable queue
+		// behind a "jobs run inline" notice).
+		//
+		// The widget and the failed-jobs view are gated on this being
+		// anything but "sync", and both read the real counts from
+		// `pb/jobs`.
+		QueueDriver:                 jobs.ConnectionName,
+		PausedQueues:                api.PausedQueues(m.app),
+		KnownQueues:                 jobs.QueueNames(),
 		SchedulerStatus:             "never-run",
 		SessionDriver:               "cookie",
 		SessionByConfig:             false,

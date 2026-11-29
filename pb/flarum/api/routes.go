@@ -162,6 +162,25 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	// `SetPermissionController`.
 	r.POST(api+"/permission", s.setPermissionHandler)
 
+	// --- the queue ------------------------------------------------------
+	// Upstream's admin application reads the queue through these paths
+	// (`QueueWidget.tsx`, `FailedJobsModal.tsx` and the pause switches on
+	// `AdvancedPage.tsx`), so they are part of the contract even though the
+	// engine behind them is this port's own (`pb/jobs`, Backlite).
+	//
+	// The stats and the failed list are plain JSON — upstream's shapes, not
+	// JSON:API documents — and every route is administrator-only.
+	r.GET(api+"/queue/stats", s.queueStatsHandler)
+	r.GET(api+"/queue/failed", s.queueFailedHandler)
+	r.POST(api+"/queue/failed/retry", s.queueRetryAllHandler)
+	r.POST(api+"/queue/failed/{id}/retry", s.queueRetryHandler)
+	// The forget route is registered for both verbs: the frontend rewrites a
+	// DELETE into a POST with `X-HTTP-Method-Override`, and the POST twin
+	// resolves the effective method itself.
+	r.DELETE(api+"/queue/failed/{id}", s.queueForgetHandler)
+	r.POST(api+"/queue/failed/{id}", s.queueForgetHandler)
+	r.POST(api+"/queue/pause", s.queuePauseHandler)
+
 	// --- mail ----------------------------------------------------------
 	// The admin application's mail page fetches this on mount, so the
 	// route has to exist: a 404 leaves `response.data` undefined and the

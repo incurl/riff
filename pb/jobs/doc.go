@@ -37,4 +37,19 @@
 // immediately. The library's own one-second ticker exists only to schedule
 // tasks whose `process_at` is in the future, and the tick is skipped while the
 // queue is empty.
+//
+// # The operator surface
+//
+// `inspect.go` is the read side the forum's admin panel needs — the counts, the
+// failed list, retry/delete — plus the pause. Both come from the engine rather
+// than from a second set of counters, so what an operator sees cannot drift from
+// what the dispatcher is doing: the numbers are COUNT queries over Backlite's own
+// tables, and a retry decodes the retained payload back into its task type.
+//
+// A pause is honoured per QUEUE, in the processors this package registers: a task
+// whose queue is paused re-enqueues itself with a wait and spends no attempt. The
+// set lives in memory here and is replayed from a stored setting at boot by the
+// caller that owns that setting (the forum module), which is why this package
+// still imports no riff package but `internal/` — it knows the queues, not where
+// an operator's choice is kept.
 package jobs

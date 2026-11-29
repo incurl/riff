@@ -5,6 +5,57 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE QUEUE PANEL WAS TELLING THE OPERATOR THE OPPOSITE OF THE TRUTH (2026-11-29)
+
+The forum's admin payload published `queueDriver: "sync"` with an empty
+`knownQueues` and no pause set, because riff has no Laravel queue and `sync` was
+the honest-looking default. It was not honest. Four durable queues run in this
+process (`pb/jobs`: email, webhook, memo_links, motion_media over Backlite), and
+`sync` is upstream's spelling for "every job runs inline, there is no worker" —
+so the vendored admin application rendered exactly that notice on the Advanced
+page, hid the pause switches, and dropped the dashboard's queue widget entirely
+(`DashboardPage` adds it only when `queueDriver !== 'sync'`). A queue with a
+backlog had no surface at all; the only way to see it was Backlite's own
+dashboard.
+
+**The driver now names the engine: `backlite`.** Not `database` either — that
+renders Laravel's `database-queue.retries` / `.memory` form, and writing those
+settings would be writing rows nothing reads (the trap `AGENTS.md` names for the
+gamification settings, one layer out). An unknown name renders upstream's
+custom-driver tile ("provided by an extension") plus the per-queue pause
+switches, which is the true sentence and the useful control.
+
+**The pause is persisted, where upstream's is not.** Upstream keeps pause state
+in its cache, so a restart resumes everything. A paused mail queue that resumed
+itself because the operator redeployed is the surprise a pause exists to prevent,
+so the set lives in a `forum_settings` row (`queue_paused`) and the module's mount
+replays it into `jobs.Service` at boot. Two consequences worth recording:
+
+* the API writes BOTH the setting and the live service, so a pause takes effect
+  without a restart, and
+* resuming CLEARS the held tasks' `wait_until`. Pausing cannot hold a task —
+  Backlite v0.8.0 has no per-queue hold — so a paused task re-enqueues itself
+  with a one-minute wait and spends no attempt. Without the clear, a resume would
+  take up to a minute to be noticed, which reads as a control that does nothing.
+
+**The failed list is read, not mirrored.** `pb/jobs/inspect.go` reads Backlite's
+own `backlite_tasks` / `backlite_tasks_completed` rows, so the counts cannot
+drift from what the dispatcher is doing, and a retry decodes the retained payload
+back into its task type (the queue name IS the type — the payload carries no
+class name) and re-queues the same task. A task whose body was not retained
+answers 422 rather than being replayed empty.
+
+**`schedulerStatus` stays `never-run`.** PocketBase's cron exposes a job's id and
+expression and records no last-run time, and the vendored application types the
+field without rendering it. Reporting `active` would be an invention; `never-run`
+is the field's "no information" value.
+
+Not ported, and each for a host reason: the `sync` driver (one durable
+dispatcher), `queue:work` / `listen` / `restart` and the scheduled work tick (the
+workers are goroutines started on `OnServe`, and `ReleaseAfter` is what recovers
+a task whose worker died with the process), and a custom-driver registry. See
+`docs/design/flarum/deviations.md` §19.
+
 ## THE SITEMAP'S SET URL CANNOT BE UPSTREAM'S (2026-11-29)
 
 The forum now serves the documents upstream `fof/sitemap` serves — a

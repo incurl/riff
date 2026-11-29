@@ -248,8 +248,13 @@ type Admin struct {
 	// PHPVersion is the PHP version upstream shows. riff has no PHP, so
 	// this is empty.
 	PHPVersion string `json:"phpVersion"`
-	// QueueDriver is the job queue driver. riff has no job queue, so
-	// this is "sync".
+	// QueueDriver is the job queue driver.
+	//
+	// It is `backlite` — the embedded queue this port runs (`pb/jobs`).
+	// Upstream's admin application branches on it: `sync` means "jobs run
+	// inline, no worker", `database` means a Laravel database queue, and
+	// anything else renders the "custom driver" tile plus the per-queue pause
+	// switches. Naming the real engine is what makes that panel true.
 	QueueDriver string `json:"queueDriver"`
 	// PausedQueues are the queues the operator paused.
 	PausedQueues []string `json:"pausedQueues"`
