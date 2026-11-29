@@ -46,6 +46,18 @@ type User struct {
 	DisplayName string
 	// AvatarURL is the account's avatar, empty when it has none.
 	AvatarURL string
+	// Email is the account's own address.
+	//
+	// IT IS SERIALISED ONLY FOR THE ACCOUNT ITSELF (`userResourceWithGroups`
+	// checks the caller against this id), which is upstream's rule: its
+	// `UserResource` makes `email` visible to `$actor->id === $user->id`. The
+	// shared-users contract still forbids exposing it on any OTHER account's
+	// resource — the forum's user list, post authors and mentions all render
+	// through the same serializer, and an attribute there would hand every reader
+	// every member's address. `docs/design/flarum/shared-users.md` records the
+	// boundary; this field is the one owner-scoped exception, because the admin
+	// Mail page's “this will send a test email to …” line reads it.
+	Email string
 	// IsAdmin reports whether the account administers the forum.
 	IsAdmin bool
 	// JoinedAt is when the account joined the forum.

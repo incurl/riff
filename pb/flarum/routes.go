@@ -784,7 +784,7 @@ func (m *Module) bootPayload(e *core.RequestEvent, admin bool) (frontend.BootPay
 	// and a relationship's identifier alone carries no attributes. The
 	// resource goes in beside the forum document, exactly as upstream's
 	// API document carries the actor.
-	payload.Resources = append(payload.Resources, m.api.UserResource(actor.User))
+	payload.Resources = append(payload.Resources, m.api.UserResourceFor(actor.User.ID, actor.User))
 
 	return payload, nil
 }
@@ -928,6 +928,26 @@ func (m *Module) adminSettings() map[string]any {
 		// driver to pick). A default of "mail" left the select empty.
 		"mail_driver": "smtp",
 		"mail_format": "multipart",
+		// THE TRANSPORT FIELDS MUST EXIST EVEN WHEN THEY ARE EMPTY.
+		//
+		// The Mail page registers a setting per field it renders, initialising it
+		// from `app.data.settings[key] ?? ''` — and `AdminPage.dirty()` compares that
+		// value against `app.data.settings[key]`. A key the payload OMITS therefore
+		// reads as `'' !== undefined`: CHANGED, on a page nobody has touched. That
+		// made `isChanged()` non-zero from the first render, and the page disables
+		// its “Send test email” button while the form is changed
+		// (`disabled={this.sendingTest || this.isChanged()}`) — so the button was
+		// dead on every instance that had not configured mail yet, which is exactly
+		// when an operator needs it. The read-through below overwrites these with
+		// the live mailer's values as soon as one is configured.
+		"mail_from":     "",
+		"mail_host":     "",
+		"mail_port":     "",
+		"mail_username": "",
+		// Never populated: PocketBase masks the password, and this page must not be
+		// a way to read it. The key exists so the form's field is not “changed”.
+		"mail_password":   "",
+		"mail_encryption": "",
 		// EMPTY, NOT UPSTREAM'S `noreply@localhost`. PocketBase validates the
 		// sender as an email address and REFUSES a bare hostname, so publishing
 		// upstream's default put a value in the form that made every Mail-page

@@ -5,6 +5,44 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE MAIL PAGE'S TEST BUTTON WAS DEAD, AND SAID "undefined" (2026-11-29)
+
+A follow-up to the entry below, found by an operator: the forum's "Send test
+email" button was disabled and its description read *"… to your email,
+undefined"*. Both halves are payload facts, and neither is a frontend fault.
+
+**A MISSING SETTING READS AS A CHANGED SETTING.** `AdminPage.dirty()` compares
+every Stream the page registers against `app.data.settings[key]`, and
+`setting(key)` initialises that Stream from `app.data.settings[key] ?? ''`. The
+Mail page registers one per field it renders — `mail_from`, `mail_format`,
+`mail_driver` and the driver’s five — and this payload published the five
+driver fields ONLY when a mailer was already configured (the read-through filled
+them). On an unconfigured instance they were absent, so each compared
+`'' !== undefined`: dirty, from the first render. The button is
+`disabled={sendingTest || isChanged()}`, so it could not be clicked on exactly
+the instance that needed it — and Save was permanently enabled, which is the
+other half of the same wrong answer. The five keys are now published as empty
+strings, so a pristine form is pristine.
+
+**THE ADDRESS WAS NEVER IN THE RESOURCE.** The description is
+`send_test_mail_text` with `{ email: app.session.user.email() }`, and
+`app.session.user` is the `users` resource from the boot payload’s store. This
+port’s user resource deliberately omits `email`, so `.email()` was `undefined`.
+The fix is upstream’s own rule rather than a new exposure: `UserResource.php`
+makes `email` visible to `$actor->id === $user->id` and nobody else, so
+`domain.User` gained `Email` (filled in BOTH projections — the repository’s and
+`session.userFromRecord`, because the payload’s caller comes from the session’s)
+and `userResourceWithGroups` serialises it only when the caller IS the record.
+The boot payload passes the caller id through the new
+`api.UserResourceFor(actor.ID, …)`; `api.UserResource` keeps rendering the
+generic view, so a post author, a mention and the user list still never carry an
+address.
+
+The recipient itself never depended on this: the handler sends to the
+administrator’s own address server-side (`actor.Record.GetString("email")`), so
+the mail always had somewhere to land — only the sentence and the button were
+wrong.
+
 ## THE MAIL FORM COULD NOT BE SAVED, SO THE TEST BUTTON COULD NOT SEND (2026-11-29)
 
 Two admin pages configure one mailer and neither was telling the truth about the

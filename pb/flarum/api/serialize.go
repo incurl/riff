@@ -79,6 +79,16 @@ func (s *Server) UserResource(user *domain.User) Resource {
 	return s.userResourceWithGroups("", user, user.Groups)
 }
 
+// UserResourceFor renders an account as the CALLER sees it.
+//
+// `actorID` is what makes the owner-scoped attributes appear — `email`, and the
+// notification preferences — so the boot payload's own resource uses this rather
+// than [Server.UserResource], which passes no actor and therefore renders the
+// generic view.
+func (s *Server) UserResourceFor(actorID string, user *domain.User) Resource {
+	return s.userResourceWithGroups(actorID, user, user.Groups)
+}
+
 // avatarURL is the public URL of an account's picture, or empty.
 //
 // The bytes come from PocketBase's `users.avatar` file, streamed through
@@ -172,6 +182,20 @@ func (s *Server) userResourceWithGroups(actorID string, user *domain.User, group
 		"canEditAvatar":           false,
 		"canEditGroups":           false,
 		"canDelete":               false,
+	}
+
+	// THE ACCOUNT'S OWN ADDRESS, AND ONLY EVER ITS OWN.
+	//
+	// Upstream's `UserResource` makes `email` visible to the actor for their own
+	// record (`->visible(fn ($user, $context) => $context->getActor()->id ===
+	// $user->id)`), and the admin Mail page's “this will send an email to …” line
+	// is its reader: without it that sentence said “undefined”. Every OTHER
+	// account's resource omits it — the same serializer renders post authors,
+	// mentions and the user list, so an unconditional attribute would hand every
+	// reader every member's address (see `domain.User.Email` and
+	// `docs/design/flarum/shared-users.md`).
+	if actorID != "" && actorID == user.ID && user.Email != "" {
+		attributes["email"] = user.Email
 	}
 
 	relationships := map[string]Relationship{

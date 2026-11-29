@@ -263,6 +263,12 @@ func (r *Resolver) userFromRecord(record *core.Record) (*domain.User, error) {
 		Username:    username,
 		DisplayName: username,
 		IsAdmin:     record.Collection().Name == core.CollectionNameSuperusers,
+		// Read HERE as well as in the repository, for the same reason the
+		// suspension columns are: the boot payload's caller resource is built from
+		// THIS projection (`Resolver.Resolve` → `Actor.User`), and the admin Mail
+		// page's “will send an email to …” line reads the address off it. Only the
+		// owner ever sees it — `api.userResourceWithGroups` checks the caller.
+		Email: strings.TrimSpace(record.Email()),
 	}
 
 	if avatar := record.GetString("avatar"); avatar != "" {

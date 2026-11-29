@@ -313,6 +313,9 @@ func (r *Repository) userFromRecord(record *core.Record) (*domain.User, error) {
 		Username:    username,
 		DisplayName: username,
 		IsAdmin:     record.Collection().Name == core.CollectionNameSuperusers,
+		// Read here and serialised ONLY for the account itself — see
+		// `domain.User.Email`.
+		Email: strings.TrimSpace(record.Email()),
 	}
 
 	if avatar := record.GetString("avatar"); avatar != "" {

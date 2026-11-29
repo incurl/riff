@@ -567,4 +567,88 @@ func TestAdmin_AFreshInstanceDoesNotShipAPlaceholderRelay(t *testing.T) {
 	configured := module.adminSettings()
 	assert.Equal(t, "smtp.example.com", configured["mail_host"])
 	assert.Equal(t, "forum@example.com", configured["mail_from"])
+	// Every value the form compares against must be a STRING, or `dirty()`
+	// reports a change nobody made and the test button stays disabled.
+	for _, key := range []string{"mail_host", "mail_port", "mail_username", "mail_password", "mail_encryption", "mail_from"} {
+		assert.IsType(t, "", configured[key], "%q must be a string", key)
+	}
+}
+
+// TestAdmin_TheMailPagePayloadIsNotChangedOnAFreshInstance pins the reason the
+// "Send test email" button was dead.
+//
+// The page registers a setting per field it renders and `AdminPage.dirty()`
+// compares each one against `app.data.settings[key]`. A key the payload OMITS is
+// read as `” !== undefined` \u2014 CHANGED, on a page nobody has touched \u2014 and the
+// button is `disabled={sendingTest || isChanged()}`. The five driver fields were
+// only published when a mailer was CONFIGURED, so on exactly the instance that
+// needed the button (one setting mail up) it could never be enabled.
+func TestAdmin_TheMailPagePayloadIsNotChangedOnAFreshInstance(t *testing.T) {
+	_, _, module := newTestForumModule(t)
+
+	settings := module.adminSettings()
+
+	// Every key `MailPage.mailSettingItems()` registers a Stream for.
+	keys := []string{
+		"mail_from", "mail_format", "mail_driver",
+		"mail_host", "mail_port", "mail_username", "mail_password", "mail_encryption",
+	}
+
+	for _, key := range keys {
+		value, ok := settings[key]
+		require.True(t, ok, "the payload must name %q, or the form reads it as changed", key)
+		assert.IsType(t, "", value, "%q must be a string: the form's Stream is typed string", key)
+	}
+}
+
+// TestAdmin_TheCallerCarriesItsOwnEmail pins the "this will send an email to\u2026"
+// line, which reads `app.session.user.email()`.
+//
+// The forum's user resource deliberately omits `email` for every account but the
+// CALLER \u2014 upstream's `UserResource` makes it visible to
+// `$actor->id === $user->id` \u2014 and the boot payload used to render the caller
+// without an actor, so the attribute was absent and the sentence said
+// "undefined".
+func TestAdmin_TheCallerCarriesItsOwnEmail(t *testing.T) {
+	app, handler := newTestForum(t)
+
+	admin := testSuperuser(t, app)
+
+	recorder := do(t, handler, http.MethodGet, "/forum/admin", "", admin)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	payload := bootPayloadOf(t, recorder)
+
+	var caller map[string]any
+	for _, entry := range payload.Resources {
+		resource, ok := entry.(map[string]any)
+		require.True(t, ok, "a payload resource should be an object")
+
+		if resource["type"] != "users" || resource["id"] != payload.Session.UserID {
+			continue
+		}
+
+		attributes, ok := resource["attributes"].(map[string]any)
+		require.True(t, ok, "the user resource should carry attributes")
+		caller = attributes
+	}
+	require.NotNil(t, caller, "the boot payload must carry the caller as a resource")
+	require.Contains(t, caller, "email", "the Mail page reads the caller's own address")
+	assert.Equal(t, "forum-admin@example.com", caller["email"])
+
+	// ANOTHER account's resource does not carry it, and the caller cannot read
+	// it either: the attribute is owner-scoped, not public.
+	other := testUser(t, app, "mailother")
+
+	seen := do(t, handler, http.MethodGet, "/forum/api/users/"+other.Id, "", admin)
+	require.Equal(t, http.StatusOK, seen.Code, seen.Body.String())
+
+	var document struct {
+		Data struct {
+			Attributes map[string]any `json:"attributes"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(seen.Body.Bytes(), &document))
+	assert.NotContains(t, document.Data.Attributes, "email",
+		"another account's address must never be serialised")
 }
