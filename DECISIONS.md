@@ -5,6 +5,102 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## POLLING IS GONE: AN EMBEDDED CENTRIFUGE NODE AND AN EMBEDDED BACKLITE QUEUE (2026-11-29)
+
+The forum used to stay current by asking again: `liveRefresh.ts` revalidated the
+open page every 30 seconds, and four background jobs were detached goroutines
+(link previews, motion-photo inspection) or a 30-second sweeper (webhook
+delivery). Both are the same defect wearing different clothes — the answer is
+only as fresh as the last poll, a missed tick is silently lost, and a restart
+drops whatever was in a goroutine. This replaces both with the two embedded
+systems the port's single-process constraint allows: `centrifugal/centrifuge`
+(in-memory engine) for realtime, `mikestefanello/backlite` over PocketBase's own
+SQLite for durable work. Still one PID, one database, one binary.
+
+### Realtime: one node, per-connection authorization, collection-level publishing
+
+The node is created by the forum module and started in a goroutine on
+`OnServe`; there is no Centrifugo service and no Redis, because the in-memory
+engine is what a medium instance actually needs and a second process would
+violate the constraint that made the port worthwhile.
+
+Two API details decide the security model. **Credentials cannot come from
+`OnConnecting`** for a browser client: a WebSocket handshake cannot carry an
+`Authorization` header set by JavaScript, so `ServeHTTP` resolves the caller
+from the same three credentials every other forum surface accepts (cookie,
+bearer token, PAT, plus an `?access_token=` parameter) and injects them with
+`centrifuge.SetCredentials`; `OnConnecting` returns an EMPTY reply, because
+returning credentials there would shadow the context and — with an empty set —
+disconnect every client. **`SubscribeEvent` does not carry the user**, so
+authorization has to be a PER-CONNECTION handler installed in `OnConnect`,
+where `client.UserID()` is known. A node-wide `OnSubscribe` cannot answer "may
+THIS reader watch this discussion" and any attempt to fake it is how a private
+channel becomes public.
+
+Publications live on the collections, not in the handlers: `forum_posts`,
+`forum_discussions`, `forum_likes` and `notifications` after-success hooks emit
+`{"type":…,"data":{…}}`. A publish call in each write path would eventually
+miss the import path, a plugin, or a test's direct `app.Save` — which is exactly
+the class of bug that makes a live feed work for replies and not for edits. The
+history stream is 25 entries for one minute: enough for a reconnect to RECOVER
+what it missed without a page reload, and honestly short for a longer gap,
+where revalidating the page is the right answer anyway.
+
+Polling is deleted rather than disabled (`liveRefresh.ts` and its test are
+gone). The index page revalidates page 1 in place on a `forum` event — scroll
+position and the active filter survive — and the discussion page calls the
+existing `catchUp()`, which captures `viewingEnd()` first and fetches only the
+posts it does not hold.
+
+Presence is pushed, not asked for: `EmitPresence` + `EmitJoinLeave` on the
+subscribe reply, `PushJoinLeave` only when the client asked. The join/leave
+payload carries `conn_info` (username + avatar path) so "N viewing" is a render
+of data already on the wire.
+
+### The queue: durable, retried, and honest about what a PocketBase transaction cannot do
+
+`pb/jobs` owns the engine, `pb/hooks` owns the work, and the arrow points one
+way (`pb/hooks` → `pb/jobs`). The four task kinds are notification email,
+webhook delivery, link previews and motion-photo inspection. Backlite stores
+tasks in PocketBase's own SQLite (`backlite_tasks`), starts its dispatcher on
+`OnServe`, and is stopped on both `OnBootstrapClear` and `OnTerminate` — the
+graceful `Stop` first, the context cancel second, so an in-flight task is not
+abandoned mid-write.
+
+**The one guarantee this cannot make is transactional enqueue.** PocketBase's
+`core.App` does not expose the `*sql.Tx` of a transaction (`dbx.Tx` keeps it
+private), so a task cannot join the caller's transaction. Every enqueue is its
+own transaction, and every worker tolerates a missing subject row: a write that
+rolls back after the hook ran leaves one orphan task that executes once, finds
+nothing, and succeeds. That is an empty execution, not a duplicate delivery —
+the alternative (no task) would lose real work.
+
+**The webhook row keeps its own retry schedule.** `WebhookTask` is
+`MaxAttempts: 1`; the worker returns the delay it wants, and the queue
+re-enqueues the SAME delivery with `Wait`. A second schedule inside the queue
+would make `attempts` and `next_attempt_at` — the columns the operator reads —
+lie. The 30-second drain goroutine is gone; the only thing left of it is a
+ONE-SHOT recovery sweep on `OnServe`, which re-enqueues rows that were already
+pending when the process started (a row written by an older binary has no task,
+and no amount of waiting would create one). That is a repair, not a poll.
+
+Email becomes retryable for the first time: `DeliverNotificationEmail` sends
+synchronously and returns the SMTP error (which is what the queue retries),
+while `DispatchInboxEmail` keeps its best-effort behaviour for the inline path
+that a bare test app still uses. Every dispatch site checks `jobs.FromApp` and
+prefers the queue, falling back to the old goroutine when no queue was
+installed — which is why the existing suites kept their meaning: they run the
+inline path, production runs the durable one, and both call the same function.
+
+The dashboard is Backlite's own UI, mounted at `<forum base path>/queue` and
+administrator-only (its rows name the accounts a task concerns). It is two
+routes, `/queue` and `/queue/{path...}`, because the library's mux registers a
+pattern for its root and one per sub-page. It also accepts
+`?access_token=<superuser token>`, resolved by a loader bound before
+`apis.RequireSuperuserAuth`: a browser cannot put an `Authorization` header on a
+plain navigation, and a dashboard only an HTTP client can open is a control
+nobody uses.
+
 ## THE FORUM'S SPECIFICATION IS ITS FRONTEND, SO THE GUARD IS A BROWSER (2026-11-27)
 
 Asked whether porting Flarum onto PocketBase and Go was a good idea. The
