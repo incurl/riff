@@ -2,16 +2,15 @@ package connect
 
 import (
 	"context"
-	"net"
-	"strconv"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/mailer"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/emptypb"
 
+	"github.com/incurl/riff/pb/mail"
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
 )
 
@@ -119,6 +118,25 @@ func (s *InstanceServer) UpdateInstanceSetting(ctx context.Context, req *v1.Upda
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err.Error())
 	}
+
+	// THE MEMOS SETTINGS PAGE WRITES THE INSTANCE'S MAILER.
+	//
+	// PocketBase owns the SMTP configuration (`app.Settings().SMTP` plus the
+	// sender in `Meta`), and it is what both the memos inbox and the forum
+	// send through. The form the operator fills in is this Memos-shaped body,
+	// so it is translated at the one point it is saved. Doing it here rather
+	// than at send time means the values are visible in PocketBase's own
+	// dashboard and used by its system mail too, and a "test email" can use
+	// exactly what was just saved.
+	if key == "NOTIFICATION" {
+		emailSetting := req.GetSetting().GetNotificationSetting().GetEmail()
+		if emailSetting != nil {
+			if err := mail.Apply(s.app, mail.FromNotificationSetting(emailSetting)); err != nil {
+				return nil, connect.NewError(connect.CodeInternal, err.Error())
+			}
+		}
+	}
+
 	existing, findErr := s.app.FindFirstRecordByFilter("instance_settings", "key={:k}", map[string]any{"k": key})
 	var rec *core.Record
 	if findErr == nil {
@@ -138,47 +156,70 @@ func (s *InstanceServer) UpdateInstanceSetting(ctx context.Context, req *v1.Upda
 	return recordToInstanceSetting(rec), nil
 }
 
-// TestInstanceEmailSetting validates the supplied SMTP settings.
-// Phase 5 makes the call a real reachability check: we open a
-// TCP connection to SmtpHost:SmtpPort with a 5 s timeout and
-// report the result. A successful dial means the operator's
-// SMTP server is at least reachable on the network; a failed
-// dial returns FailedPrecondition so the admin settings page
-// can surface a meaningful error.
+// TestInstanceEmailSetting sends a REAL test email.
 //
-// The handler does NOT send a real email; that would
-// require credentials and a test recipient. The dial-only
-// behaviour is the same trade-off the upstream Memos version
-// makes (server/api/notification_email.go::SendTestEmail
-// sends for real, but the upstream RPC handler does not call
-// it from the settings page — the admin UI dials a separate
-// probe port). Keeping the dial here gives the frontend a
-// network-level signal without the credentials round-trip.
+// It used to be a TCP dial: it proved the port was open and nothing else — not
+// the credentials, not the TLS mode, not that the sender address would be
+// accepted. Now the operator's click goes through PocketBase's mailer with the
+// settings they just typed, and the provider's error is returned verbatim, so
+// the settings page shows what actually failed.
+//
+// The values in the request are APPLIED before the send, which is what the
+// settings page has already done by the time the button is enabled (it saves,
+// then tests). A caller that omits the body tests the saved configuration.
 func (s *InstanceServer) TestInstanceEmailSetting(ctx context.Context, req *v1.TestInstanceEmailSettingRequest) (*emptypb.Empty, error) {
 	if err := requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	email := req.GetEmail()
-	if email == nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "email settings are required")
+
+	emailSetting := req.GetEmail()
+	if emailSetting == nil {
+		stored := mail.FromInstanceSetting(s.app)
+		if !stored.Enabled {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "email notifications are not enabled")
+		}
+	} else {
+		if !emailSetting.GetEnabled() {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, "email notifications are not enabled")
+		}
+		if strings.TrimSpace(emailSetting.GetSmtpHost()) == "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, "smtp_host is required")
+		}
+		if err := mail.Apply(s.app, mail.FromNotificationSetting(emailSetting)); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err.Error())
+		}
 	}
-	if email.SmtpHost == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "smtp_host is required")
+
+	if !mail.Configured(s.app) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "the mailer is not configured")
 	}
-	port := int(email.GetSmtpPort())
-	if port <= 0 || port > 65535 {
-		port = 587
+
+	recipient := strings.TrimSpace(req.GetRecipientEmail())
+	if recipient == "" {
+		// Fall back to the caller's own address so the button still has
+		// somewhere to land; `requireAdmin` above guarantees a superuser.
+		if viewer := CurrentUser(ctx); viewer != nil {
+			recipient = strings.TrimSpace(viewer.GetString("email"))
+		}
 	}
-	addr := net.JoinHostPort(email.SmtpHost, strconv.Itoa(port))
-	// 5s gives a slow server (cross-region) a chance without
-	// making the admin wait forever.
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.Dial("tcp", addr)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			"smtp server is not reachable at "+addr+": "+err.Error())
+	if recipient == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "no recipient email address")
 	}
-	_ = conn.Close()
+
+	message := &mailer.Message{
+		From:    mail.Address(mail.DefaultFrom(s.app), s.app.Settings().Meta.SenderName),
+		To:      mail.Addresses(recipient),
+		Subject: "[Riff] Test email",
+		Text:    "This is a test email from your Riff notification settings.",
+	}
+	if replyTo := mail.FromInstanceSetting(s.app).ReplyTo; replyTo != "" {
+		message.Headers = map[string]string{"Reply-To": replyTo}
+	}
+
+	if err := mail.Client(s.app).Send(message); err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "the test email could not be sent: "+err.Error())
+	}
+
 	return &emptypb.Empty{}, nil
 }
 

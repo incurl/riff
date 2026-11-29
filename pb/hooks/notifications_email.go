@@ -8,19 +8,21 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/mailer"
 
-	"github.com/incurl/riff/internal/email"
 	"github.com/incurl/riff/internal/profile"
+	"github.com/incurl/riff/pb/mail"
 
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
 )
 
-// EmailSender is the seam the dispatcher uses to hand a
-// prepared (config, message) pair to a transport. It matches
-// the notification.EmailSender shape from upstream Memos and
-// lets tests substitute a stub that records the call without
-// opening a TCP connection.
-type EmailSender func(*email.Config, *email.Message)
+// EmailSender hands a prepared message to a transport and returns its error.
+//
+// Production uses PocketBase's mailer (`mail.Client(app).Send`), so the
+// message travels the same path as PocketBase's own system mail — same SMTP
+// settings, same `OnMailerSend` hook. Tests substitute a stub that records the
+// call, and the queue path relies on the ERROR: it is what decides a retry.
+type EmailSender func(*mailer.Message) error
 
 // EmailDispatcher turns a notifications row into an SMTP
 // message, when the admin has configured SMTP and the receiver
@@ -40,11 +42,16 @@ type EmailDispatcher struct {
 	sender  EmailSender
 }
 
-// NewEmailDispatcher builds a dispatcher. A nil sender falls
-// back to email.SendAsync, matching the Memos upstream default.
+// NewEmailDispatcher builds a dispatcher. A nil sender falls back to the app's
+// PocketBase mailer.
 func NewEmailDispatcher(p *profile.Profile, app core.App, sender EmailSender) *EmailDispatcher {
 	if sender == nil {
-		sender = email.SendAsync
+		sender = func(msg *mailer.Message) error {
+			if app == nil {
+				return errors.New("notifications_email: no app to send with")
+			}
+			return mail.Client(app).Send(msg)
+		}
 	}
 	return &EmailDispatcher{profile: p, app: app, sender: sender}
 }
@@ -56,12 +63,11 @@ func NewEmailDispatcher(p *profile.Profile, app core.App, sender EmailSender) *E
 // instance URL, invalid SMTP config) returns nil so the caller
 // never has to inspect the error path.
 func (d *EmailDispatcher) DispatchInboxEmail(ctx context.Context, rec *core.Record) error {
-	config, msg, err := d.prepareInboxEmail(ctx, rec)
+	msg, err := d.prepareInboxEmail(ctx, rec)
 	if err != nil || msg == nil {
 		return err
 	}
-	d.sender(config, msg)
-	return nil
+	return d.sender(msg)
 }
 
 // DeliverNotificationEmail sends one notification's email SYNCHRONOUSLY.
@@ -75,24 +81,28 @@ func (d *EmailDispatcher) DispatchInboxEmail(ctx context.Context, rec *core.Reco
 // "There is nothing to send" — the row was deleted, no SMTP setting, no
 // receiver address, a kind with no template — is a nil return, because retrying
 // it would never produce a different outcome.
-func (d *EmailDispatcher) DeliverNotificationEmail(ctx context.Context, notificationID string) error {
+func (d *EmailDispatcher) DeliverNotificationEmail(ctx context.Context, notificationID, collection string) error {
 	if d == nil || d.app == nil || notificationID == "" {
 		return nil
 	}
 
-	rec, err := d.app.FindRecordById("notifications", notificationID)
+	if strings.TrimSpace(collection) == "" {
+		collection = "notifications"
+	}
+
+	rec, err := d.app.FindRecordById(collection, notificationID)
 	if err != nil {
 		// The receiver read and deleted the notification between the write
 		// and the worker; there is nothing left to email about.
 		return nil //nolint:nilerr // a deleted notification is a finished task, not a failure
 	}
 
-	config, msg, err := d.prepareInboxEmail(ctx, rec)
+	msg, err := d.prepareInboxEmail(ctx, rec)
 	if err != nil || msg == nil {
 		return err
 	}
 
-	return email.Send(config, msg)
+	return d.sender(msg)
 }
 
 // prepareInboxEmail builds the message for one notification row.
@@ -101,50 +111,59 @@ func (d *EmailDispatcher) DeliverNotificationEmail(ctx context.Context, notifica
 // all, so the synchronous path and the queued path cannot disagree about
 // which notifications are emailable. A nil message with a nil error means
 // "nothing to send".
-func (d *EmailDispatcher) prepareInboxEmail(ctx context.Context, rec *core.Record) (*email.Config, *email.Message, error) {
+func (d *EmailDispatcher) prepareInboxEmail(ctx context.Context, rec *core.Record) (*mailer.Message, error) {
 	if rec == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
-	emailSetting, err := d.notificationEmailSetting(ctx)
-	if err != nil {
-		return nil, nil, errors.Wrap(err, "notifications_email: failed to load email setting")
-	}
-	if emailSetting == nil || !emailSetting.GetEnabled() {
-		return nil, nil, nil
+	if !mail.Configured(d.app) {
+		// The mailer is PocketBase's, so "configured" is its own SMTP block:
+		// one answer for the whole instance, whichever admin page wrote it.
+		return nil, nil
 	}
 	if d.baseURL() == "" {
 		slog.Warn("notifications_email: skipping email, instance URL not set",
 			slog.String("notification_id", rec.Id),
 			slog.String("receiver_id", rec.GetString("user")))
-		return nil, nil, nil
+		return nil, nil
 	}
 	receiver, err := d.app.FindRecordById("users", rec.GetString("user"))
 	if err != nil {
-		return nil, nil, errors.Wrap(err, "notifications_email: failed to load receiver")
+		return nil, errors.Wrap(err, "notifications_email: failed to load receiver")
 	}
 	receiverEmail := strings.TrimSpace(receiver.GetString("email"))
 	if receiverEmail == "" {
-		return nil, nil, nil
+		return nil, nil
 	}
 
-	// Build a per-kind message. Unknown kinds are a silent
-	// no-op so the dispatcher never needs to be updated when
-	// a new notification type is introduced in the future.
+	// The reader's own preference for EMAIL on this kind. The forum's settings
+	// page writes `notify_{kind}_email` independently of the bell, so a member
+	// who turned email off must not receive it just because the in-app alert is
+	// still on.
+	if !notificationEmailAllowed(d.app, rec.GetString("user"), rec.GetString("type")) {
+		return nil, nil
+	}
+
+	// Build a per-kind message. Unknown kinds are a silent no-op so the
+	// dispatcher never needs to be updated when a new notification type is
+	// introduced in the future.
 	msg, err := d.buildMessage(ctx, rec, receiver)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if msg == nil {
-		return nil, nil, nil
-	}
-	msg.ReplyTo = emailSetting.GetReplyTo()
-
-	config := d.configFromSetting(emailSetting)
-	if err := config.Validate(); err != nil {
-		return nil, nil, errors.Wrap(err, "notifications_email: invalid notification email setting")
+		return nil, nil
 	}
 
-	return config, msg, nil
+	// The reply-to is the memos setting's, because PocketBase's own settings
+	// model has no such field; everything else comes from the mailer.
+	if replyTo := mail.FromInstanceSetting(d.app).ReplyTo; replyTo != "" {
+		if msg.Headers == nil {
+			msg.Headers = map[string]string{}
+		}
+		msg.Headers["Reply-To"] = replyTo
+	}
+
+	return msg, nil
 }
 
 // DispatchTestEmail sends a one-off "test email from your
@@ -168,18 +187,20 @@ func (d *EmailDispatcher) DispatchTestEmail(_ context.Context, setting *v1.Insta
 		// omitted the recipient_email field.
 		return errors.New("no recipient email address")
 	}
-	config := d.configFromSetting(setting)
-	if err := config.Validate(); err != nil {
-		return errors.Wrap(err, "invalid email setting")
-	}
-	msg := &email.Message{
-		To:      []string{recipientEmail},
+
+	msg := &mailer.Message{
+		From:    mail.Address(setting.GetFromEmail(), setting.GetFromName()),
+		To:      mail.Addresses(recipientEmail),
 		Subject: "[Riff] Test email",
-		Body:    "This is a test email from your Riff notification settings.",
-		ReplyTo: setting.GetReplyTo(),
+		Text:    "This is a test email from your Riff notification settings.",
 	}
-	d.sender(config, msg)
-	return nil
+	if replyTo := setting.GetReplyTo(); replyTo != "" {
+		msg.Headers = map[string]string{"Reply-To": replyTo}
+	}
+
+	// Synchronous on purpose: the operator clicked a button and wants the
+	// provider's error in the response, not a task that retries quietly.
+	return d.sender(msg)
 }
 
 // buildMessage routes on the row's type. The memos each
@@ -187,7 +208,7 @@ func (d *EmailDispatcher) DispatchTestEmail(_ context.Context, setting *v1.Insta
 // memo is a silent no-op so a deleted memo (e.g. the user
 // removed it between the inbox write and the email
 // dispatch) does not become an error.
-func (d *EmailDispatcher) buildMessage(ctx context.Context, rec *core.Record, receiver *core.Record) (*email.Message, error) {
+func (d *EmailDispatcher) buildMessage(ctx context.Context, rec *core.Record, receiver *core.Record) (*mailer.Message, error) {
 	switch rec.GetString("type") {
 	case "SPACE_INVITATION":
 		return d.buildSpaceInvitationMessage(ctx, rec, receiver)
@@ -196,7 +217,10 @@ func (d *EmailDispatcher) buildMessage(ctx context.Context, rec *core.Record, re
 	case "MEMO_MENTION":
 		return d.buildMemoMentionMessage(ctx, rec, receiver)
 	default:
-		return nil, nil
+		// A forum notification. Its row carries a subject and an excerpt
+		// instead of a memos payload, so ONE message covers every kind — a
+		// reply, a like, a mention — and a new kind needs no change here.
+		return d.buildForumNotificationMessage(rec, receiver)
 	}
 }
 
@@ -222,27 +246,11 @@ func (d *EmailDispatcher) notificationEmailSetting(_ context.Context) (*v1.Insta
 	return body.GetEmail(), nil
 }
 
-func (d *EmailDispatcher) configFromSetting(s *v1.InstanceSetting_NotificationSetting_EmailSetting) *email.Config {
-	if s == nil {
-		return &email.Config{}
-	}
-	return &email.Config{
-		SMTPHost:     s.GetSmtpHost(),
-		SMTPPort:     int(s.GetSmtpPort()),
-		SMTPUsername: s.GetSmtpUsername(),
-		SMTPPassword: s.GetSmtpPassword(),
-		FromEmail:    s.GetFromEmail(),
-		FromName:     s.GetFromName(),
-		UseTLS:       s.GetUseTls(),
-		UseSSL:       s.GetUseSsl(),
-	}
-}
-
 // buildSpaceInvitationMessage renders a one-line plain text
 // invitation email. The subject and the body both reference
 // the space title the admin offered, and link back to the
 // inbox so the receiver can accept in one click.
-func (d *EmailDispatcher) buildSpaceInvitationMessage(_ context.Context, rec *core.Record, receiver *core.Record) (*email.Message, error) {
+func (d *EmailDispatcher) buildSpaceInvitationMessage(_ context.Context, rec *core.Record, receiver *core.Record) (*mailer.Message, error) {
 	raw := rec.GetString("payload")
 	if raw == "" {
 		return nil, nil
@@ -276,11 +284,7 @@ func (d *EmailDispatcher) buildSpaceInvitationMessage(_ context.Context, rec *co
 		"",
 		"You are receiving this because an administrator of this Space invited you.",
 	}, "\n")
-	return &email.Message{
-		To:      []string{receiver.GetString("email")},
-		Subject: fmt.Sprintf("[Riff] %s invited you to join \"%s\"", senderName, body.Space.Title),
-		Body:    text,
-	}, nil
+	return d.newMessage(receiver, fmt.Sprintf("[Riff] %s invited you to join \"%s\"", senderName, body.Space.Title), text), nil
 }
 
 // buildMemoCommentMessage renders the "X commented on your
@@ -289,7 +293,7 @@ func (d *EmailDispatcher) buildSpaceInvitationMessage(_ context.Context, rec *co
 // either is missing or hidden, the dispatcher returns a
 // nil message (the inbox row stays, but the email is
 // suppressed).
-func (d *EmailDispatcher) buildMemoCommentMessage(_ context.Context, rec *core.Record, receiver *core.Record) (*email.Message, error) {
+func (d *EmailDispatcher) buildMemoCommentMessage(_ context.Context, rec *core.Record, receiver *core.Record) (*mailer.Message, error) {
 	raw := rec.GetString("payload")
 	if raw == "" {
 		return nil, nil
@@ -332,18 +336,14 @@ func (d *EmailDispatcher) buildMemoCommentMessage(_ context.Context, rec *core.R
 		"",
 		"You are receiving this because you own this memo.",
 	}, "\n")
-	return &email.Message{
-		To:      []string{receiver.GetString("email")},
-		Subject: fmt.Sprintf("[Riff] %s commented on your memo", senderName),
-		Body:    text,
-	}, nil
+	return d.newMessage(receiver, fmt.Sprintf("[Riff] %s commented on your memo", senderName), text), nil
 }
 
 // buildMemoMentionMessage is the "X mentioned you in a memo"
 // variant. The related_memo is the conversational parent
 // when the mention was posted in a comment; when set, we
 // require visibility on it too.
-func (d *EmailDispatcher) buildMemoMentionMessage(_ context.Context, rec *core.Record, receiver *core.Record) (*email.Message, error) {
+func (d *EmailDispatcher) buildMemoMentionMessage(_ context.Context, rec *core.Record, receiver *core.Record) (*mailer.Message, error) {
 	raw := rec.GetString("payload")
 	if raw == "" {
 		return nil, nil
@@ -390,11 +390,7 @@ func (d *EmailDispatcher) buildMemoMentionMessage(_ context.Context, rec *core.R
 		"",
 		"You are receiving this because you were mentioned in this memo.",
 	}, "\n")
-	return &email.Message{
-		To:      []string{receiver.GetString("email")},
-		Subject: fmt.Sprintf("[Riff] %s mentioned you in a memo", senderName),
-		Body:    text,
-	}, nil
+	return d.newMessage(receiver, fmt.Sprintf("[Riff] %s mentioned you in a memo", senderName), text), nil
 }
 
 func (d *EmailDispatcher) baseURL() string {

@@ -203,6 +203,14 @@ func (s *Server) saveSettingsHandler(e *core.RequestEvent) error {
 		}
 	}
 
+	// The Mail page's form is a view of the INSTANCE'S mailer, not a second
+	// transport: a save that touches `mail_*` writes PocketBase's SMTP
+	// configuration, which is what the forum and the memos inbox both send
+	// through. A save that touches anything else must not rewrite it.
+	if err := s.applyForumMailSettings(settings); err != nil {
+		return fail(e, errInternal("The mail settings could not be applied.", err))
+	}
+
 	return s.writeEmpty(e, http.StatusNoContent)
 }
 

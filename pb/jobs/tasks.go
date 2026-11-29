@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"strings"
 	"time"
 
 	"github.com/mikestefanello/backlite"
@@ -41,6 +42,26 @@ var retainedForAWeek = &backlite.Retention{
 // the payload free of the account's email address.
 type EmailTask struct {
 	NotificationID string `json:"notification_id"`
+	// Collection is the table the notification lives in.
+	//
+	// There are TWO, and they are not the same table: the memos inbox writes
+	// `notifications`, and the forum writes `forum_notifications` (its own
+	// collection, with its own kind values and relationship fields). The
+	// payload therefore has to name the one it means — a task that only carried
+	// an id would make the worker choose, and choosing wrong is a silent
+	// no-op.
+	//
+	// Empty means `notifications`: a task queued by a binary that did not have
+	// this field yet is still deliverable.
+	Collection string `json:"collection,omitempty"`
+}
+
+// NotificationCollection is the task's collection, defaulted.
+func (t EmailTask) NotificationCollection() string {
+	if strings.TrimSpace(t.Collection) == "" {
+		return "notifications"
+	}
+	return t.Collection
 }
 
 // Config implements backlite.Task.

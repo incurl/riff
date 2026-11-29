@@ -25,6 +25,7 @@ func Register(app core.App) {
 	registerWebhookRecovery(app)
 	registerNotifications(app)
 	registerNotificationsEmailHook(app)
+	registerMailSettingsSync(app)
 
 	// PO-33 device binding. The scheduler purges
 	// expired in-flight authorizations; the

@@ -355,6 +355,11 @@ func main() {
 func buildProfileFromEnv() *profile.Profile {
 	p := &profile.Profile{
 		InstanceURL: os.Getenv("RIFF_INSTANCE_URL"),
+		// The forum's mount path travels with the profile so a forum
+		// notification email can link at its discussion. It is the same env var
+		// the module is mounted with, read here because the email dispatcher is
+		// built before the module.
+		ForumBasePath: envOr("RIFF_FORUM_BASE_PATH", flarum.DefaultBasePath),
 	}
 	if envBool("RIFF_RATE_LIMIT") {
 		p.RateLimit = true

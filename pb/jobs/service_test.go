@@ -23,11 +23,11 @@ import (
 )
 
 // emailWorkerFunc adapts a function to the EmailWorker seam.
-type emailWorkerFunc func(context.Context, string) error
+type emailWorkerFunc func(context.Context, string, string) error
 
 // DeliverNotificationEmail implements EmailWorker.
-func (f emailWorkerFunc) DeliverNotificationEmail(ctx context.Context, id string) error {
-	return f(ctx, id)
+func (f emailWorkerFunc) DeliverNotificationEmail(ctx context.Context, id, collection string) error {
+	return f(ctx, id, collection)
 }
 
 // webhookWorkerFunc adapts a function to the WebhookWorker seam.
@@ -161,7 +161,7 @@ func TestService_InstallsTheSchemaAndRunsATask(t *testing.T) {
 	var seen atomic.Value
 
 	service := newQueueApp(t, Workers{
-		Email: emailWorkerFunc(func(_ context.Context, id string) error {
+		Email: emailWorkerFunc(func(_ context.Context, id, _ string) error {
 			seen.Store(id)
 			return nil
 		}),
@@ -248,6 +248,6 @@ func TestEnqueue_WithoutAQueueIsANoOp(t *testing.T) {
 	testutil.DisableLogPersistence(app)
 
 	assert.Nil(t, FromApp(app))
-	assert.NoError(t, EnqueueEmail(app, "notification-1"))
+	assert.NoError(t, EnqueueEmail(app, "notifications", "notification-1"))
 	assert.NoError(t, EnqueueWebhook(app, "delivery-1"))
 }

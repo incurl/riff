@@ -628,24 +628,13 @@ func (s *Server) showGroupHandler(e *core.RequestEvent) error {
 // a 404 (or a body without `data`) leaves `response.data` undefined and
 // the page throws on it.
 //
-// riff sends its mail through PocketBase's own SMTP configuration
-// rather than through a forum-level mail driver, so the driver fields
-// are empty and the page renders without the upstream driver settings.
-// The bounce-reporting flags are false because there is no forum-level
-// mail driver to report bounces for.
+// riff sends its mail through PocketBase's own SMTP configuration rather than
+// through a forum-level mail driver, so the page is given the one driver that
+// configuration can honour (`smtp`) and its fields are the ones that map onto
+// it. The bounce-reporting flags are false because there is no forum-level mail
+// driver to report bounces for.
 func (s *Server) showMailSettingsHandler(e *core.RequestEvent) error {
-	return s.writeDocument(e, Document{Data: map[string]any{
-		"type": "mailSettings",
-		"id":   "mailSettings",
-		"attributes": map[string]any{
-			"fields":               map[string]any{},
-			"sending":              false,
-			"errors":               []any{},
-			"canReceiveWebhooks":   false,
-			"canProvisionWebhooks": false,
-			"webhookUrl":           nil,
-		},
-	}})
+	return s.writeDocument(e, s.mailSettingsResource())
 }
 
 // resetNotificationPreferencesHandler serves

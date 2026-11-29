@@ -173,6 +173,13 @@ func notificationFromRecord(record *core.Record) *domain.Notification {
 // who turned the kind off gets no row at all — upstream's
 // `NotificationSyncer`, which drops a notification whose
 // `notify_{type}_{driver}` preference is false.
+// CreateNotification writes one notification row.
+//
+// THE ROW IS THE NOTIFICATION, and the bell switch is what creates it: a member
+// who turned the kind off has asked for nothing on any channel. The email is an
+// ADDITIONAL channel for an accepted notification ([notificationEmailAllowed]),
+// not a way to receive one the reader declined — there is one inbox list, and a
+// row nobody wants to see would still appear in it.
 func (r *Repository) CreateNotification(notification *domain.Notification) error {
 	if !r.NotificationEnabled(notification.UserID, notification.Type) {
 		return nil
@@ -253,19 +260,33 @@ func (r *Repository) NotificationPreferences(userID string) map[string]any {
 	return preferences
 }
 
-// NotificationEnabled reports whether a user wants a notification kind, on
-// the alert channel.
+// NotificationEnabled reports whether the receiver wants the in-app ALERT for
+// this kind.
 //
 // A key that is not set answers the DEFAULT: on. That is the direction the
 // forum must fail in — a preference that cannot be read is a preference the
-// reader kept, and swallowing a notification because a profile row is
-// missing would lose a message nobody asked to lose.
+// reader kept, and swallowing a notification because a profile row is missing
+// would lose a message nobody asked to lose.
+//
+// [Repository.NotificationEnabledOn] is the channel-aware form; this spelling
+// means the alert, which is what every existing caller means.
 func (r *Repository) NotificationEnabled(userID, kind string) bool {
+	return r.NotificationEnabledOn(userID, kind, "alert")
+}
+
+// NotificationEnabledOn reports whether the receiver wants one CHANNEL of one
+// notification kind.
+//
+// `channel` is "alert" for the bell and "email" for mail — upstream's two
+// drivers. They are separate keys (`notify_{kind}_{driver}`), so a reader who
+// turned the bell off and kept email on must still receive the email, and the
+// reverse must not send one.
+func (r *Repository) NotificationEnabledOn(userID, kind, channel string) bool {
 	if userID == "" || kind == "" {
 		return false
 	}
 
-	key := NotificationPreferenceKey(kind, "alert")
+	key := NotificationPreferenceKey(kind, channel)
 
 	profile, err := r.FindUserProfile(userID)
 	if err != nil || profile == nil {

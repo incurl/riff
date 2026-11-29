@@ -168,6 +168,11 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	// page throws on it.
 	r.GET(api+"/mail/settings", s.showMailSettingsHandler)
 
+	// The Mail page's "send test email" button. It sends through the
+	// instance's mailer and answers with its error, so the page can show what
+	// the provider refused rather than a generic failure.
+	r.POST(api+"/mail/test", s.sendTestMailHandler)
+
 	// --- access tokens --------------------------------------------------
 	// The user security page lists the caller's access tokens. The
 	// route has to exist: the page destructures the answer with

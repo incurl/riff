@@ -38,7 +38,7 @@ type Workers struct {
 // "There is nothing to send" — no email setting, no address, the receiver
 // deleted the notification — is a nil return.
 type EmailWorker interface {
-	DeliverNotificationEmail(ctx context.Context, notificationID string) error
+	DeliverNotificationEmail(ctx context.Context, notificationID, collection string) error
 }
 
 // WebhookWorker attempts one user-webhook delivery.
@@ -68,7 +68,7 @@ func runEmail(ctx context.Context, worker EmailWorker, task EmailTask) error {
 	if worker == nil || task.NotificationID == "" {
 		return nil
 	}
-	return worker.DeliverNotificationEmail(ctx, task.NotificationID)
+	return worker.DeliverNotificationEmail(ctx, task.NotificationID, task.NotificationCollection())
 }
 
 // runWebhook is the webhook queue's processor.
@@ -119,11 +119,14 @@ func runMotionMedia(ctx context.Context, worker MotionMediaWorker, task MotionMe
 
 // EnqueueEmail queues one notification's email.
 //
+// `collection` is the table the row lives in: `notifications` for the memos
+// inbox, `forum_notifications` for the forum.
+//
 // It is a no-op when the app runs no queue, which is the state of a bare test
 // app: the caller (the inbox write hook) must never fail a notification
 // because the background engine was not installed.
-func EnqueueEmail(app core.App, notificationID string) error {
-	return enqueue(app, EmailTask{NotificationID: notificationID})
+func EnqueueEmail(app core.App, collection, notificationID string) error {
+	return enqueue(app, EmailTask{NotificationID: notificationID, Collection: collection})
 }
 
 // EnqueueWebhook queues one webhook delivery.

@@ -20,6 +20,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/plugins/uploads"
 	"github.com/incurl/riff/pb/flarum/repository"
 	"github.com/incurl/riff/pb/flarum/session"
+	"github.com/incurl/riff/pb/mail"
 )
 
 // mount binds the module's routes.
@@ -832,16 +833,20 @@ func (m *Module) adminSettings() map[string]any {
 		// Upstream's default is ON: the language selector is shown when the
 		// instance has more than one locale. The forum document serves the
 		// same setting, so the switch and the header agree.
-		"show_language_selector":         "1",
-		"default_route":                  "/all",
-		"display_name_driver":            "username",
-		"extension_bisect_state":         `{"ids":[],"low":0,"high":0}`,
-		"fontawesome_source":             "local",
-		"fontawesome_cdn_url":            "",
-		"fontawesome_kit_url":            "",
-		"forum_description":              "",
-		"forum_title":                    api.DefaultForumTitle,
-		"mail_driver":                    "mail",
+		"show_language_selector": "1",
+		"default_route":          "/all",
+		"display_name_driver":    "username",
+		"extension_bisect_state": `{"ids":[],"low":0,"high":0}`,
+		"fontawesome_source":     "local",
+		"fontawesome_cdn_url":    "",
+		"fontawesome_kit_url":    "",
+		"forum_description":      "",
+		"forum_title":            api.DefaultForumTitle,
+		// The Mail page builds its driver list from the fields the mail
+		// settings endpoint returns, and this port serves one driver: `smtp`
+		// (PocketBase owns the transport, so there is no sendmail or log
+		// driver to pick). A default of "mail" left the select empty.
+		"mail_driver":                    "smtp",
 		"mail_format":                    "multipart",
 		"mail_from":                      "noreply@localhost",
 		"open_as_app":                    "1",
@@ -864,6 +869,29 @@ func (m *Module) adminSettings() map[string]any {
 		"fontawesome_forced_style": "",
 		"welcome_message":          "",
 		"welcome_title":            "",
+	}
+
+	// The Mail page's non-secret fields are DEFAULTS from the live mailer.
+	//
+	// Upstream reads a driver's settings out of `app.data.settings`, and this
+	// port's mail transport is PocketBase's — so without these the page renders
+	// an EMPTY relay form on an instance that is already sending mail, and the
+	// next save would wipe the configuration it never showed. A value the forum
+	// stored itself still wins (the stored merge below runs after this), and the
+	// password is deliberately absent: PocketBase masks it, and this page must
+	// not be a way to read it.
+	live := mail.FromApp(m.app)
+	settings["mail_from"] = live.From
+	settings["mail_host"] = live.Host
+	settings["mail_port"] = strconv.Itoa(live.Port)
+	settings["mail_username"] = live.Username
+	if live.TLS {
+		settings["mail_encryption"] = "ssl"
+	} else {
+		settings["mail_encryption"] = "tls"
+	}
+	if live.Enabled {
+		settings["mail_driver"] = "smtp"
 	}
 
 	// The enabled plugins, as upstream's setting holds them: a JSON

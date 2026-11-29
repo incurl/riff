@@ -4,11 +4,106 @@ import (
 	"context"
 	"testing"
 
+	"connectrpc.com/connect/v2"
+	"github.com/pocketbase/pocketbase/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
 )
+
+// newSettingsAdmin creates a superuser for an admin-only settings test.
+//
+// `requireAdmin` looks at `IsSuperuser`, and the forum's administrator group is
+// not enough here: this is PocketBase's own settings surface.
+func newSettingsAdmin(t *testing.T, app core.App) *core.Record {
+	t.Helper()
+
+	collection, err := app.FindCollectionByNameOrId(core.CollectionNameSuperusers)
+	require.NoError(t, err)
+
+	admin := core.NewRecord(collection)
+	admin.Set("email", "settings-admin@example.com")
+	admin.Set("password", "settings-admin-pass")
+	require.NoError(t, app.Save(admin))
+
+	return admin
+}
+
+// TestUpdateInstanceSetting_MirrorsTheEmailSettingIntoTheMailer pins the bridge
+// that makes the memos settings page configure the INSTANCE's mailer.
+//
+// The form is Memos-shaped; the transport is PocketBase's. The save is the one
+// place the two meet, and this test reads PocketBase's settings afterwards
+// because that is what the mailer — and PocketBase's own system mail — use.
+func TestUpdateInstanceSetting_MirrorsTheEmailSettingIntoTheMailer(t *testing.T) {
+	app := newHookedApp(t)
+	inst := NewInstanceServer(app)
+	ctx := withViewer(context.Background(), newSettingsAdmin(t, app))
+
+	_, err := inst.UpdateInstanceSetting(ctx, &v1.UpdateInstanceSettingRequest{
+		Setting: &v1.InstanceSetting{
+			Name: "instance/settings/NOTIFICATION",
+			Value: &v1.InstanceSetting_NotificationSetting_{
+				NotificationSetting: &v1.InstanceSetting_NotificationSetting{
+					Email: &v1.InstanceSetting_NotificationSetting_EmailSetting{
+						Enabled:      true,
+						SmtpHost:     "smtp.example.com",
+						SmtpPort:     465,
+						SmtpUsername: "user",
+						SmtpPassword: "secret",
+						FromEmail:    "noreply@example.com",
+						FromName:     "Riff",
+						// Implicit TLS, the port-465 shape.
+						UseSsl: true,
+						// STARTTLS is on too, but SSL wins: PocketBase has one
+						// TLS flag, and a port-465 server refuses a plain
+						// connection.
+						UseTls: true,
+					},
+				},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	assert.True(t, app.Settings().SMTP.Enabled)
+	assert.Equal(t, "smtp.example.com", app.Settings().SMTP.Host)
+	assert.Equal(t, 465, app.Settings().SMTP.Port)
+	assert.Equal(t, "user", app.Settings().SMTP.Username)
+	assert.Equal(t, "secret", app.Settings().SMTP.Password)
+	assert.True(t, app.Settings().SMTP.TLS, "use_ssl is implicit TLS")
+	assert.Equal(t, "noreply@example.com", app.Settings().Meta.SenderAddress)
+	assert.Equal(t, "Riff", app.Settings().Meta.SenderName)
+}
+
+// TestTestInstanceEmailSetting_RefusesAnUnconfiguredMailer pins the difference
+// between "the port is open" and "mail works".
+//
+// The handler used to dial the SMTP host and answer success: no credentials, no
+// TLS mode, no sender — so an operator could get a green tick from a relay that
+// would reject every message. With no mailer configured, the honest answer is a
+// failure.
+func TestTestInstanceEmailSetting_RefusesAnUnconfiguredMailer(t *testing.T) {
+	app := newHookedApp(t)
+	inst := NewInstanceServer(app)
+	ctx := withViewer(context.Background(), newSettingsAdmin(t, app))
+
+	_, err := inst.TestInstanceEmailSetting(ctx, &v1.TestInstanceEmailSettingRequest{
+		Email: &v1.InstanceSetting_NotificationSetting_EmailSetting{
+			Enabled:   true,
+			SmtpHost:  "smtp.example.com",
+			SmtpPort:  587,
+			FromEmail: "noreply@example.com",
+		},
+		RecipientEmail: "admin@example.com",
+	})
+	require.Error(t, err, "an unreachable relay must be reported, not claimed as a success")
+
+	// The failure is the provider's, wrapped as FailedPrecondition so the
+	// settings page can show the message rather than a generic 500.
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+}
 
 // TestDefaultInstanceSettingForKey_CoversClosedSet pins the read-side
 // default helper against drift between splitInstanceSettingName and

@@ -40,27 +40,37 @@ var dispatcher *EmailDispatcher
 // falls back to the old inline dispatch — which keeps the existing dispatcher
 // tests meaningful without making them boot a worker pool.
 func registerNotificationsEmailHook(app core.App) {
-	app.OnRecordAfterCreateSuccess("notifications").BindFunc(func(e *core.RecordEvent) error {
-		defer func() { _ = e.Next() }()
-		if dispatcher == nil {
-			return nil
-		}
+	// BOTH inboxes: the memos one (`notifications`) and the forum's own
+	// (`forum_notifications`). They are separate tables — the forum's carries
+	// its own kind values and relationships — and one hook cannot serve both
+	// because the collection is what tells the dispatcher which row it is
+	// looking at.
+	for _, collection := range []string{"notifications", "forum_notifications"} {
+		collection := collection
 
-		if jobs.FromApp(e.App) != nil {
-			if err := jobs.EnqueueEmail(e.App, e.Record.Id); err != nil {
-				slog.Warn("notifications_email: could not enqueue the email",
-					slog.String("notification_id", e.Record.Id),
-					slog.String("error", err.Error()),
-				)
+		app.OnRecordAfterCreateSuccess(collection).BindFunc(func(e *core.RecordEvent) error {
+			defer func() { _ = e.Next() }()
+			if dispatcher == nil {
+				return nil
 			}
-			return nil
-		}
 
-		// We deliberately swallow the error. The inbox row
-		// already committed; an email send failure is a
-		// warn-only path, never a reason to roll anything
-		// back.
-		_ = dispatcher.DispatchInboxEmail(context.Background(), e.Record)
-		return nil
-	})
+			if jobs.FromApp(e.App) != nil {
+				if err := jobs.EnqueueEmail(e.App, collection, e.Record.Id); err != nil {
+					slog.Warn("notifications_email: could not enqueue the email",
+						slog.String("collection", collection),
+						slog.String("notification_id", e.Record.Id),
+						slog.String("error", err.Error()),
+					)
+				}
+				return nil
+			}
+
+			// We deliberately swallow the error. The inbox row
+			// already committed; an email send failure is a
+			// warn-only path, never a reason to roll anything
+			// back.
+			_ = dispatcher.DispatchInboxEmail(context.Background(), e.Record)
+			return nil
+		})
+	}
 }

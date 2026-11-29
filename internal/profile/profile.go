@@ -36,6 +36,10 @@ type Profile struct {
 	InstanceURL string
 	// RateLimit enables the request rate limiter. Off restores unbounded behavior.
 	RateLimit bool
+	// ForumBasePath is the forum module's mount path, used to link a forum
+	// notification email at the discussion it is about. An empty value means
+	// the canonical `/forum` default.
+	ForumBasePath string
 	// FTS enables the SQLite full-text index on the memo list's content
 	// search. Off keeps the `LIKE` scan, which is correct but scans every
 	// row and case-folds ASCII only.

@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/incurl/riff/internal/email"
 	"github.com/incurl/riff/internal/profile"
 
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
@@ -109,7 +108,13 @@ func TestEmailDispatcher_RealSMTPServer(t *testing.T) {
 		gotBody = body
 		gotMail = "ok"
 		mu.Unlock()
-		// QUIT (best effort)
+
+		// The DATA section must be ACKed BEFORE the server may hang up:
+		// `net/smtp` tolerated a bare 221 here, but the mailer PocketBase uses
+		// treats a reply to a message that was never accepted as an error, and
+		// the test would report a delivery failure that did not happen.
+		_, _ = conn.Write([]byte("250 OK\r\n"))
+		_, _ = br.ReadString('\n') // QUIT
 		_, _ = conn.Write([]byte("221 Bye\r\n"))
 	}()
 
@@ -130,15 +135,9 @@ func TestEmailDispatcher_RealSMTPServer(t *testing.T) {
 	alice := newUserForHook(t, app, "alice")
 	rec := notifFor(t, app, alice.Id, "SPACE_INVITATION", `{"space":{"id":"s1","uid":"labs","title":"Labs","role":"USER"},"from_user":{"id":"u1","username":"bob"}}`)
 
-	// Use the real (sync) send so the assertion is
-	// deterministic. The dispatcher's default async path
-	// is the production path; this is the integration
-	// test for the underlying email.Client.
-	d := NewEmailDispatcher(&profile.Profile{InstanceURL: "https://riff.example.com"}, app, func(c *email.Config, m *email.Message) {
-		if err := email.Send(c, m); err != nil {
-			t.Logf("send: %v", err)
-		}
-	})
+	// The DEFAULT sender on purpose: this is the integration test for the
+	// production path, which is PocketBase's mailer talking to a real socket.
+	d := NewEmailDispatcher(&profile.Profile{InstanceURL: "https://riff.example.com"}, app, nil)
 	require.NoError(t, d.DispatchInboxEmail(context.Background(), rec))
 
 	select {

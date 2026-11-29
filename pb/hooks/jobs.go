@@ -32,11 +32,11 @@ func Workers(app core.App) jobs.Workers {
 type emailWorker struct{}
 
 // DeliverNotificationEmail implements jobs.EmailWorker.
-func (emailWorker) DeliverNotificationEmail(ctx context.Context, notificationID string) error {
+func (emailWorker) DeliverNotificationEmail(ctx context.Context, notificationID, collection string) error {
 	if dispatcher == nil {
 		return nil
 	}
-	return dispatcher.DeliverNotificationEmail(ctx, notificationID)
+	return dispatcher.DeliverNotificationEmail(ctx, notificationID, collection)
 }
 
 // webhookWorker delivers user webhooks.

@@ -1,12 +1,19 @@
 package flarum
 
 import (
+	"bufio"
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/incurl/riff/pb/mail"
 )
 
 // TestAdmin_ShellProvidesTheNavigationTarget pins the admin shell.
@@ -263,7 +270,7 @@ func TestAdmin_MailSettingsEndpointAnswers(t *testing.T) {
 			Attributes struct {
 				Fields               map[string]any `json:"fields"`
 				Sending              bool           `json:"sending"`
-				Errors               []any          `json:"errors"`
+				Errors               map[string]any `json:"errors"`
 				CanReceiveWebhooks   bool           `json:"canReceiveWebhooks"`
 				CanProvisionWebhooks bool           `json:"canProvisionWebhooks"`
 				WebhookURL           *string        `json:"webhookUrl"`
@@ -277,6 +284,150 @@ func TestAdmin_MailSettingsEndpointAnswers(t *testing.T) {
 	require.NotNil(t, attributes.Errors, "the errors must be present")
 	require.False(t, attributes.CanReceiveWebhooks)
 	require.False(t, attributes.CanProvisionWebhooks)
+
+	// The page builds its driver form from `fields`, and a driver it does not
+	// find there renders an empty section — which reads as "this driver has
+	// nothing to configure". The one driver this port can honour is `smtp`, and
+	// its five fields are what map onto PocketBase's mailer.
+	smtp, ok := attributes.Fields["smtp"].(map[string]any)
+	require.True(t, ok, "the smtp driver must be advertised: %v", attributes.Fields)
+	for _, field := range []string{"mail_host", "mail_port", "mail_username", "mail_password", "mail_encryption"} {
+		require.Contains(t, smtp, field, "the smtp driver must declare %s", field)
+	}
+
+	// Nothing is configured on a fresh instance, so the page must say so rather
+	// than implying mail is going out.
+	require.False(t, attributes.Sending)
+}
+
+// TestAdmin_SavingMailSettingsConfiguresTheInstanceMailer pins the bridge the
+// Mail page depends on: the form's `mail_*` values reach PocketBase's SMTP
+// configuration, which is what the forum AND the memos inbox send through.
+//
+// It also pins the negative: a save that does not touch mail must leave the
+// mailer alone, or editing the forum title would reset the operator's relay.
+func TestAdmin_SavingMailSettingsConfiguresTheInstanceMailer(t *testing.T) {
+	app, handler := newTestForum(t)
+	cookies := testSuperuser(t, app)
+
+	save := func(body map[string]any) *httptest.ResponseRecorder {
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		return do(t, handler, http.MethodPost, "/forum/api/settings", string(raw), cookies)
+	}
+
+	recorder := save(map[string]any{
+		"mail_driver":     "smtp",
+		"mail_from":       "forum@example.com",
+		"mail_host":       "smtp.example.com",
+		"mail_port":       "465",
+		"mail_username":   "user",
+		"mail_password":   "secret",
+		"mail_encryption": "ssl",
+	})
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+	require.True(t, app.Settings().SMTP.Enabled, "the smtp driver with a host must enable the mailer")
+	assert.Equal(t, "smtp.example.com", app.Settings().SMTP.Host)
+	assert.Equal(t, 465, app.Settings().SMTP.Port)
+	assert.Equal(t, "user", app.Settings().SMTP.Username)
+	assert.Equal(t, "secret", app.Settings().SMTP.Password)
+	assert.True(t, app.Settings().SMTP.TLS, "mail_encryption=ssl is implicit TLS")
+	assert.Equal(t, "forum@example.com", app.Settings().Meta.SenderAddress)
+
+	// The `tls` option is STARTTLS, not implicit TLS — the one mapping a server
+	// on 587 will refuse if it is wrong.
+	recorder = save(map[string]any{"mail_encryption": "tls"})
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+	assert.False(t, app.Settings().SMTP.TLS)
+
+	// A settings save that touches nothing about mail leaves the relay alone.
+	recorder = save(map[string]any{"forum_title": "Unrelated"})
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "smtp.example.com", app.Settings().SMTP.Host)
+}
+
+// TestAdmin_TestMailSendsThroughTheInstanceMailer pins the button end to end:
+// the forum's "send test email" reaches a real SMTP socket, through PocketBase's
+// mailer, after the operator configured mail on the same page.
+func TestAdmin_TestMailSendsThroughTheInstanceMailer(t *testing.T) {
+	app, handler := newTestForum(t)
+	cookies := testSuperuser(t, app)
+
+	// A minimal SMTP server: greet, accept the envelope, take the body, ACK it.
+	// The DATA section must be ACKed BEFORE hanging up, or the mailer reports a
+	// delivery failure that did not happen.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	received := make(chan string, 1)
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+
+		reader := bufio.NewReader(conn)
+		_, _ = conn.Write([]byte("220 localhost fake\r\n"))
+		_, _ = reader.ReadString('\n') // EHLO
+		_, _ = conn.Write([]byte("250-localhost\r\n250 OK\r\n"))
+		_, _ = reader.ReadString('\n') // MAIL FROM
+		_, _ = conn.Write([]byte("250 OK\r\n"))
+		_, _ = reader.ReadString('\n') // RCPT TO
+		_, _ = conn.Write([]byte("250 OK\r\n"))
+		_, _ = reader.ReadString('\n') // DATA
+		_, _ = conn.Write([]byte("354 Start mail input\r\n"))
+
+		var body strings.Builder
+		for {
+			line, readErr := reader.ReadString('\n')
+			body.WriteString(line)
+			if readErr != nil || line == ".\r\n" {
+				break
+			}
+		}
+		_, _ = conn.Write([]byte("250 OK\r\n"))
+		_, _ = reader.ReadString('\n') // QUIT
+		_, _ = conn.Write([]byte("221 Bye\r\n"))
+
+		received <- body.String()
+	}()
+
+	address, ok := listener.Addr().(*net.TCPAddr)
+	require.True(t, ok, "the listener must have a TCP address")
+	require.NoError(t, mail.Apply(app, mail.Settings{
+		Enabled:  true,
+		Host:     address.IP.String(),
+		Port:     address.Port,
+		From:     "forum@example.com",
+		FromName: "Riff Forum",
+	}))
+
+	recorder := do(t, handler, http.MethodPost, "/forum/api/mail/test", "", cookies)
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+	select {
+	case body := <-received:
+		assert.Contains(t, body, "forum-admin@example.com", "the test goes to the administrator who clicked")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the SMTP server never saw a message")
+	}
+}
+
+// TestAdmin_TestMailRequiresAConfiguredMailer pins the button's refusal.
+//
+// The Mail page posts to `/api/mail/test` and shows a generic failure on a
+// non-2xx, so the route must answer with an ERROR rather than a 204 when there
+// is nothing to send with — a success alert for a message that never left is
+// worse than no button.
+func TestAdmin_TestMailRequiresAConfiguredMailer(t *testing.T) {
+	app, handler := newTestForum(t)
+	cookies := testSuperuser(t, app)
+
+	recorder := do(t, handler, http.MethodPost, "/forum/api/mail/test", "", cookies)
+	require.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
 }
 
 // TestAdmin_ShellIsNotCached pins the cache header on the admin shell.
