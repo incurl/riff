@@ -5,6 +5,63 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE AUDIT OF 2026-11-30: THE LINTER, THE CI AND THE DOCS HAD ALL DRIFTED (2026-11-30)
+
+A full sweep of the repository found that three of the four safety nets are
+decorative. Nothing here is a runtime bug; every finding is a check that no
+longer checks anything.
+
+**THE DEPGUARD LAYERING RULES ARE ALL NO-OPS.** `.golangci.yaml` carries five
+rules, and every one of them denies packages under `github.com/usememos/memos/`
+— the module path of the project riff replaced. The module is
+`github.com/incurl/riff`, so **not one deny entry can ever match an import**. The
+file patterns are equally stale: three of the five apply to `**/store/**`,
+`**/core/**`, `**/provider/**` and `**/filter/**`, four trees that were deleted
+months ago. The layering the rules were written to enforce (internal → nothing
+from this module; markdown → not the root packages; server → not pb/) is
+**currently respected by convention only** — verified by inspection (internal/
+imports nothing but `internal/testutil`; server/ imports internal/ + its own
+frontend; markdown/ imports internal/identifier + itself), but a single new
+import would pass the linter. This is the same class as the mail page's
+"missing key reads as a changed key": a rule that cannot fail is not a rule.
+
+**THE BACKEND CI MATRIX TESTS TREES THAT DO NOT EXIST.** The four legs are
+`store` (`./store/...`), `server` (`./server/...`), `internal` (`./internal/...`)
+and `other` (`./cmd/... ./core/... ./markdown/... ./filter/... ./provider/...
+./proto/...`). Measured: `go test ./store/...` answers `pattern ./store/...:
+lstat ./store/: no such file or directory` — so the `store` leg FAILS at setup,
+and the `other` leg fails on `./cmd/...` the same way. Two of the four legs are
+therefore red on every push, and **the `pb/` tree — 99 files, the bulk of the
+application — is in no leg at all**. The only `pb/` package CI touches is
+`pb/migrations`, for the FTS5 check. The forum-smoke workflow builds and drives
+the binary, which is a real check, but it is four flows in a browser, not the Go
+suite.
+
+**THE UPGRADE-SMOKE WORKFLOW IS ENTIRELY DEAD.** Its `paths:` filter lists
+`store/migration/**`, `store/migrator.go`, `store/db/**`, `store/test/**` and
+`server/server.go` — all deleted — so it only triggers on a change to
+`scripts/Dockerfile`, the workflows themselves, or the release scripts. Its
+`migration-upgrade` job runs `go test ./store/test/...` on a missing directory,
+which fails at setup. Its `release-smoke` job runs `scripts/release_smoke_test.sh`,
+which posts to **`POST /api/v1/users`** — a path that is in NEITHER the V0 nor
+the V1 upstream route table (`pb/api/upstream_memos_v0_rest.go`,
+`pb/api/upstream_memos_v1_rest.go`), so it falls through to the SPA catch-all
+and answers 200 with `index.html`; `jq -e` then fails. The smoke test also never
+looks at `/forum` or `/wiki`, the two surfaces a release actually ships.
+
+**THE DOCUMENTATION STILL DESCRIBES THE PROJECT IT REPLACED.** `SECURITY.md`
+is upstream Memos's: it says "Memos is currently a `0.x` project" and asks
+vulnerabilities to be reported to **dev@usememos.com**. The root `README.md`
+contains no mention of the forum or the wiki, and its architecture section says
+the "Memos-era CEL→SQL filter compiler was retired" — which is true of the old
+`filter/` package and false of the present one: `internal/cel` is 2,839 lines
+added on 2026-10-21 and is what compiles every `ListMemos` filter. The README
+also says the audit log has "12 entries"; it has 155.
+
+The pattern is the same in each case: a check was written for the shape of the
+project at a point in time, the project moved, and the check stayed — green,
+because it cannot fail.
+
 ## THE MAIL PAGE'S TEST BUTTON WAS DEAD, AND SAID "undefined" (2026-11-29)
 
 A follow-up to the entry below, found by an operator: the forum's "Send test
