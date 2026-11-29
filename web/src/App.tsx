@@ -6,6 +6,7 @@ import { TimelineViewProvider } from "./contexts/ViewContext";
 import useNavigateTo from "./hooks/useNavigateTo";
 import { useUserLocale } from "./hooks/useUserLocale";
 import { useUserTheme } from "./hooks/useUserTheme";
+import { composeModuleTitle } from "./lib/module-title";
 import { toBasenameAwareUrl } from "./utils/base-path";
 import { cleanupExpiredOAuthState } from "./utils/oauth";
 
@@ -51,11 +52,19 @@ const App = () => {
 
   // Dynamic update metadata with customized profile
   useEffect(() => {
+    // The tab title is the server name under the instance's umbrella (see
+    // System -> Basic -> Umbrella): several modules on one host read as one
+    // product, and a blank umbrella leaves the name exactly as typed.
+    //
+    // It is set even with NO custom profile, because the umbrella is the only
+    // thing configured on such an instance and a tab that stayed on the static
+    // `<title>Memos</title>` would be the one place the umbrella did not apply.
+    document.title = composeModuleTitle(instanceGeneralSetting.umbrellaName, instanceGeneralSetting.customProfile?.title, "Memos");
+
     if (!instanceGeneralSetting.customProfile) {
       return;
     }
 
-    document.title = instanceGeneralSetting.customProfile.title;
     const link = document.querySelector("link[rel~='icon']") as HTMLLinkElement;
     // The favicon override runs against the document origin, not the SPA's
     // router basename; on a sub-path mount the bare `/logo.webp` would
@@ -63,7 +72,7 @@ const App = () => {
     // prepends the basename for relative paths and passes absolute URLs
     // (https:, data:, //host/...) through unchanged.
     link.href = toBasenameAwareUrl(instanceGeneralSetting.customProfile.logoUrl || "/logo.webp");
-  }, [instanceGeneralSetting.customProfile]);
+  }, [instanceGeneralSetting.customProfile, instanceGeneralSetting.umbrellaName]);
 
   return (
     <DirectionProvider direction={direction}>

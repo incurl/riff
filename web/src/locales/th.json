@@ -535,7 +535,10 @@
       "additional-style-description": "แทรก CSS ลงในเว็บแอปเพื่อปรับการแสดงผลทั่วทั้งอินสแตนซ์",
       "basic-description": "กำหนดค่าข้อมูลประจำตัวสาธารณะและค่าเริ่มต้นของปฏิทินสำหรับอินสแตนซ์นี้",
       "custom-code-description": "CSS และ JavaScript ทั่วทั้งอินสแตนซ์ที่ใช้กับ frontend (ไม่บังคับ)",
-      "custom-code-title": "โค้ดที่กำหนดเอง"
+      "custom-code-title": "โค้ดที่กำหนดเอง",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "คัดลอกโทเค็นการเข้าถึงไปยังคลิปบอร์ดแล้ว",

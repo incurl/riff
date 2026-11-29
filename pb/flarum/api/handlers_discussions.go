@@ -12,6 +12,7 @@ import (
 
 	"github.com/incurl/riff/pb/flarum/domain"
 	"github.com/incurl/riff/pb/flarum/repository"
+	"github.com/incurl/riff/pb/umbrella"
 )
 
 // listDiscussionsHandler serves GET /api/discussions.
@@ -736,7 +737,11 @@ func (s *Server) ForumDocument(e *core.RequestEvent) (Resource, error) {
 	canStartDiscussion := s.can(e, domain.PermissionStartDiscussion, TypeForum, "1") && s.actorHasForumProfile(e)
 
 	attributes := map[string]any{
-		"title":                   settingTextOr(settings, "forum_title", DefaultForumTitle),
+		// The title is the forum's OWN name, composed with the instance's
+		// umbrella when one is configured — so the tab, the header and the
+		// admin's Basics page cannot disagree about what this forum is called
+		// (the page edits the raw `forum_title`; only the display composes).
+		"title":                   umbrella.Compose(s.app, settingTextOr(settings, "forum_title", DefaultForumTitle)),
 		"description":             "",
 		"baseUrl":                 s.basePath,
 		"basePath":                s.basePath,

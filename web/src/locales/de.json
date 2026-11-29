@@ -625,7 +625,10 @@
       "additional-style-description": "Fügen Sie CSS in die Web-App ein, um die instanzweite Darstellung anzupassen.",
       "basic-description": "Konfigurieren Sie die von dieser Instanz angezeigte öffentliche Identität.",
       "custom-code-description": "Optionales instanzweites CSS und JavaScript, das auf das Frontend angewendet wird.",
-      "custom-code-title": "Benutzerdefinierter Code"
+      "custom-code-title": "Benutzerdefinierter Code",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

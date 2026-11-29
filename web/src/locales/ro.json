@@ -741,7 +741,10 @@
       "label": "Sistem",
       "max-upload-size": "Dimensiunea maximă de încărcare (MiB)",
       "max-upload-size-hint": "Valoarea recomandată este 32 MiB.",
-      "server-name": "Nume server"
+      "server-name": "Nume server",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

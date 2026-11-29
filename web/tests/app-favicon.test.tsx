@@ -12,10 +12,12 @@ const mockInstance = {
     additionalStyle: "",
     additionalScript: "",
     customProfile: undefined as { title?: string; logoUrl?: string } | undefined,
+    umbrellaName: undefined as string | undefined,
   } as {
     additionalStyle: string;
     additionalScript: string;
     customProfile: { title?: string; logoUrl?: string } | undefined;
+    umbrellaName: string | undefined;
   },
 };
 
@@ -129,5 +131,45 @@ describe("<App> favicon URL under a sub-path mount", () => {
     await waitFor(() => {
       expect(link.href).toContain("https://cdn.example.com/team-favicon.ico");
     });
+  });
+});
+
+// The instance UMBRELLA is the platform's own name (System -> Basic): when it
+// is set, the tab reads `{umbrella}::{module title}` so the modules on one host
+// look like one product. The prefix is a DISPLAY rule — the stored server name
+// is unchanged — and a blank umbrella must leave the name exactly as typed.
+describe("<App> tab title under the instance umbrella", () => {
+  afterEach(() => {
+    mockInstance.generalSetting.customProfile = undefined;
+    mockInstance.generalSetting.umbrellaName = undefined;
+  });
+
+  it("uses the server name alone when no umbrella is set", async () => {
+    mockInstance.generalSetting.customProfile = { title: "Team Notes" };
+
+    renderApp();
+
+    await waitFor(() => expect(document.title).toBe("Team Notes"));
+  });
+
+  it("prefixes the server name with the umbrella", async () => {
+    mockInstance.generalSetting.customProfile = { title: "Team Notes" };
+    mockInstance.generalSetting.umbrellaName = "Acme";
+
+    renderApp();
+
+    await waitFor(() => expect(document.title).toBe("Acme::Team Notes"));
+  });
+
+  it("still applies the umbrella when the server has no name of its own", async () => {
+    // A fresh install with only the umbrella configured: the tab must not stay
+    // on the static `<title>Memos</title>`, which is the one place the umbrella
+    // would visibly not apply.
+    mockInstance.generalSetting.customProfile = undefined;
+    mockInstance.generalSetting.umbrellaName = "Acme";
+
+    renderApp();
+
+    await waitFor(() => expect(document.title).toBe("Acme::Memos"));
   });
 });

@@ -5,6 +5,54 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE UMBRELLA IS ONE SETTING READ BY THREE MODULES (2026-11-29)
+
+One instance serves three modules — the memos SPA, the forum and the wiki — and
+each had its own name from its own admin page (`customProfile.title`,
+`forum_title`, the wiki's `siteName`). An operator running them as one site got
+three unrelated browser tabs, and there was no surface that could say "these
+three are one product": the memos page does not know the forum exists, and the
+forum's Basics page does not know the wiki does.
+
+**Decision: an UMBRELLA is a field on the memos GENERAL instance setting
+(`instance_settings` key `GENERAL`, proto field `umbrella_name`), and every
+module renders its title as `{umbrella}::{module title}` while it is set.**
+That row is the instance's own "system" surface — the page already edits the
+server name, the registration switches and the week start — and it is already
+fetched by the SPA and written by `UpdateInstanceSetting`, so there is one admin
+control and no new API. A PocketBase `Meta` setting was rejected (riff's SPA
+cannot read it without a bespoke endpoint, and it would be invisible to the
+module that owns the page), and a fourth per-module field was rejected (the
+operator would have to keep three prefixes in step).
+
+The rule is four lines and it is written twice on purpose: `pb/umbrella` for the
+Go side (the forum document, the wiki's shell and branding response) and
+`web/src/lib/module-title.ts` for the SPA (the tab, the sidebar, the auth pages,
+About). Both trim, fall back to the module's own default when the module has no
+name, and **never prefix a title that already carries the umbrella**.
+
+Three details are load-bearing, and each one is a silent failure:
+
+  * **The write side strips.** The wiki's branding form is filled with what
+    `GET /api/branding` serves, which is composed; saving it verbatim would bake
+    the prefix into `branding.json` and the next render would prefix it again —
+    one umbrella per visit. `UpdateSiteName` therefore runs `umbrella.Strip`.
+  * **The ADMIN forms keep the raw name.** The forum's Basics page edits
+    `forum_title` and the memos dialog edits `customProfile.title`; composing in
+    the admin payload would make the operator's next save store the prefix.
+    Only display paths compose.
+  * **`About.tsx`'s `isCustomBranded` reads the raw title.** That flag means
+    "the operator renamed the server" and prints a distribution line; composed,
+    an umbrella alone would report every instance as a distro build.
+
+Nothing is cached: the value is read with one indexed lookup per shell render.
+A cache would need an invalidation protocol between three packages for a save
+that lands through a fourth (`pb/connect`), and a stale umbrella on one module
+is exactly the "control that changes nothing" this setting exists to avoid.
+
+Not applied: `web/index.html`'s static `<title>Memos</title>`. It is a file
+PocketBase's file server hands out verbatim, and the SPA replaces it on boot.
+
 ## ONE MAILER: THE FORUM AND THE MEMOS INBOX TALK TO POCKETBASE (2026-11-29)
 
 There were two ways to send email in this repo, and neither was PocketBase's.

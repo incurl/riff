@@ -625,7 +625,10 @@
       "additional-style-description": "Inxecta CSS na aplicación web para axustar a presentación en toda a instancia.",
       "basic-description": "Configure a identidade pública mostrada por esta instancia.",
       "custom-code-description": "CSS e JavaScript opcionales para toda a instancia aplicados ao frontend.",
-      "custom-code-title": "Código personalizado"
+      "custom-code-title": "Código personalizado",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

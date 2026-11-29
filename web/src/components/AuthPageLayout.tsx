@@ -1,6 +1,7 @@
 import { ArrowRightIcon, CompassIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useInstance } from "@/contexts/InstanceContext";
+import { composeModuleTitle } from "@/lib/module-title";
 import { ROUTES } from "@/router/routes";
 import { InstanceAccessMode } from "@/types/proto/api/v1/instance_service_pb";
 import { toBasenameAwareUrl } from "@/utils/base-path";
@@ -69,7 +70,9 @@ const AuthPageLayout = ({ chip, title, subtitle, hideExplore, children }: Props)
               src={toBasenameAwareUrl(generalSetting.customProfile?.logoUrl || "/logo.webp")}
               alt=""
             />
-            <span className="text-sm font-semibold text-foreground">{generalSetting.customProfile?.title || "Memos"}</span>
+            <span className="text-sm font-semibold text-foreground">
+              {composeModuleTitle(generalSetting.umbrellaName, generalSetting.customProfile?.title, "Memos")}
+            </span>
           </div>
           {chip && <div className="mb-2">{chip}</div>}
           <h1 className="text-lg font-semibold tracking-tight text-foreground">{title}</h1>

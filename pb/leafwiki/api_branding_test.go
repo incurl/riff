@@ -129,6 +129,94 @@ func TestBranding_TheSiteNameAppliesEverywhere(t *testing.T) {
 	assert.Equal(t, "The Renamed Wiki", reloaded.siteName(), "a restart must not lose the name")
 }
 
+// TestBranding_TheUmbrellaPrefixesTheSiteName pins the instance UMBRELLA.
+//
+// One riff host serves the memos SPA, the forum and the wiki, and an
+// administrator can set an umbrella name in the memos system settings: every
+// module's title is then shown as `{umbrella}::{module title}`, so the tabs read
+// as one product.
+//
+// Two halves matter and they pull in opposite directions:
+//
+//   - the READ side composes — `GET /api/branding` (the SPA's header and tab)
+//     and the shell (which the browser shows before the app boots);
+//   - the WRITE side stores the wiki's OWN name. The branding form is filled
+//     with what the server serves, which is composed, so a save that stored it
+//     verbatim would bake the prefix into `branding.json` and the next render
+//     would prefix it again.
+func TestBranding_TheUmbrellaPrefixesTheSiteName(t *testing.T) {
+	server, app, handler := newTestAPI(t)
+
+	admin := testSuperuser(t, app)
+	seedWikiUmbrella(t, app, "Acme")
+
+	composed := "Acme::" + defaultBrandingSiteName
+
+	read := doJSON(t, handler, http.MethodGet, "/wiki/api/branding", nil, nil)
+	require.Equal(t, http.StatusOK, read.Code, "body: %s", read.Body.String())
+	assert.Equal(t, composed, decodeJSON[brandingResponse](t, read).SiteName,
+		"GET /api/branding feeds the SPA's header and tab")
+
+	shell := doJSON(t, handler, http.MethodGet, "/wiki/", nil, nil)
+	require.Equal(t, http.StatusOK, shell.Code, "body: %s", shell.Body.String())
+	assert.Contains(t, shell.Body.String(), "<title>"+composed+"</title>",
+		"the shell renders before the app boots, so it carries the composed name too")
+
+	// The form posts the composed value back (that is what it was filled with);
+	// the store must receive the wiki's own name.
+	recorder := doJSON(t, handler, http.MethodPut, "/wiki/api/branding", map[string]any{
+		"siteName": "Acme::Docs",
+	}, bearer(t, admin))
+	require.Equal(t, http.StatusOK, recorder.Code, "body: %s", recorder.Body.String())
+	assert.Equal(t, "Acme::Docs", decodeJSON[brandingResponse](t, recorder).SiteName)
+
+	// Saving the answer again must not compound the prefix — this is the loop
+	// an operator would hit by pressing Save twice.
+	recorder = doJSON(t, handler, http.MethodPut, "/wiki/api/branding", map[string]any{
+		"siteName": decodeJSON[brandingResponse](t, recorder).SiteName,
+	}, bearer(t, admin))
+	require.Equal(t, http.StatusOK, recorder.Code, "body: %s", recorder.Body.String())
+	assert.Equal(t, "Acme::Docs", decodeJSON[brandingResponse](t, recorder).SiteName)
+
+	// The stored name is the wiki's own — checked through the store a restart
+	// reads, not through the response.
+	reloaded := newBrandingStore(server.Tree().StorageDir())
+	assert.Equal(t, "Docs", reloaded.siteName(),
+		"the store keeps the wiki's own name, not the composed one")
+
+	// Clearing the umbrella leaves every title as its module spells it.
+	seedWikiUmbrella(t, app, "")
+
+	read = doJSON(t, handler, http.MethodGet, "/wiki/api/branding", nil, nil)
+	require.Equal(t, http.StatusOK, read.Code, "body: %s", read.Body.String())
+	assert.Equal(t, "Docs", decodeJSON[brandingResponse](t, read).SiteName)
+
+	shell = doJSON(t, handler, http.MethodGet, "/wiki/", nil, nil)
+	assert.Contains(t, shell.Body.String(), "<title>Docs</title>")
+}
+
+// seedWikiUmbrella writes the instance's GENERAL setting with an umbrella.
+//
+// It is the memos module's row; the wiki only reads it, which is the point: one
+// admin surface, three modules.
+func seedWikiUmbrella(t *testing.T, app core.App, name string) {
+	t.Helper()
+
+	collection, err := app.FindCollectionByNameOrId("instance_settings")
+	require.NoError(t, err, "the host's migrations should create the settings collection")
+
+	record, err := app.FindFirstRecordByFilter("instance_settings", "key = 'GENERAL'")
+	if err != nil {
+		record = core.NewRecord(collection)
+		record.Set("key", "GENERAL")
+	}
+
+	payload, err := json.Marshal(map[string]any{"umbrellaName": name})
+	require.NoError(t, err)
+	record.Set("payload", string(payload))
+	require.NoError(t, app.Save(record))
+}
+
 // TestBranding_ANonAdminCannotRenameTheWiki pins the gate.
 //
 // Upstream's routes are `RequireAdmin`, and a wiki EDITOR writes pages — the

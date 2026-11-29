@@ -786,7 +786,10 @@
       "additional-style-description": "Örnek çapında sunumu ayarlamak için CSS'i web uygulamasına enjekte edin.",
       "basic-description": "Bu örnek tarafından gösterilen genel kimliği yapılandırın.",
       "custom-code-description": "Ön uca uygulanan isteğe bağlı bulut sunucusu çapında CSS ve JavaScript.",
-      "custom-code-title": "Özel kod"
+      "custom-code-title": "Özel kod",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

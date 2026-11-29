@@ -609,7 +609,10 @@
       "max-upload-size": "最大上传大小 (MiB)",
       "max-upload-size-hint": "建议值为 32 MiB。",
       "server-name": "服务器名称",
-      "label": "系统"
+      "label": "系统",
+      "umbrella-name": "伞名（平台名称）",
+      "umbrella-name-description": "平台自身的名称。设置后，备忘录、论坛与 Wiki 的标题会显示为 `{umbrella}::{模块标题}`（浏览器标签页、侧边栏与各模块页头）。留空则保持各模块自己的名称。",
+      "umbrella-name-placeholder": "例如 Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "访问令牌已复制到剪贴板",

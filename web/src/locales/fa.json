@@ -535,7 +535,10 @@
       "additional-style-description": "CSS را به برنامه وب تزریق کنید تا نمایش در سطح نمونه را تنظیم کنید.",
       "basic-description": "پیش‌فرض‌های هویت عمومی و تقویم را برای این نمونه پیکربندی کنید.",
       "custom-code-description": "CSS و جاوا اسکریپت اختیاری در سطح نمونه که در ظاهر اعمال می‌شوند.",
-      "custom-code-title": "کد سفارشی"
+      "custom-code-title": "کد سفارشی",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "توکن دسترسی کپی شد",

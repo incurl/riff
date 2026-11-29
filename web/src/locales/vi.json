@@ -535,7 +535,10 @@
       "additional-style-description": "Chèn CSS vào ứng dụng web để điều chỉnh hiển thị trên toàn bộ phiên bản.",
       "basic-description": "Cấu hình danh tính công khai và lịch mặc định cho phiên bản này.",
       "custom-code-description": "Tùy chọn áp dụng CSS và JavaScript trên toàn bộ phiên bản cho giao diện người dùng.",
-      "custom-code-title": "Mã tùy chỉnh"
+      "custom-code-title": "Mã tùy chỉnh",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "Đã sao chép token truy cập vào bộ nhớ tạm",

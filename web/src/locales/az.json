@@ -935,7 +935,10 @@
       "label": "Sistem",
       "max-upload-size": "Maksimum yükləmə ölçüsü (MiB)",
       "max-upload-size-hint": "Tövsiyə olunan dəyər 32 MiB-dir.",
-      "server-name": "Server adı"
+      "server-name": "Server adı",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

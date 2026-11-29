@@ -10,6 +10,8 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/incurl/riff/pb/umbrella"
 )
 
 // The wiki's branding endpoints, at upstream LeafWiki's paths and shapes.
@@ -48,9 +50,14 @@ type brandingResponse struct {
 }
 
 // brandingResponseFor renders the configuration the SPA consumes.
-func brandingResponseFor(cfg brandingConfig) brandingResponse {
+//
+// The site name is COMPOSED with the instance's umbrella: the SPA shows this
+// value in its header and its tab title, which is exactly what the umbrella is
+// for. The STORE keeps the wiki's own name, so the branding form round-trips
+// (see the strip in the update handler).
+func (s *Server) brandingResponseFor(cfg brandingConfig) brandingResponse {
 	return brandingResponse{
-		SiteName:            cfg.SiteName,
+		SiteName:            umbrella.Compose(s.app, cfg.SiteName),
 		LogoFile:            cfg.LogoFile,
 		FaviconFile:         cfg.FaviconFile,
 		BrandingConstraints: brandingLimits(),
@@ -62,7 +69,7 @@ func brandingResponseFor(cfg brandingConfig) brandingResponse {
 // It is PUBLIC: the SPA loads it on every mount, before it knows whether the
 // reader can sign in, and the site name and the favicon are shown to guests.
 func (s *Server) brandingHandler(e *core.RequestEvent) error {
-	return e.JSON(http.StatusOK, brandingResponseFor(s.branding.snapshot()))
+	return e.JSON(http.StatusOK, s.brandingResponseFor(s.branding.snapshot()))
 }
 
 // brandingUpdateHandler serves PUT /api/branding.
@@ -83,14 +90,14 @@ func (s *Server) brandingUpdateHandler(e *core.RequestEvent) error {
 	}
 
 	if body.SiteName == nil {
-		return e.JSON(http.StatusOK, brandingResponseFor(s.branding.snapshot()))
+		return e.JSON(http.StatusOK, s.brandingResponseFor(s.branding.snapshot()))
 	}
 
-	if _, err := s.branding.UpdateSiteName(*body.SiteName); err != nil {
+	if _, err := s.branding.UpdateSiteName(umbrella.Strip(s.app, *body.SiteName)); err != nil {
 		return s.fail(e, err)
 	}
 
-	return e.JSON(http.StatusOK, brandingResponseFor(s.branding.snapshot()))
+	return e.JSON(http.StatusOK, s.brandingResponseFor(s.branding.snapshot()))
 }
 
 // brandingUploadHandler serves POST /api/branding/{logo,favicon}.
@@ -132,7 +139,7 @@ func (s *Server) brandingUploadHandler(kind brandingImageKind) func(e *core.Requ
 		// the SPA updates its store from one answer.
 		return e.JSON(http.StatusOK, map[string]any{
 			"path":     s.opts.Prefix + "/" + brandingAssetsDirname + "/" + name,
-			"branding": brandingResponseFor(cfg),
+			"branding": s.brandingResponseFor(cfg),
 		})
 	}
 }
@@ -149,7 +156,7 @@ func (s *Server) brandingDeleteHandler(kind brandingImageKind) func(e *core.Requ
 			return s.fail(e, err)
 		}
 
-		return e.JSON(http.StatusOK, brandingResponseFor(cfg))
+		return e.JSON(http.StatusOK, s.brandingResponseFor(cfg))
 	}
 }
 

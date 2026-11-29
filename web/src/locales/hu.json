@@ -625,7 +625,10 @@
       "additional-style-description": "Szúrja be az CSS-et a webalkalmazásba a példányszintű megjelenítés beállításához.",
       "basic-description": "Állítsa be a példány által megjelenített nyilvános identitást.",
       "custom-code-description": "Választható példány-szerte CSS és JavaScript alkalmazva a frontendre.",
-      "custom-code-title": "Egyedi kód"
+      "custom-code-title": "Egyedi kód",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

@@ -741,7 +741,10 @@
       "label": "Sistēma",
       "max-upload-size": "Maksimālais augšupielādes lielums (MiB)",
       "max-upload-size-hint": "Ieteicamā vērtība ir 32 MiB.",
-      "server-name": "Servera nosaukums"
+      "server-name": "Servera nosaukums",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

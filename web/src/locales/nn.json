@@ -953,7 +953,10 @@
       "label": "System",
       "max-upload-size": "Største opplastingsstorleik (MiB)",
       "max-upload-size-hint": "Tilrådd verdi er 32 MiB.",
-      "server-name": "Tenarnamn"
+      "server-name": "Tenarnamn",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "tags": {
       "add-rule": "Legg til regel",

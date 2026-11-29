@@ -741,7 +741,10 @@
       "label": "система",
       "max-upload-size": "Максимален размер за качване (MiB)",
       "max-upload-size-hint": "Препоръчителната стойност е 32 MiB.",
-      "server-name": "Име на сървъра"
+      "server-name": "Име на сървъра",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

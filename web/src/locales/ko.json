@@ -535,7 +535,10 @@
       "additional-style-description": "인스턴스 전체의 표시를 조정하기 위해 웹 앱에 CSS를 삽입합니다.",
       "basic-description": "이 인스턴스의 공개 ID 및 캘린더 기본값을 구성합니다.",
       "custom-code-description": "프런트엔드에 적용되는 선택적 인스턴스 전체 CSS 및 JavaScript입니다.",
-      "custom-code-title": "사용자 지정 코드"
+      "custom-code-title": "사용자 지정 코드",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "액세스 토큰이 복사되었습니다",

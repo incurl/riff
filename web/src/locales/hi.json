@@ -535,7 +535,10 @@
       "additional-style-description": "इंस्टेंस-वाइड प्रेजेंटेशन को एडजस्ट करने के लिए वेब ऐप में CSS डालें।",
       "basic-description": "इस इंस्टेंस के लिए पब्लिक आइडेंटिटी और कैलेंडर डिफ़ॉल्ट कॉन्फ़िगर करें।",
       "custom-code-description": "ऑप्शनल इंस्टेंस-वाइड CSS और JavaScript फ्रंटएंड पर लागू किए गए।",
-      "custom-code-title": "कस्टम कोड"
+      "custom-code-title": "कस्टम कोड",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "एक्सेस टोकन क्लिपबोर्ड में कॉपी किया गया",

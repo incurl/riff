@@ -625,7 +625,10 @@
       "additional-style-description": "CSS を Web アプリに挿入して、インスタンス全体のプレゼンテーションを調整します。",
       "basic-description": "このインスタンスによって表示されるパブリック ID を構成します。",
       "custom-code-description": "フロントエンドに適用されるオプションのインスタンス全体の CSS および JavaScript。",
-      "custom-code-title": "カスタムコード"
+      "custom-code-title": "カスタムコード",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

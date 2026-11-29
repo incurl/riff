@@ -625,7 +625,10 @@
       "additional-style-description": "Вставте CSS у веб-програму, щоб налаштувати презентацію для всього екземпляра.",
       "basic-description": "Налаштуйте загальнодоступну ідентифікацію, яку показує цей екземпляр.",
       "custom-code-description": "Додаткові CSS і JavaScript для всього екземпляра, застосовані до інтерфейсу.",
-      "custom-code-title": "Спеціальний код"
+      "custom-code-title": "Спеціальний код",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

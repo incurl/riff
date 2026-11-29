@@ -535,7 +535,10 @@
       "additional-style-description": "إضافة CSS إلى تطبيق الويب لضبط العرض على مستوى المثيل.",
       "basic-description": "ضبط الهوية العامة والتقويم الافتراضيين لهذا المثيل.",
       "custom-code-description": "تطبيق CSS وجافا سكريبت اختياري على مستوى المثيل في الواجهة الأمامية.",
-      "custom-code-title": "رمز مخصص"
+      "custom-code-title": "رمز مخصص",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "تم نسخ رمز الوصول إلى الحافظة",

@@ -625,7 +625,10 @@
       "additional-style-description": "Injecteer CSS in de webapp om de presentatie voor de hele instantie aan te passen.",
       "basic-description": "Configureer de openbare identiteit die door deze instantie wordt weergegeven.",
       "custom-code-description": "Optioneel exemplaar-brede CSS en JavaScript toegepast op de frontend.",
-      "custom-code-title": "Aangepaste code"
+      "custom-code-title": "Aangepaste code",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

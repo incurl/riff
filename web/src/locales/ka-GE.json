@@ -625,7 +625,10 @@
       "additional-style-description": "შეიტანეთ CSS ვებ აპში, რათა დაარეგულიროთ პრეზენტაცია მაგალითზე.",
       "basic-description": "ამ მაგალითში ნაჩვენები საჯარო იდენტობის კონფიგურაცია.",
       "custom-code-description": "სურვილისამებრ, მაგალითზე CSS და JavaScript გამოიყენება წინა მხარეს.",
-      "custom-code-title": "მორგებული კოდი"
+      "custom-code-title": "მორგებული კოდი",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

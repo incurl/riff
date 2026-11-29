@@ -625,7 +625,10 @@
       "additional-style-description": "Inject CSS into the web app to adjust instance-wide presentation.",
       "basic-description": "Configure the public identity and calendar defaults for this instance.",
       "custom-code-description": "Optional instance-wide CSS and JavaScript applied to the frontend.",
-      "custom-code-title": "Custom code"
+      "custom-code-title": "Custom code",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

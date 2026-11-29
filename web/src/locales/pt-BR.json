@@ -535,7 +535,10 @@
       "additional-style-description": "Injetar CSS no aplicativo da web para ajustar a apresentação em toda a instância.",
       "basic-description": "Configurar a identidade pública e os padrões de calendário para esta instância.",
       "custom-code-description": "CSS e JavaScript opcionais aplicados ao frontend em toda a instância.",
-      "custom-code-title": "Código personalizado"
+      "custom-code-title": "Código personalizado",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "Token de acesso copiado para a área de transferência",

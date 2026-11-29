@@ -8,6 +8,7 @@ import {
   MEMOS_WEBSITE_URL,
   WEB_CLIPPER_URL,
 } from "@/lib/constants";
+import { composeModuleTitle } from "@/lib/module-title";
 import { getReleaseTag } from "@/lib/release-version";
 import { toBasenameAwareUrl } from "@/utils/base-path";
 import { useTranslate } from "@/utils/i18n";
@@ -46,7 +47,11 @@ const About = () => {
   const { profile, generalSetting } = useInstance();
 
   const customProfile = generalSetting.customProfile;
-  const instanceTitle = customProfile?.title || DEFAULT_TITLE;
+  // `isCustomBranded` asks whether the OPERATOR renamed the server, so it reads
+  // the raw name: an umbrella alone is not a rename. The title itself is
+  // composed, because that is what the page shows.
+  const rawTitle = (customProfile?.title ?? "").trim();
+  const instanceTitle = composeModuleTitle(generalSetting.umbrellaName, rawTitle, DEFAULT_TITLE);
   // `instanceLogo` is rendered in an <img src> (a browser-level API), so
   // it must be a URL that resolves against the document origin — not the
   // router's basename. The `toBasenameAwareUrl` wrap prepends the SPA
@@ -55,7 +60,7 @@ const About = () => {
   // data:, //host/...) through unchanged. See the same pattern in
   // MemosLogo.tsx and AuthPageLayout.tsx.
   const instanceLogo = toBasenameAwareUrl(customProfile?.logoUrl || DEFAULT_LOGO);
-  const isCustomBranded = instanceTitle !== DEFAULT_TITLE;
+  const isCustomBranded = rawTitle !== "" && rawTitle !== DEFAULT_TITLE;
 
   const releaseTag = getReleaseTag(profile.version);
   const releaseUrl = releaseTag ? `${GITHUB_RELEASE_URL_PREFIX}${releaseTag}` : "";

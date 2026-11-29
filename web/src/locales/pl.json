@@ -625,7 +625,10 @@
       "additional-style-description": "Wstrzyknij CSS do aplikacji internetowej, aby dostosować prezentację w całej instancji.",
       "basic-description": "Skonfiguruj tożsamość publiczną pokazywaną przez tę instancję.",
       "custom-code-description": "Opcjonalne CSS i JavaScript obejmujące całą instancję zastosowane w interfejsie użytkownika.",
-      "custom-code-title": "Kod niestandardowy"
+      "custom-code-title": "Kod niestandardowy",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

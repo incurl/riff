@@ -535,7 +535,10 @@
       "additional-style-description": "इन्स्टन्स-व्यापी सादरीकरण समायोजित करण्यासाठी वेब ॲपमध्ये CSS इंजेक्ट करा.",
       "basic-description": "या इन्स्टन्ससाठी सार्वजनिक ओळख आणि कॅलेंडर डीफॉल्ट्स कॉन्फिगर करा.",
       "custom-code-description": "फ्रंटएंडवर लागू केलेले ऐच्छिक इन्स्टन्स-व्यापी CSS आणि जावास्क्रिप्ट.",
-      "custom-code-title": "सानुकूल कोड"
+      "custom-code-title": "सानुकूल कोड",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "ऍक्सेस टोकन क्लिपबोर्डवर कॉपी केले",

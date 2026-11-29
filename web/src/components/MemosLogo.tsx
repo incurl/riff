@@ -1,4 +1,5 @@
 import { useInstance } from "@/contexts/InstanceContext";
+import { composeModuleTitle } from "@/lib/module-title";
 import { cn } from "@/lib/utils";
 import { toBasenameAwareUrl } from "@/utils/base-path";
 import UserAvatar from "./UserAvatar";
@@ -23,7 +24,7 @@ function MemosLogo(props: Props) {
   const { collapsed, compact, size = "md" } = props;
   const scale = COMPACT_SCALE[size];
   const { generalSetting: instanceGeneralSetting } = useInstance();
-  const title = instanceGeneralSetting.customProfile?.title || "Memos";
+  const title = composeModuleTitle(instanceGeneralSetting.umbrellaName, instanceGeneralSetting.customProfile?.title, "Memos");
   // The fallback `/full-logo.webp` is a baked SPA asset that lives under the
   // basename; on a sub-path mount (Caddyfile.fly.community layout with
   // VITE_BASE_PATH=/memos/) the browser resolves a root-relative path

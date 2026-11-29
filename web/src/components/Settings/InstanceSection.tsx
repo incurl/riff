@@ -3,6 +3,7 @@ import { isEqual } from "lodash-es";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "react-hot-toast";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { identityProviderServiceClient } from "@/connect";
@@ -121,6 +122,22 @@ const InstanceSection = () => {
             <Button variant="outline" onClick={customizeDialog.open}>
               {t("common.edit")}
             </Button>
+          </SettingListItem>
+
+          {/* The umbrella: the platform's own name, prefixed to every module's
+              title (`{umbrella}::{module title}`) by this SPA, the forum's
+              document and shell, and the wiki's shell and branding response.
+              Blank is the default and leaves every title as its module spells
+              it. It is saved with the rest of the general setting, so there is
+              no separate save to forget. */}
+          <SettingListItem label={t("setting.system.umbrella-name")} description={t("setting.system.umbrella-name-description")}>
+            <Input
+              className="w-full sm:w-64"
+              value={instanceGeneralSetting.umbrellaName ?? ""}
+              placeholder={t("setting.system.umbrella-name-placeholder")}
+              maxLength={100}
+              onChange={(e) => updatePartialSetting({ umbrellaName: e.target.value })}
+            />
           </SettingListItem>
 
           <SettingListItem label={t("setting.instance.week-start-day")} description={t("setting.instance.week-start-day-description")}>

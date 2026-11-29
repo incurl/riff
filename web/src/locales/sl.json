@@ -625,7 +625,10 @@
       "additional-style-description": "Vnesite CSS v spletno aplikacijo, da prilagodite predstavitev celotne instance.",
       "basic-description": "Konfigurirajte javno identiteto, ki jo prikazuje ta primerek.",
       "custom-code-description": "Izbirna CSS in JavaScript za celotno instanco, ki se uporabljata za sprednji del.",
-      "custom-code-title": "Koda po meri"
+      "custom-code-title": "Koda po meri",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "webhook": {
       "create-dialog": {

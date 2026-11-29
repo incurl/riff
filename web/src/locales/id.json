@@ -535,7 +535,10 @@
       "additional-style-description": "Suntikkan CSS ke aplikasi web untuk menyesuaikan presentasi di seluruh instance.",
       "basic-description": "Konfigurasi identitas publik dan default kalender untuk instance ini.",
       "custom-code-description": "CSS dan JavaScript opsional di seluruh instance diterapkan ke frontend.",
-      "custom-code-title": "Kode kustom"
+      "custom-code-title": "Kode kustom",
+      "umbrella-name": "Umbrella",
+      "umbrella-name-description": "The platform's own name. When set, the memos, forum and wiki titles are shown as `{umbrella}::{module title}` — in the browser tab, the sidebar and each module's header. Leave blank to keep every module's own name.",
+      "umbrella-name-placeholder": "e.g. Acme"
     },
     "access-token": {
       "access-token-copied-to-clipboard": "Token akses disalin ke papan klip",

@@ -78,18 +78,18 @@ func TouchesMailSettings(settings map[string]any) bool {
 // needs the whole picture: a `mail_host` saved in one visit and a `mail_port`
 // in the next must both survive.
 func MailSettingsFromForum(stored map[string]any) mail.Settings {
-	driver := settingString(stored, "mail_driver")
-	host := settingString(stored, "mail_host")
+	driver := mailSettingText(stored, "mail_driver")
+	host := mailSettingText(stored, "mail_host")
 
 	port := 0
-	if raw := settingString(stored, "mail_port"); raw != "" {
+	if raw := mailSettingText(stored, "mail_port"); raw != "" {
 		port, _ = strconv.Atoi(raw)
 	}
 	if port <= 0 || port > 65535 {
 		port = mail.DefaultPort
 	}
 
-	encryption := strings.ToLower(settingString(stored, "mail_encryption"))
+	encryption := strings.ToLower(mailSettingText(stored, "mail_encryption"))
 
 	return mail.Settings{
 		// Only the smtp driver can be honoured: this port has no `mail`
@@ -97,11 +97,11 @@ func MailSettingsFromForum(stored map[string]any) mail.Settings {
 		Enabled:    driver == "smtp" && host != "",
 		Host:       host,
 		Port:       port,
-		Username:   settingString(stored, "mail_username"),
-		Password:   settingString(stored, "mail_password"),
+		Username:   mailSettingText(stored, "mail_username"),
+		Password:   mailSettingText(stored, "mail_password"),
 		AuthMethod: mailer.SMTPAuthPlain,
 		TLS:        encryption == mailEncryptionTLS,
-		From:       settingString(stored, "mail_from"),
+		From:       mailSettingText(stored, "mail_from"),
 	}
 }
 
@@ -113,7 +113,7 @@ func MailSettingsFromForum(stored map[string]any) mail.Settings {
 // as empty, and the first partial save would then wipe the relay (`mail_host`
 // read as "", `Apply` disables the mailer). That is the same trap the settings
 // page's own reader documents; this is the mailer's copy of it.
-func settingString(settings map[string]any, key string) string {
+func mailSettingText(settings map[string]any, key string) string {
 	value, ok := settings[key]
 	if !ok || value == nil {
 		return ""

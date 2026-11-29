@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pocketbase/pocketbase/core"
 	"github.com/stretchr/testify/require"
 
 	"github.com/incurl/riff/pb/flarum/api"
@@ -218,6 +219,82 @@ func TestForum_TheForumTitleHasADefault(t *testing.T) {
 	shell := do(t, handler, http.MethodGet, "/forum/", "", cookies)
 	require.Equal(t, http.StatusOK, shell.Code, shell.Body.String())
 	require.Contains(t, shell.Body.String(), "<title>"+api.DefaultForumTitle+"</title>")
+}
+
+// TestForum_TheUmbrellaPrefixesTheForumTitle pins the instance UMBRELLA.
+//
+// An operator who runs the forum, the memos SPA and the wiki on one host sets
+// an umbrella in the memos system settings, and every module's title is then
+// shown as `{umbrella}::{module title}`. For the forum that means the forum
+// document (which the frontend uses for its tab and header) AND the
+// server-rendered shell, because the shell is what the browser shows before
+// the app boots.
+//
+// The admin's Basics page still edits the RAW `forum_title`: the prefix is a
+// display rule, and a form that saved the composed value back would bake it in
+// and prefix it again on the next render.
+func TestForum_TheUmbrellaPrefixesTheForumTitle(t *testing.T) {
+	app, handler := newTestForum(t)
+
+	admin := testSuperuser(t, app)
+	cookies := sessionCookies(admin[0].Value, admin[1].Value)
+
+	recorder := do(t, handler, http.MethodPost, "/forum/api/settings",
+		`{"forum_title":"The Renamed Forum"}`, cookies)
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+	seedUmbrella(t, app, "Acme")
+
+	document := do(t, handler, http.MethodGet, "/forum/api", "", cookies)
+	require.Equal(t, http.StatusOK, document.Code, document.Body.String())
+	require.Equal(t, "Acme::The Renamed Forum", forumAttributesOf(t, document.Body.String())["title"],
+		"the forum document must carry the composed title: %s", document.Body.String())
+
+	shell := do(t, handler, http.MethodGet, "/forum/", "", cookies)
+	require.Equal(t, http.StatusOK, shell.Code, shell.Body.String())
+	require.Contains(t, shell.Body.String(), "<title>Acme::The Renamed Forum</title>",
+		"the boot shell must render the composed title")
+	require.Contains(t, shell.Body.String(), `id="home-link">Acme::The Renamed Forum</a>`,
+		"the header link must render the composed title")
+
+	// The admin form edits the forum's OWN name.
+	adminShell := do(t, handler, http.MethodGet, "/forum/admin", "", cookies)
+	require.Equal(t, http.StatusOK, adminShell.Code, adminShell.Body.String())
+	require.Equal(t, "The Renamed Forum", adminSettingsOf(t, adminShell.Body.String())["forum_title"],
+		"the admin form must carry the raw title, not the composed one")
+
+	// Clearing the umbrella restores the module's own name — no title keeps a
+	// prefix the operator removed.
+	seedUmbrella(t, app, "")
+
+	document = do(t, handler, http.MethodGet, "/forum/api", "", cookies)
+	require.Equal(t, http.StatusOK, document.Code, document.Body.String())
+	require.Equal(t, "The Renamed Forum", forumAttributesOf(t, document.Body.String())["title"])
+
+	shell = do(t, handler, http.MethodGet, "/forum/", "", cookies)
+	require.Contains(t, shell.Body.String(), "<title>The Renamed Forum</title>")
+}
+
+// seedUmbrella writes the instance's GENERAL setting with an umbrella name.
+//
+// It is the memos module's row (`instance_settings`, key GENERAL); the forum
+// only reads it, which is the point: one admin surface, three modules.
+func seedUmbrella(t *testing.T, app core.App, name string) {
+	t.Helper()
+
+	collection, err := app.FindCollectionByNameOrId("instance_settings")
+	require.NoError(t, err, "the host's migrations should create the settings collection")
+
+	record, err := app.FindFirstRecordByFilter("instance_settings", "key = 'GENERAL'")
+	if err != nil {
+		record = core.NewRecord(collection)
+		record.Set("key", "GENERAL")
+	}
+
+	payload, err := json.Marshal(map[string]any{"umbrellaName": name})
+	require.NoError(t, err)
+	record.Set("payload", string(payload))
+	require.NoError(t, app.Save(record))
 }
 
 // adminSettingsOf reads the admin payload's settings map.

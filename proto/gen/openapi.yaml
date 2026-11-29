@@ -4131,6 +4131,16 @@ components:
                 disallowChangeNickname:
                     type: boolean
                     description: disallow_change_nickname disallows changing nickname.
+                umbrellaName:
+                    type: string
+                    description: |-
+                        umbrella_name is the name of the platform the modules run under.
+
+                         When it is not blank, every module's title is rendered as
+                         "{umbrella_name}::{module title}" — the forum's `forum_title`, the memos
+                         server name and the wiki's site name — so one instance serving several
+                         modules reads as one product in a browser tab. Blank leaves every title
+                         exactly as its own module spells it.
             description: General instance settings configuration.
         InstanceSetting_MemoRelatedSetting:
             type: object

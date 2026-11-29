@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/incurl/riff/pb/umbrella"
 )
 
 // indexTokens are the placeholders LeafWiki's SPA build leaves in its
@@ -71,7 +73,11 @@ func (s *Server) renderIndex() string {
 	// so a name the shell did not know would be the name the browser tab
 	// keeps showing until the SPA's first load, and a favicon the shell did
 	// not know is one the browser never picks up at all.
-	siteName := html.EscapeString(s.branding.siteName())
+	//
+	// The name is COMPOSED with the instance's umbrella (see pb/umbrella) so
+	// the tab reads as one product when an operator runs several modules on one
+	// host. The store keeps the wiki's own name; only the display is prefixed.
+	siteName := html.EscapeString(umbrella.Compose(s.app, s.branding.siteName()))
 
 	faviconHref := s.opts.Prefix + "/favicon.svg"
 	if file := s.branding.faviconFile(); file != "" {

@@ -73,4 +73,23 @@ describe("<InstanceSection> access setting", () => {
     const accessHeading = screen.getByRole("heading", { level: 4, name: "setting.instance.access-title" });
     expect(weekStartDay.compareDocumentPosition(accessHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it("saves the instance umbrella with the general setting", async () => {
+    render(<InstanceSection />);
+
+    // The umbrella is the platform's own name; every module's title is shown as
+    // `{umbrella}::{module title}`. It rides on the GENERAL setting, so typing
+    // it and pressing Save must put `umbrellaName` on that payload — a control
+    // that saves nothing is the failure this pins.
+    fireEvent.change(screen.getByPlaceholderText("setting.system.umbrella-name-placeholder"), {
+      target: { value: "Acme" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() => expect(instance.updateSetting).toHaveBeenCalledTimes(1));
+    const setting = instance.updateSetting.mock.calls[0][0];
+    expect(setting.name).toBe("instance/settings/GENERAL");
+    expect(setting.value.case).toBe("generalSetting");
+    expect(setting.value.value.umbrellaName).toBe("Acme");
+  });
 });
