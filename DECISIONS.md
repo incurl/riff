@@ -5,6 +5,107 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE N+1s ARE GONE, AND THE MEASURING INSTRUMENT CAME FIRST (2026-11-30)
+
+The audit found four N+1s. Fixing them without a way to COUNT the queries
+would have produced a claim rather than a result, so the counting came
+first — and it changed what the fixes turned out to be.
+
+**POCKETBASE EXPOSES NO QUERY HOOK, BUT ITS DBX LAYER DOES.** `dbx.DB` has
+`QueryLogFunc` and `ExecLogFunc`; PocketBase sets them in dev mode (to print
+the SQL) and leaves them nil otherwise. `internal/testutil/querycounter.go`
+installs them on both pools (`app.ConcurrentDB()` and `app.NonconcurrentDB()`),
+so a test can ask "how many queries did this request make?" — and
+`CountTable` counts the reads of ONE table, excluding the collection lookup
+(which reads `_collections`, not the table).
+
+The counter's first assertion is the whole story: **the feed cost 9 queries
+for one memo and 103 for twenty** — four per memo (its reactions, its
+relations, its attachments, and the COMMENT relation that names its parent),
+plus one per relation for the related memo's snippet.
+
+**THE FEED NOW COSTS 29 QUERIES FOR TWENTY MEMOS.** The child rows are read
+in one `IN` query per table (`pb/connect/memo_prefetch.go`), the related
+memos' snippets in one more, and the parent relation is read from the same
+rows as the reference relations. What is left is **exactly one query per
+memo**, and that one is PocketBase's rule engine: `CanAccessRecord` evaluates
+the record's `viewRule` per record, and the memos' rule joins the space
+membership tables. Re-implementing that here would mean re-implementing the
+rule engine, which is a far worse trade than one query per row — so the
+regression test pins a BOUND on the growth (one rule-engine query per memo,
+with headroom) rather than zero.
+
+**THE POCKETBASE FILTER GRAMMAR HAS NO `in` OPERATOR.** It knows `=`, `!=`,
+`~`, `!~`, `<`, `<=`, `>` and `>=`, and nothing else. A filter string of
+`post IN (...)` is a PARSE ERROR, not an empty result — so the batched reads
+are built with dbx (`dbx.NewExp`), the way the forum's tag filter builds its
+subquery. This bit twice: the memo prefetch and the gamification score both
+tried the filter string first.
+
+**THE ORDER OF A MEMO'S ATTACHMENTS IS RESTORED IN GO.** The per-memo read
+asked for `-created` (newest first) and the page rendered them in that
+order. A batched `IN` returns the rows in whatever order the driver
+chooses, so the order is re-established with a stable sort — otherwise the
+feed would silently show a memo's attachments in a different order than it
+did before, which is a data-visible change nobody asked for. The
+`created` column has MILLISECOND precision, so the test sets its timestamps
+explicitly (`SetRaw`, not `Set`: the autodate interceptor overwrites a value
+set through `Set`).
+
+**THE FORUM'S PERMISSION ROWS ARE NOW READ ONCE PER REQUEST.** A permission
+check reads the permission table, and the answer depends only on the
+caller's GROUPS and the ACTION — not on the post. A listing asks several
+questions per post, so the same handful of rows were read once per post.
+The cache is REQUEST-SCOPED (`pb/flarum/domain/permission_cache.go`), and
+that is deliberate: an app-level cache with invalidation would need a hook
+on every write path, and a missed hook is a permission that outlives its
+revocation — an administrator who revoked a permission would watch it still
+work. Request-scoped, a revocation takes effect on the next request.
+
+**THE PLUGINS' ATTRIBUTES SHARE ONE READ, PER REQUEST.** A post carries
+`votes`, `hasUpvoted` and `hasDownvoted` (the gamification plugin) and
+`likesCount` and `isLiked` (the likes plugin) — ONE question asked three
+times, and the attributes are computed for EVERY post on a page. The
+gamification post cost **six reads of the vote table**; it now costs one.
+The user resource's `votes` and `points` are the same number under two
+names, and the score was computed by reading the WHOLE vote table
+(`FindAllRecords(collection, nil)`) and filtering the rows in Go — so a
+listing of twenty members read every vote twenty times.
+
+**A ROUTE-LEVEL MIDDLEWARE MUST CALL `e.Next()`, AND MUST NOT BE A GROUP
+MIDDLEWARE.** Both halves cost a debugging session, and both fail SILENTLY.
+
+The hook chain is built by `Trigger`, which wires each handler to the next
+and then calls `event.Next()` ONCE. A handler that returns without calling
+it never runs the route's action: **the request answers 200 with an EMPTY
+BODY**, and every route the middleware was bound to looks broken. The
+failure reads as "the route is not registered", which is why the middleware
+lives beside a test that fails loudly
+(`TestRequestCache_TheMiddlewareRunsTheAction`).
+
+And a middleware on the ROOT router GROUP is inherited by every route
+registered on it — including the SPA's method-less catch-all, which is the
+least specific pattern in the mux. The forum's own catch-all
+(`GET /forum/api/{path...}`, the JSON:API 404) then stops answering: every
+unrouted API path answered 200 with an empty body instead of a 404, and
+every authenticated API path answered 200 with no resource. **A NO-OP
+middleware on the root group reproduced it**, so it is the GROUP, not the
+work the middleware does. The caches are therefore installed ROUTE BY ROUTE
+(`pb/flarum/api/routes.go`'s registrar), which attaches to the routes the
+forum owns and to nothing else.
+
+**THE DEPENDENCY RULES AND THE CI MATRIX NOW NAME WHAT EXISTS.** The
+depguard rules are repointed at `github.com/incurl/riff/...` — the old ones
+denied packages of a module that is not in `go.mod`, so none of them could
+fire. The backend CI matrix is `[pb, server, internal, other]`: the `pb`
+leg was MISSING, and it is where nearly every line of backend code lives.
+The upgrade-smoke's path filter named the deleted `store/` tree, so it did
+not even run for a migration change; the release smoke created its
+administrator with `POST /api/v1/users`, which is NOT a route riff serves —
+it now uses PocketBase's installer token, the way the forum smoke does — and
+it probes `/forum` and `/wiki`, the two surfaces a release ships and the memos
+SPA cannot vouch for.
+
 ## THE AUDIT OF 2026-11-30: THE LINTER, THE CI AND THE DOCS HAD ALL DRIFTED (2026-11-30)
 
 A full sweep of the repository found that three of the four safety nets are

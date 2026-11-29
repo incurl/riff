@@ -23,51 +23,52 @@ linters:
     # provider/README.md, and the doc.go of server, store, markdown, filter.
     depguard:
       rules:
+        # THE RULES BELOW ENFORCE THE LAYERING THE REPO README DESCRIBES.
+        #
+        # They used to name `github.com/usememos/memos/...` — the upstream
+        # Memos module this repository was forked from. That module is not in
+        # go.mod any more, so every one of those rules DENIED a package that
+        # nothing imports: they were decorative. A layering rule that cannot
+        # fire is worse than no rule, because it reads as a guarantee.
+        #
+        # They now name `github.com/incurl/riff/...`, which is what the code
+        # actually imports.
         internal-has-no-app-imports:
           files:
             - "**/internal/**"
             - "!**/internal/testutil/**"
           deny:
-            - pkg: github.com/usememos/memos/store
-              desc: internal packages must not know the store; move the code to core or a root package
-            - pkg: github.com/usememos/memos/core
-              desc: internal packages must not import core
-            - pkg: github.com/usememos/memos/server
+            - pkg: github.com/incurl/riff/pb
+              desc: internal packages must not import pb; move the code to a root package
+            - pkg: github.com/incurl/riff/server
               desc: internal packages must not import server
-            - pkg: github.com/usememos/memos/provider
-              desc: internal packages must not import provider
-            - pkg: github.com/usememos/memos/markdown
+            - pkg: github.com/incurl/riff/markdown
               desc: internal packages must not import markdown
-            - pkg: github.com/usememos/memos/filter
-              desc: internal packages must not import filter
-            - pkg: github.com/usememos/memos/proto
+            - pkg: github.com/incurl/riff/proto/gen
               desc: internal packages must not import generated protos; only internal/testutil may
-        engines-and-providers-sit-below-store:
+        markdown-sits-below-the-app:
+          # The markdown ENGINE (`markdown/`), not every directory whose
+          # name ends in "markdown": `pb/flarum/plugins/markdown/` is the
+          # forum's Markdown PLUGIN, and it legitimately imports the forum's
+          # own plugin package.
           files:
-            - "**/markdown/**"
-            - "**/filter/**"
-            - "**/provider/**"
+            - "markdown/**"
           deny:
-            - pkg: github.com/usememos/memos/store
-              desc: markdown, filter, and provider must not import store
-            - pkg: github.com/usememos/memos/core
-              desc: markdown, filter, and provider must not import core
-            - pkg: github.com/usememos/memos/server
-              desc: markdown, filter, and provider must not import server
-        store-sits-below-core:
+            - pkg: github.com/incurl/riff/pb
+              desc: the markdown engine must not import pb; the renderer is a leaf
+            - pkg: github.com/incurl/riff/server
+              desc: the markdown engine must not import server
+            # `internal/` is ALLOWED: `internal/identifier` is what the
+            # @mention syntax is built on, and the layer table permits it
+            # ("markdown/ | proto/gen/, internal/"). The rule denies the
+            # layers ABOVE markdown, which is what "markdown is below"
+            # means.
+        server-mcp-does-not-import-pb:
           files:
-            - "**/store/**"
+            - "**/server/mcp/**"
           deny:
-            - pkg: github.com/usememos/memos/core
-              desc: store must not import core; business rules that span store calls live in core
-            - pkg: github.com/usememos/memos/server
-              desc: store must not import server
-        core-sits-below-server:
-          files:
-            - "**/core/**"
-          deny:
-            - pkg: github.com/usememos/memos/server
-              desc: core must not import server; transports call core, not the reverse
+            - pkg: github.com/incurl/riff/pb
+              desc: the MCP service is a sibling of pb, not a child; it must not import it
     exhaustive:
       explicit-exhaustive-switch: false
     staticcheck:
@@ -149,4 +150,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/usememos/memos
+        - github.com/incurl/riff

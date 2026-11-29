@@ -156,7 +156,7 @@ func (s *PermissionService) Can(ctx context.Context, actor Actor, action, subjec
 		return true, nil
 	}
 
-	allowed, err := s.lookup(actor, action, subjectID)
+	allowed, err := s.lookup(ctx, actor, action, subjectID)
 	if err != nil {
 		return false, err
 	}
@@ -213,7 +213,7 @@ func (s *PermissionService) CanAsModerator(ctx context.Context, actor Actor, act
 
 	// The rows the caller's EXPLICIT groups hold. The implicit member
 	// group is deliberately not among them.
-	rows, err := s.store.PermissionRowsFor(actor.GroupIDs, action)
+	rows, err := PermissionCacheFrom(ctx).Load(s.store, actor.GroupIDs, action)
 	if err != nil {
 		return false, err
 	}
@@ -284,7 +284,7 @@ func (s *PermissionService) CanScoped(ctx context.Context, actor Actor, action, 
 		return false, nil
 	}
 
-	rows, err := s.store.PermissionRowsFor(groupIDs, action)
+	rows, err := PermissionCacheFrom(ctx).Load(s.store, groupIDs, action)
 	if err != nil {
 		return false, err
 	}
@@ -320,13 +320,13 @@ func (s *PermissionService) CanScoped(ctx context.Context, actor Actor, action, 
 // [PermissionService.CanScoped]), and it is what makes a restricted tag
 // restrict: the member group holds `startDiscussion` globally, so a
 // fallback would open every restricted tag to every member.
-func (s *PermissionService) lookup(actor Actor, action, subjectID string) (bool, error) {
+func (s *PermissionService) lookup(ctx context.Context, actor Actor, action, subjectID string) (bool, error) {
 	groupIDs := actor.groupSet()
 	if len(groupIDs) == 0 {
 		return false, nil
 	}
 
-	rows, err := s.store.PermissionRowsFor(groupIDs, action)
+	rows, err := PermissionCacheFrom(ctx).Load(s.store, groupIDs, action)
 	if err != nil {
 		return false, err
 	}

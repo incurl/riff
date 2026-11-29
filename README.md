@@ -92,10 +92,56 @@ candidates such as `26.09-rc.1`. Calendar release tags have no `v` prefix.
 
 The `internal/` packages (`linkmeta`, `identifier`, `profile`, `testutil`,
 `webhook`, …) hold plumbing that does not know what a Memo, Space, or instance
-setting is. `markdown/` is imported by `pb/connect` and `pb/hooks`; the Memos-era
-CEL→SQL filter compiler was retired because PocketBase's collection `filter`
-query parameter is the filter surface (see `DECISIONS.md`, "Filter package
-retired").
+setting is. `markdown/` is imported by `pb/connect` and `pb/hooks`.
+
+`internal/cel` compiles the CEL filter expressions the feed and the saved views
+use into PocketBase's own filter grammar (and, for a text search, into an
+FTS5 `MATCH`). It is NOT the retired Memos-era CEL→SQL compiler: that one
+produced SQL, and PocketBase's collection `filter` parameter is the filter
+surface now (see `DECISIONS.md`, "Filter package retired"). The surviving
+compiler emits PocketBase filter syntax instead, so the same expression works
+against any PocketBase-supported driver.
+
+### The module surfaces
+
+riff is one binary that serves three applications. The forum and the wiki are
+not separate deployments — they are modules mounted by the same process, and
+they share the instance's accounts and its PocketBase collection:
+
+```
+            ┌──────────────────────────────┐
+            │  web/ (React SPA)             │  ← Vite + React Query, Memos UI
+            │  built into server/frontend/  │
+            └──────────────┬───────────────┘
+                           │ Connect/gRPC
+            ┌──────────────▼───────────────┐
+            │  proto/api/v1/  →  proto/gen/ │  ← protobuf + Connect
+            │  pb/connect/  +  pb/api/      │  ← handlers + Route ACLs
+            │  pb/hooks/                   │  ← after-save, cascade, broadcast
+            │  pb/migrations/              │  ← PocketBase Go migrations
+            └──────────────┬───────────────┘
+                           │ PocketBase core
+            ┌──────────────▼───────────────┐
+            │  pocketbase/pocketbase        │  ← auth, realtime, DB, admin UI
+            │  SQLite (default)             │
+            └──────────────┬───────────────┘
+                           │
+            ┌──────────────▼───────────────┐
+            │  server/mcp/                  │  ← Streamable HTTP /mcp
+            │  reads proto/gen/openapi.yaml │
+            └───────────────────────────────┘
+
+            ┌──────────────────────────────┐
+            │  pb/flarum/    → /forum       │  ← the forum (Flarum-compatible)
+            │  pb/leafwiki/  → /wiki        │  ← the wiki (LeafWiki port)
+            └──────────────────────────────┘
+```
+
+The forum is a Flarum-compatible forum: a JSON:API under `/forum/api`, the
+vendored Flarum SPA, and a plugin framework (`pb/flarum/plugin/`) with the
+tags, likes, uploads, polls, gamification, moderation, statistics and sitemap
+plugins. The wiki is a port of LeafWiki: Markdown files on disk in upstream's
+layout, served at `/wiki`, with its own SPA.
 
 `DECISIONS.md` is the audit log: 12 entries covering the PocketBase refactor, the
 MCP port erratum, Phases 1–3 of the linkmeta work (ExtractedData.LinkDestinations,

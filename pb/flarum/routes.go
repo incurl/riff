@@ -35,6 +35,14 @@ import (
 // unparseable one is a bug to fix, not a runtime condition to survive — and
 // failing here names the plugin instead of leaving a job that never fires.
 func (m *Module) mount(r *router.Router[*core.RequestEvent]) error {
+	// The request caches (the permission cache and the plugins' shared
+	// request cache) are installed ROUTE BY ROUTE, in the API's own
+	// registrar — see `api.RouteRegistrar`. They cannot be installed on
+	// the router GROUP: a group middleware is inherited by every route
+	// registered on it, including the SPA's method-less catch-all, and the
+	// forum's own JSON:API 404 stops answering. The registrar binds them to
+	// the routes the forum owns and to nothing else.
+
 	// --- the JSON:API --------------------------------------------------
 	m.api.Mount(r)
 

@@ -1,7 +1,11 @@
 package gamification
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/pkg/errors"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/incurl/riff/pb/flarum/plugin"
@@ -42,52 +46,86 @@ func postScore(app core.App, physical, postID string) (int, error) {
 	return score, nil
 }
 
-// hasVote reports whether the actor's vote on a post has the given sign.
+// voteState is a post's tally AND the reader's own vote on it.
 //
-// A caller with no session has no vote, which is false rather than an
-// error: the attribute is rendered on every post, including for a guest.
-func hasVote(app core.App, physical, postID, actorID string, value int) (bool, error) {
-	if actorID == "" {
-		return false, nil
-	}
-
-	collection, err := app.FindCollectionByNameOrId(physical)
-	if err != nil {
-		return false, errors.Wrapf(err, "gamification: the %q collection is missing", physical)
-	}
-
-	record, err := app.FindFirstRecordByFilter(collection, "post = {:post} && user = {:user}", map[string]any{
-		"post": postID,
-		"user": actorID,
-	})
-	if err != nil {
-		return false, nil //nolint:nilerr // no vote is not an error
-	}
-
-	return record.GetInt("value") == value, nil
+// The three attributes a post carries (`votes`, `hasUpvoted`,
+// `hasDownvoted`) are ONE question asked three times: the tally is the sum
+// of the rows, and the reader's vote is the one row that is theirs. Reading
+// the rows once answers all three, where reading them per attribute asked
+// the table three times for every post on the page.
+type voteState struct {
+	// score is the sum of the post's votes.
+	score int
+	// up is true when the reader's own vote is an upvote.
+	up bool
+	// down is true when the reader's own vote is a downvote.
+	down bool
+	// upvoters and downvoters are the accounts that voted, in the
+	// `created_at` order.
+	//
+	// The voters are carried here because they are the SAME rows as the
+	// tally: the `upvotes` and the `downvotes` relationships and the three
+	// attributes are one read of the post's votes, not four.
+	upvoters   []plugin.Identifier
+	downvoters []plugin.Identifier
 }
 
-// voterIDs returns the accounts that voted on a post with the given sign.
-func voterIDs(app core.App, physical, postID string, value int) ([]plugin.Identifier, error) {
+// voteStateKey identifies a post's vote state for one reader.
+//
+// The reader is part of the key because the reader's own vote is part of the
+// answer: the same post has a different state for a different reader.
+func voteStateKey(postID, actorID string) string {
+	return postID + "|" + actorID
+}
+
+// postVoteState reads a post's tally and the reader's own vote in ONE query.
+//
+// The rows are the same rows in all three cases: the tally sums them, and
+// the reader's vote is the one whose `user` column is the reader's.
+//
+// A caller with no session has no vote, which is false rather than an
+// error: the attributes are rendered on every post, including for a guest.
+func postVoteState(app core.App, physical, postID, actorID string) (voteState, error) {
+	state := voteState{}
+
 	collection, err := app.FindCollectionByNameOrId(physical)
 	if err != nil {
-		return nil, errors.Wrapf(err, "gamification: the %q collection is missing", physical)
+		return state, errors.Wrapf(err, "gamification: the %q collection is missing", physical)
 	}
 
-	records, err := app.FindRecordsByFilter(collection, "post = {:post} && value = {:value}", "created_at", 0, 0, map[string]any{
-		"post":  postID,
-		"value": value,
-	})
+	// The `created_at` order is the order the voters are listed in, so the
+	// one read answers both the tally and the two voter lists.
+	records, err := app.FindRecordsByFilter(collection, "post = {:post}", "created_at", 0, 0, map[string]any{"post": postID})
 	if err != nil {
-		return nil, errors.Wrap(err, "gamification: the votes could not be read")
+		return state, errors.Wrap(err, "gamification: the votes could not be read")
 	}
 
-	ids := make([]plugin.Identifier, 0, len(records))
 	for _, record := range records {
-		ids = append(ids, plugin.Identifier{Type: "users", ID: record.GetString("user")})
+		value := record.GetInt("value")
+		state.score += value
+
+		identifier := plugin.Identifier{Type: "users", ID: record.GetString("user")}
+
+		switch value {
+		case VoteUp:
+			state.upvoters = append(state.upvoters, identifier)
+		case VoteDown:
+			state.downvoters = append(state.downvoters, identifier)
+		}
+
+		if actorID == "" || record.GetString("user") != actorID {
+			continue
+		}
+
+		switch value {
+		case VoteUp:
+			state.up = true
+		case VoteDown:
+			state.down = true
+		}
 	}
 
-	return ids, nil
+	return state, nil
 }
 
 // userScore returns the points an account has earned.
@@ -106,16 +144,46 @@ func userScore(app core.App, votesPhysical, postsPhysical, userID string) (int, 
 		return 0, err
 	}
 
-	records, err := app.FindAllRecords(collection, nil)
+	// The votes on the account's OWN posts, and ONLY those.
+	//
+	// The old code read the WHOLE vote table and filtered the rows in Go:
+	// `FindAllRecords(collection, nil)`. On a forum with a few thousand
+	// votes that is a few thousand rows read to sum one account's score,
+	// and the user resource is rendered for EVERY user on a page — so a
+	// listing of twenty members read the whole vote table twenty times.
+	//
+	// The rows are narrowed by the post ids instead, which is the same
+	// question asked of the database rather than of the result set.
+	postIDs := make([]string, 0, len(posts))
+	for id := range posts {
+		postIDs = append(postIDs, id)
+	}
+	if len(postIDs) == 0 {
+		return 0, nil
+	}
+
+	// The predicate is built with dbx, because PocketBase's filter grammar
+	// has NO `in` operator — it knows `=`, `!=`, `~`, `!~`, `<`, `<=`, `>` and
+	// `>=`, and nothing else. A filter string of `post IN (...)` is a
+	// parse error, which is why the filter is not the surface here.
+	placeholders := make([]string, 0, len(postIDs))
+	params := dbx.Params{}
+	for i, id := range postIDs {
+		key := "p" + strconv.Itoa(i)
+		placeholders = append(placeholders, "{:"+key+"}")
+		params[key] = id
+	}
+
+	var records []*core.Record
+	err = app.RecordQuery(collection).
+		AndWhere(dbx.NewExp("post IN ("+strings.Join(placeholders, ",")+")", params)).
+		All(&records)
 	if err != nil {
 		return 0, errors.Wrap(err, "gamification: the votes could not be read")
 	}
 
 	score := 0
 	for _, record := range records {
-		if _, ok := posts[record.GetString("post")]; !ok {
-			continue
-		}
 		score += record.GetInt("value")
 	}
 
@@ -134,14 +202,23 @@ func userScore(app core.App, votesPhysical, postsPhysical, userID string) (int, 
 // report "Rookie" for an account that has passed "Veteran", which is the
 // opposite of what the badge is for.
 func userRank(app core.App, ranksPhysical, votesPhysical, postsPhysical, userID string) (string, error) {
-	collection, err := app.FindCollectionByNameOrId(ranksPhysical)
-	if err != nil {
-		return "", errors.Wrapf(err, "gamification: the %q collection is missing", ranksPhysical)
-	}
-
 	score, err := userScore(app, votesPhysical, postsPhysical, userID)
 	if err != nil {
 		return "", err
+	}
+
+	return rankForScore(app, ranksPhysical, score)
+}
+
+// rankForScore returns the name of the highest rank a score has earned.
+//
+// It is the half of `userRank` that does not need the score, so the caller
+// can supply a score it already has — the cached one — rather than
+// computing it again.
+func rankForScore(app core.App, ranksPhysical string, score int) (string, error) {
+	collection, err := app.FindCollectionByNameOrId(ranksPhysical)
+	if err != nil {
+		return "", errors.Wrapf(err, "gamification: the %q collection is missing", ranksPhysical)
 	}
 
 	records, err := app.FindAllRecords(collection, nil)

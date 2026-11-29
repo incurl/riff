@@ -236,6 +236,26 @@ start_container() {
   wait_until_ready "$container_name" "$current_base_url"
 }
 
+# The module surfaces.
+#
+# The forum and the wiki are mounted by riff at `/forum` and `/wiki`, and
+# they are the two surfaces a release can break without the memos SPA
+# noticing: each is a separate SPA with its own build, and a release that
+# shipped a broken forum bundle would still serve a healthy memos SPA.
+#
+# The probe asks for each module's own document and asserts it answers 200
+# with the module's marker — so a module that fell through to the SPA
+# catch-all (a 200 with the memos SPA's markup) fails the smoke.
+assert_modules() {
+  local forum wiki
+
+  forum="$(curl --fail --silent --show-error "$current_base_url/forum/api" || true)"
+  grep -q '"type":"forums"' <<<"$forum" || die "the forum did not answer its own document: ${forum:0:200}"
+
+  wiki="$(curl --fail --silent --show-error "$current_base_url/wiki/" || true)"
+  grep -qi 'wiki\|leafwiki' <<<"$wiki" || die "the wiki did not answer its own shell: ${wiki:0:200}"
+}
+
 assert_frontend_assets() {
   local html asset_path asset_url
   html="$(curl --fail --silent --show-error "$current_base_url/")"
@@ -251,23 +271,45 @@ assert_frontend_assets() {
   curl --fail --silent --show-error "$asset_url" >/dev/null
 }
 
+# The installer token.
+#
+# A fresh PocketBase instance prints `.../_/#/pbinstall/<token>` to stdout,
+# and that token is a superuser auth token for 30 minutes — so it can create
+# the first administrator.
+#
+# The old smoke created the administrator with `POST /api/v1/users`, which is
+# NOT a route riff serves: the Connect API has no such procedure, so the
+# request fell through to the SPA's catch-all, answered 200 with a page of
+# markup, and the `jq` filter failed on it — a failure that reads as "the
+# release is broken" and is really "the smoke asked for a route that does not
+# exist".
+installer_token=""
+
+read_installer_token() {
+  local container_name="$1" output
+  output="$(docker logs "$container_name" 2>&1 || true)"
+  installer_token="$(sed -n 's#.*pbinstall/\([A-Za-z0-9._-]*\).*#\1#p' <<<"$output" | tail -n 1)"
+  [[ -n "$installer_token" ]] || die "no installer token in $container_name's output"
+}
+
 create_admin() {
   local payload response
-  payload="$(jq -nc '{username:"smoke-admin",password:"smoke-password",email:"smoke@example.test"}')"
+  payload="$(jq -nc '{email:"smoke@example.test",password:"smoke-password",passwordConfirm:"smoke-password"}')"
   response="$(curl --fail --silent --show-error \
     --header 'Content-Type: application/json' \
+    --header "Authorization: Bearer $installer_token" \
     --data "$payload" \
-    "$current_base_url/api/v1/users")"
-  jq -e '.username == "smoke-admin" and .role == "ADMIN"' <<<"$response" >/dev/null
+    "$current_base_url/api/collections/_superusers/records")"
+  jq -e '.email == "smoke@example.test"' <<<"$response" >/dev/null
 }
 
 sign_in() {
   local payload
-  payload="$(jq -nc '{passwordCredentials:{username:"smoke-admin",password:"smoke-password"}}')"
+  payload="$(jq -nc '{identity:"smoke@example.test",password:"smoke-password"}')"
   curl --fail --silent --show-error \
     --header 'Content-Type: application/json' \
     --data "$payload" \
-    "$current_base_url/api/v1/auth/signin" | jq -er '.accessToken'
+    "$current_base_url/api/collections/_superusers/auth-with-password" | jq -er '.token'
 }
 
 create_memo() {
@@ -313,6 +355,8 @@ log "Running fresh-install smoke test"
 docker volume create "$fresh_volume" >/dev/null
 start_container "$fresh_container" "$candidate_image" "$fresh_volume"
 assert_frontend_assets
+assert_modules
+read_installer_token "$fresh_container"
 create_admin
 fresh_token="$(sign_in)"
 create_memo "$fresh_token" "release-smoke" "fresh install smoke sentinel"
@@ -327,6 +371,7 @@ docker rm -f "$fresh_container" >/dev/null
 log "Running $previous_image to $candidate_image upgrade smoke test"
 docker volume create "$upgrade_volume" >/dev/null
 start_container "$upgrade_old_container" "$previous_image" "$upgrade_volume"
+read_installer_token "$upgrade_old_container"
 create_admin
 upgrade_token="$(sign_in)"
 create_memo "$upgrade_token" "pre-upgrade-smoke" "created before release upgrade"
@@ -334,6 +379,7 @@ docker rm -f "$upgrade_old_container" >/dev/null
 
 start_container "$upgrade_new_container" "$candidate_image" "$upgrade_volume"
 assert_frontend_assets
+assert_modules
 upgrade_token="$(sign_in)"
 assert_memo "$upgrade_token" "pre-upgrade-smoke" "created before release upgrade"
 create_memo "$upgrade_token" "post-upgrade-smoke" "created after release upgrade"

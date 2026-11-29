@@ -40,6 +40,15 @@ import (
 // afford while it is small; a batched pre-join is the natural next
 // step if list latency starts to matter.
 func recordToMemo(ctx context.Context, app core.App, rec *core.Record) *v1.Memo {
+	return recordToMemoWith(ctx, app, rec, nil)
+}
+
+// recordToMemoWith is the projection, with the page's batched child rows.
+//
+// The prefetch is nil on the single-memo paths (GetMemo, the export, the
+// importer), where reading one memo's children directly is one query each — the
+// same cost the batch would have saved.
+func recordToMemoWith(ctx context.Context, app core.App, rec *core.Record, prefetch *memoPrefetch) *v1.Memo {
 	if rec == nil {
 		return nil
 	}
@@ -56,9 +65,9 @@ func recordToMemo(ctx context.Context, app core.App, rec *core.Record) *v1.Memo 
 		Tags:        rec.GetStringSlice("tags"),
 		Snippet:     snippetOf(rec.GetString("content"), 120),
 		Pinned:      rec.GetBool("pinned"),
-		Reactions:   memoReactions(app, rec.Id),
-		Relations:   memoReferenceRelations(app, rec.Id),
-		Attachments: memoAttachments(ctx, app, rec.Id),
+		Reactions:   prefetch.reactionsFor(app, rec.Id),
+		Relations:   prefetch.relationsFor(app, rec.Id),
+		Attachments: prefetch.attachmentsFor(ctx, app, rec.Id),
 	}
 
 	// The space is PRIVATE (see migration 1930000003), so the
@@ -74,7 +83,7 @@ func recordToMemo(ctx context.Context, app core.App, rec *core.Record) *v1.Memo 
 			}
 		}
 	}
-	if parentID := memoParentID(app, rec.Id); parentID != "" {
+	if parentID := prefetch.parentFor(app, rec.Id); parentID != "" {
 		parent := "memos/" + parentID
 		memo.Parent = &parent
 	}

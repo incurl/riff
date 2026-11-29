@@ -141,7 +141,12 @@ func (s *MemoServer) ListMemos(ctx context.Context, req *v1.ListMemosRequest) (*
 	// up to maxPageSize (1000) rows.
 	ctx = withActiveSpaceIDs(ctx, s.app, currentUserID(ctx))
 
-	out := make([]*v1.Memo, 0, len(rows))
+	// The rows the caller may SEE, and the stubs removed.
+	//
+	// The access check and the stub check both filter the page, so the
+	// prefetch is built over what SURVIVES them: batching the rows that are
+	// about to be dropped would read child rows nobody will see.
+	visible := make([]*core.Record, 0, len(rows))
 	for _, r := range rows {
 		ok, err := s.app.CanAccessRecord(r, requestInfo, memos.ViewRule)
 		if err != nil {
@@ -159,7 +164,17 @@ func (s *MemoServer) ListMemos(ctx context.Context, req *v1.ListMemosRequest) (*
 		if IsStubMemoContent(r.GetString("content")) {
 			continue
 		}
-		out = append(out, recordToMemo(ctx, s.app, r))
+		visible = append(visible, r)
+	}
+
+	// ONE batch for the whole page: the reactions, the relations, the
+	// attachments and the related memos' snippets are four queries, not four
+	// per memo.
+	prefetch := buildMemoPrefetch(s.app, visible)
+
+	out := make([]*v1.Memo, 0, len(visible))
+	for _, r := range visible {
+		out = append(out, recordToMemoWith(ctx, s.app, r, prefetch))
 	}
 	return &v1.ListMemosResponse{Memos: out, NextPageToken: nextPageToken(offset, limit, len(rows))}, nil
 }

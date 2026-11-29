@@ -53,6 +53,7 @@ go test -v -race ./pb/connect/ ./pb/hooks/       # Race detector on the hot path
 go test -v -race ./internal/...                  # Internal package tests with race detector
 go test -v -race ./server/mcp/                   # MCP service tests with race detector
 go test -v -run TestFoo ./pb/...                 # Run matching Go tests in one tree
+go test -count=1 -run TestQueryCount_ ./pb/connect/   # The query-count guards (see below)
 go mod tidy -go=1.27.0                           # Match CI tidy check
 golangci-lint run                                # Lint (config: .golangci.yaml, includes depguard layering)
 golangci-lint run --fix                          # Auto-fix lint, including goimports
@@ -197,6 +198,37 @@ Tests live next to the code (`*_test.go`) or in the same package's `*_test.go` b
 | Public file surface (`/file/...`, `/o/r/{uid}`) | `pb/api/file_routes.go` (the route table and the handler), `pb/api/file_serve.go` (the shared byte-serving core: content types, ETag, `Content-Disposition`), `pb/api/file_authz.go` (who may read a blob), and `pb/api/file_thumbnail.go` (the `?thumbnail=true` generator). The SPA, the markdown renderer, and the share links all emit `${BASE_URL}file/attachments/{uid}[/{filename}]` (`web/src/utils/attachment.ts`, `web/src/utils/managed-attachment.ts`); before this route existed those URLs fell through to the SPA's catch-all (`server/frontend/embed.go`) and answered 200 with `index.html` — a broken image, not a 404. The upstream-Memos family at `/memos/api/file/...` (`pb/api/upstream_memos_rest.go`) and the MoeMemos V0 resource URL at **`GET /o/r/{uid}`** both dispatch into the same handler so the surfaces cannot diverge. `/o/r/{uid}` is not optional: it is the URL the MoeMemos iOS client builds (`MemosV0Resource.path()` → `"/o/r/\(uid)"`, falling back to `"/o/r/\(name ?? "")"` when `uid` is absent), so `v0ShapeResource` must emit a `uid` or the client requests `/o/r/` with an empty segment. **An attachment with `memo == ""` is an orphan, and `authorizeAttachment`'s orphan branch must admit the uploader recorded in the `creator` column** — that column exists for exactly this case (`pb/migrations/1890000000_attachment_creator_for_orphan_binding.go`), and the V0 upload path lands rows unlinked on purpose (MoeMemos uploads the file before it knows the memo id and binds it with a later PATCH). A branch that admits superusers only makes every V0-uploaded file 404 until the PATCH lands. The handler owns the file authorization: it resolves the caller (PocketBase token, `memos_pat_*` PAT, or anonymous) and asks the `attachments` collection's `ViewRule` via `app.CanAccessRecord(memo, …, memos.ViewRule)` rather than re-implementing the visibility policy — a file download is not a collection read, and the rule is the only thing between a private memo's file and the internet. A denial answers **404, not 403**, so the response never confirms that an attachment exists. `?share_token=…` is checked first (a share link is a capability; its holder is not a space member) and grants only the shared memo's own attachments, until the share expires. `?thumbnail=true` returns a 600px-box JPEG (upstream's number) generated with `disintegration/imaging` and cached on disk under `.riff_thumbnails/`; the cache key embeds the record id, filename, size, and update timestamp so replacing the bytes invalidates it. The decoded size is checked against `internal/imagelimit` before the full decode (a decompression bomb is refused, not allocated). `?motion=true` extracts the MP4 embedded in a Motion Photo via `internal/motionphoto`; a file with no embedded video answers 404 rather than serving a still frame that would look like a video that never plays. The routes are registered with `GET`, not `Any`: the SPA catch-all is `Any`, and two method-less patterns conflict in `http.ServeMux`; a `GET`-only pattern is strictly more specific, so the two coexist. Non-inline content types are served with `Content-Disposition: attachment` so an attacker-controlled `.html`/`.svg` filename cannot execute against the instance's origin. | `go test -v -count=1 -run 'TestFileRoute\|TestThumbnailKey\|TestV0ResourceIsDownloadable\|TestV0ResourceDownloadDeniesOtherUsers\|TestUnlinkedAttachmentIsReadableByItsUploader' ./pb/api/...`; `go test -v -count=1 -race ./pb/api/...`. |
 | Who may read an attachment (API **and** file surface) | `pb/connect/attachment.go::canAccessAttachment` (the Connect handlers) and `pb/api/file_authz.go::authorizeAttachment` (the `/file/...` surface). **These two must agree.** Both build a `core.RequestInfo` with a possibly-nil `Auth` and delegate to `memos.ViewRule` — neither may refuse an anonymous caller up front, because a PUBLIC memo's rule passes with no auth record and the logged-out SPA feed is a first-class reader. `canAccessAttachment` used to open with `if viewer == nil { return false }`, which hid every PUBLIC attachment from `ListAttachments` (the one handler that passes an anonymous context; the other four already return `Unauthenticated` first) while `/file/attachments/{id}` served the same bytes to the same anonymous caller — the feed produced no `<img>` for a file the browser could load. The orphan branch (`memo == ""`) is the one case that still needs an identity: only the `creator`-stamped uploader and superusers may read it. | `go test -v -count=1 -run 'TestAttachmentService' ./pb/...` (the anonymous PUBLIC/PRIVATE/orphan triad) and `go test -v -count=1 -run 'TestFileRoute\|TestUnlinkedAttachmentIsReadableByItsUploader' ./pb/api/...`. |
 | SPA static serve (the riff React build) | `web/` (Vite) builds via `pnpm release` (Vite's `--outDir=../server/frontend/dist --emptyOutDir`) into `server/frontend/dist/`. `server/frontend/embed.go` declares `//go:embed all:dist` and bakes the tree into the riff binary; `Register` mounts a single method-less `/{path...}` route with `indexFallback=true` on the PocketBase router at OnServe time (`Any`, not `GET`: a `GET`-only catch-all is not strictly less specific than the method-less Connect / `/mcp` patterns, so `http.ServeMux` panics with "conflicts with pattern" during OnServe and the server never listens). PocketBase's more specific routes (`/_/*` admin UI, `/api/*`, `/mcp`) take precedence, so the catch-all only serves what the framework does not. `server/frontend/dist/` is `.gitignore`d; CI produces it in the `build-frontend` job (`.github/workflows/release.yml`) and downloads it as a `frontend-dist` artifact before `go build` runs in `build-binaries`. Local developers must run `cd web && pnpm release` before `go run . serve` or `go build` or the embed fails to compile. **A `docker build` IS THE EXCEPTION, AND IT IS THE FIX FOR THE STALE CASE**: `scripts/Dockerfile`’s `frontend` stage builds the SPA from the build context and `.dockerignore` EXCLUDES `server/frontend/dist`, so an image can never bake in a host tree — `//go:embed` fails only for a MISSING directory, which is why “build it first, by hand” was a rule nothing enforced. The embed is **compile-time**: after a `pnpm release`, restart or rebuild the running binary — a process keeps serving the bundle it was compiled with, so a stale `MemoDetail-*.js` can keep reproducing a crash the source no longer has. | `go test -v -count=1 ./server/frontend/...`. |
+
+## Measuring the Query Count
+
+`internal/testutil/querycounter.go` counts the SQL statements an app executes.
+PocketBase exposes no query hook of its own, but the dbx layer it is built on
+does — `dbx.DB.QueryLogFunc` and `dbx.DB.ExecLogFunc` — and PocketBase leaves
+them nil outside dev mode, so a test can install its own.
+
+```go
+counter := testutil.CountQueries(app)   // after Bootstrap()
+...
+counter.Count()                    // every statement
+counter.CountTable("attachments")  // the reads of ONE table
+counter.CountMatching("reactions") // every statement mentioning a fragment
+```
+
+`CountTable` is the one to use for a table: `CountMatching` also counts the
+collection lookup (`SELECT * FROM _collections WHERE name = 'attachments'`),
+which reads `_collections` and not the table.
+
+Two rules the guards encode:
+
+- **The PocketBase filter grammar has NO `in` operator.** It knows `=`, `!=`,
+  `~`, `!~`, `<`, `<=`, `>`, `>=` — nothing else. A filter string of
+  `post IN (...)` is a PARSE ERROR, so a batched read is built with dbx
+  (`dbx.NewExp`), the way the forum's tag filter builds its subquery.
+- **A batched read must restore the ORDER the per-row read produced.** A
+  per-row read asked for `-created` (newest first); a batched `IN` returns
+  the rows in whatever order the driver chooses, so the order is re-established
+  in Go with a stable sort. Otherwise the feed silently shows a memo's
+  attachments in a different order than it did before.
 
 ## Go Conventions
 

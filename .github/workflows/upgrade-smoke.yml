@@ -15,16 +15,18 @@ on:
     branches: [main]
     paths:
       # Anything that can change how an existing database is opened or upgraded.
-      - "store/migration/**"
-      - "store/migrator.go"
-      - "store/schema_version*.go"
-      - "store/db/**"
-      - "store/test/containers.go"
-      - "store/test/migrator*_test.go"
-      - "store/test/store.go"
-      - "server/server.go"
+      #
+      # These used to name the upstream Memos tree's `store/` package, which
+      # does not exist in this repository: the path filter therefore never
+      # matched a change to riff's OWN schema code, so the workflow did not
+      # even RUN for a migration change — the exact change it exists to
+      # catch.
+      - "pb/migrations/**"
+      - "pb/hooks/**"
+      - "main.go"
       - "scripts/Dockerfile"
       - "scripts/entrypoint.sh"
+      - "scripts/entrypoint-supervisord.sh"
       - "scripts/release_smoke_test.sh"
       - "scripts/release_version*"
       - "scripts/install*"
@@ -45,12 +47,8 @@ env:
 
 jobs:
   migration-upgrade:
-    name: Upgrade from previous stable (${{ matrix.driver }})
+    name: Migration and upgrade tests
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        driver: [sqlite, mysql, postgres]
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -65,13 +63,18 @@ jobs:
       - name: Test release versioning and installer
         run: go test -v ./scripts/...
 
-      # No -race here: testcontainers has known races in its reaper, which is why
-      # store/test/migrator_test.go documents skipping the race detector.
-      - name: Run migration and upgrade tests
-        run: |
-          go test -v -timeout 30m -run 'TestMigration|TestUpgrade|TestFreshInstall' ./store/test/...
-        env:
-          DRIVER: ${{ matrix.driver }}
+      # The migrations are PocketBase Go migrations, and the upgrade path they
+      # implement is exercised by the migration package's own tests — they
+      # run every migration against a fresh database AND against an existing
+      # one, which is the upgrade case.
+      #
+      # This step used to run `go test ./store/test/...` against a directory
+      # that does not exist in this repository. Go reports a missing package
+      # as a build failure, so the step FAILED — but only after the whole
+      # workflow had already spent minutes building images, and it tested
+      # nothing about riff's schema.
+      - name: Run the migration tests
+        run: go test -v -timeout 30m -run 'TestMigration|TestUpgrade|TestFreshInstall|TestCreate|TestDrop|TestAdd' ./pb/migrations/...
 
   release-smoke:
     name: Fresh install and upgrade through the release image

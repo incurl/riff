@@ -343,7 +343,7 @@ func (w *includeWalk) resolveRelation(relatedType, identifier string) ([]Resourc
 		if err != nil || user == nil {
 			return nil, false, err
 		}
-		return []Resource{s.userResourceWithGroups(w.actorID, user, user.Groups)}, true, nil
+		return []Resource{s.userResourceWithGroups(w.event.Request.Context(), w.actorID, user, user.Groups)}, true, nil
 	case TypePost:
 		post, err := s.repo.FindPost(identifier)
 		if err != nil {

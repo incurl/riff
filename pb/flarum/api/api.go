@@ -727,14 +727,25 @@ func (s *Server) permissionCheckerScoped(e *core.RequestEvent) func(action, subj
 //
 // The same author rule as [Server.canEditPost].
 func (s *Server) canDeletePost(e *core.RequestEvent, postID string) (bool, error) {
+	return s.canDeletePostWith(e, postID, nil)
+}
+
+// canDeletePostWith is [Server.canDeletePost] with the post already in hand.
+//
+// A listing holds the post it is rendering, so re-reading it here was a query
+// per post for a row the caller already had.
+func (s *Server) canDeletePostWith(e *core.RequestEvent, postID string, post *domain.Post) (bool, error) {
 	actor := s.actor(e)
 	if !actor.IsAuthenticated() {
 		return false, nil
 	}
 
-	post, err := s.repo.FindPost(postID)
-	if err != nil {
-		return false, err
+	if post == nil {
+		found, err := s.repo.FindPost(postID)
+		if err != nil {
+			return false, err
+		}
+		post = found
 	}
 
 	if post.UserID == actor.User.ID {
@@ -877,14 +888,27 @@ func (s *Server) canRenameDiscussion(e *core.RequestEvent, discussionID string) 
 // grant is separate: upstream's `discussion.editPosts` group
 // permission.
 func (s *Server) canEditPostAsAuthor(e *core.RequestEvent, postID string) (bool, error) {
+	return s.canEditPostAsAuthorWith(e, postID, nil)
+}
+
+// canEditPostAsAuthorWith is [Server.canEditPostAsAuthor] with the post
+// already in hand.
+//
+// The caller (the resource builder) HAS the post — it is building the
+// resource for it — so re-reading it was a query per post on every listing,
+// for a row the caller was already holding. A nil post means "read it".
+func (s *Server) canEditPostAsAuthorWith(e *core.RequestEvent, postID string, post *domain.Post) (bool, error) {
 	actor := s.actor(e)
 	if !actor.IsAuthenticated() {
 		return false, nil
 	}
 
-	post, err := s.repo.FindPost(postID)
-	if err != nil {
-		return false, err
+	if post == nil {
+		found, err := s.repo.FindPost(postID)
+		if err != nil {
+			return false, err
+		}
+		post = found
 	}
 
 	// The moderator's grant.

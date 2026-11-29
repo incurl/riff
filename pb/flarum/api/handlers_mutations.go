@@ -531,7 +531,7 @@ func (s *Server) updateUserHandler(e *core.RequestEvent) error {
 	if err != nil {
 		return fail(e, errInternal("The profile could not be saved.", err))
 	}
-	return s.writeDocument(e, Document{Data: s.userResourceWithGroups(s.actor(e).ID(), user, user.Groups)})
+	return s.writeDocument(e, Document{Data: s.userResourceWithGroups(e.Request.Context(), s.actor(e).ID(), user, user.Groups)})
 }
 
 // readNotificationHandler serves PATCH /api/notifications/{id}.
@@ -708,7 +708,7 @@ func (s *Server) resetNotificationPreferencesHandler(e *core.RequestEvent) error
 	if err != nil {
 		return fail(e, errInternal("The profile could not be loaded.", err))
 	}
-	return s.writeDocument(e, Document{Data: s.userResourceWithGroups(s.actor(e).ID(), user, user.Groups)})
+	return s.writeDocument(e, Document{Data: s.userResourceWithGroups(e.Request.Context(), s.actor(e).ID(), user, user.Groups)})
 }
 
 // setUserGroups replaces an account's group membership.

@@ -49,11 +49,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test-group: [store, server, internal, other]
+        # The groups are the packages that actually exist.
+        #
+        # They used to be [store, server, internal, other] — the upstream
+        # Memos tree's packages. Four of the five named directories do not
+        # exist in this repository any more (store, cmd, core, filter,
+        # provider), so those steps ran `go test ./store/...` against a
+        # missing directory, which Go reports as "no Go files" or a
+        # package-not-found error, and the group PASSED anyway.
+        #
+        # The worst of it was `./pb/...`, which is where nearly every line
+        # of backend code lives — the Connect handlers, the forum, the
+        # wiki, the migrations, the hooks. It was not in the matrix at
+        # all, so none of it was tested by CI.
+        test-group: [pb, server, internal, other]
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
-      
+
       - name: Setup Go
         uses: actions/setup-go@v6
         with:
@@ -64,21 +77,28 @@ jobs:
       - name: Run tests
         run: |
           case "${{ matrix.test-group }}" in
-            store)
-              # Run store tests for all drivers (sqlite, mysql, postgres)
-              DRIVER= go test -v -coverprofile=coverage.out -covermode=atomic ./store/...
+            pb)
+              # The riff-on-PocketBase layer: the Connect handlers, the
+              # REST surface, the forum module, the wiki module, the jobs
+              # engine, the hooks and the migrations.
+              #
+              # This group was MISSING from the matrix, which meant none of
+              # it ran in CI.
+              go test -v -race -coverprofile=coverage.out -covermode=atomic ./pb/...
               ;;
             server)
-              # Includes ./server/test, which boots the real server via
-              # server.NewServer and smokes every router it mounts.
+              # Includes ./server/mcp, which serves the MCP endpoint from
+              # the generated OpenAPI document.
               go test -v -race -coverprofile=coverage.out -covermode=atomic ./server/...
               ;;
             internal)
               go test -v -race -coverprofile=coverage.out -covermode=atomic ./internal/...
               ;;
             other)
+              # The root package (the binary's entrypoint), the markdown
+              # engine and the generated proto packages.
               go test -v -race -coverprofile=coverage.out -covermode=atomic \
-                ./cmd/... ./core/... ./markdown/... ./filter/... ./provider/... ./proto/...
+                . ./markdown/... ./proto/...
               ;;
           esac
         env:

@@ -462,11 +462,15 @@ func (s *Server) postResource(e *core.RequestEvent, post *domain.Post) (Resource
 
 	// The same owner-aware check the write path uses, so the flags and
 	// the endpoint always agree.
+	//
+	// The post is PASSED IN: the builder is holding it, and re-reading it
+	// inside each check was a query per post on every listing — two of
+	// them, for a row the caller already had.
 	canEdit, canDelete := false, false
-	if allowed, err := s.canEditPostAsAuthor(e, post.ID); err == nil {
+	if allowed, err := s.canEditPostAsAuthorWith(e, post.ID, post); err == nil {
 		canEdit = allowed
 	}
-	if allowed, err := s.canDeletePost(e, post.ID); err == nil {
+	if allowed, err := s.canDeletePostWith(e, post.ID, post); err == nil {
 		canDelete = allowed
 	}
 
@@ -513,7 +517,7 @@ func (s *Server) listUsersHandler(e *core.RequestEvent) error {
 
 	resources := make([]Resource, 0, len(users))
 	for _, user := range users {
-		resources = append(resources, s.userResourceWithGroups(s.actor(e).ID(), user, user.Groups))
+		resources = append(resources, s.userResourceWithGroups(e.Request.Context(), s.actor(e).ID(), user, user.Groups))
 	}
 
 	return s.writeDocument(e, Document{Data: resources})
@@ -596,7 +600,7 @@ func (s *Server) showUserHandler(e *core.RequestEvent) error {
 		return fail(e, notFoundError("That user does not exist."))
 	}
 
-	primary := s.userResourceWithGroups(s.actor(e).ID(), user, user.Groups)
+	primary := s.userResourceWithGroups(e.Request.Context(), s.actor(e).ID(), user, user.Groups)
 
 	// The user's own relations travel with it: upstream's user resource
 	// declares `groups`, and the frontend renders a group badge from the
@@ -700,7 +704,7 @@ func (s *Server) ForumDocument(e *core.RequestEvent) (Resource, error) {
 
 	actorResource := any(nil)
 	if actor.User != nil {
-		actorResource = s.userResourceWithGroups(actor.User.ID, actor.User, actor.User.Groups)
+		actorResource = s.userResourceWithGroups(e.Request.Context(), actor.User.ID, actor.User, actor.User.Groups)
 	}
 
 	// The theme settings. Upstream carries them on the FORUM DOCUMENT

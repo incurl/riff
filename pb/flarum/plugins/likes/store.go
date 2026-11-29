@@ -28,70 +28,77 @@ func likeCount(app core.App, postID string) (int, error) {
 	return len(records), nil
 }
 
-// isLiked reports whether a user liked a post.
-func isLiked(app core.App, postID, userID string) (bool, error) {
-	collection, err := likeCollection(app)
-	if err != nil {
-		return false, err
-	}
-	record, err := app.FindFirstRecordByFilter(collection, "post = {:post} && user = {:user}",
-		map[string]any{"post": postID, "user": userID})
-	if err != nil {
-		// The record is missing: the user has not liked the post. That
-		// is an answer, not a failure.
-		return false, nil //nolint:nilerr // a missing like is "not liked"
-	}
-	return record != nil, nil
+// likeState is a post's like COUNT and whether the reader liked it.
+//
+// The two attributes a post carries (`likesCount` and `isLiked`) are ONE
+// question asked twice: the count is how many rows there are, and the
+// reader's like is the one row that is theirs. Reading the rows once
+// answers both, where reading them per attribute asked the table twice for
+// every post on the page.
+type likeState struct {
+	// count is how many users liked the post.
+	count int
+	// liked is true when the reader liked it.
+	liked bool
+	// likers are the accounts that liked it, the reader's own row FIRST
+	// and the rest in `created_at` order.
+	//
+	// The ORDER is upstream's: its `likes` relationship scope sorts the
+	// actor's own row to the front before the date order, and it is what
+	// lets the frontend tell which of the listed likers is the reader —
+	// without a second lookup.
+	likers []string
 }
 
-// likerIDs returns the ids of a post's likers.
+// postLikeState reads a post's like count and the reader's own like in ONE
+// query.
 //
-// The CURRENT USER'S like comes first, then the rest in `created_at`
-// order. That is upstream's ordering (its `likes` relationship scope
-// sorts the actor's own row to the front before the date order), and
-// it is what lets the frontend tell which of the listed likers is the
-// reader — without a second lookup.
-func likerIDs(app core.App, postID string, limit int, actorID string) ([]string, error) {
+// The rows are the same rows in both cases: the count is how many there are,
+// and the reader's like is the one whose `user` column is the reader's.
+//
+// A caller with no session has not liked anything, which is false rather
+// than an error: the attributes are rendered on every post, including for a
+// guest.
+func postLikeState(app core.App, postID, userID string) (likeState, error) {
+	state := likeState{}
+
 	collection, err := likeCollection(app)
 	if err != nil {
-		return nil, err
+		return state, err
 	}
+
 	records, err := app.FindRecordsByFilter(collection, "post = {:post}", "created_at", 0, 0,
 		map[string]any{"post": postID})
 	if err != nil {
-		return nil, err
+		return state, err
 	}
 
-	ids := make([]string, 0, len(records))
+	state.count = len(records)
+
+	// The likers, with the reader's own row FIRST.
 	actorFirst := ""
+	ids := make([]string, 0, len(records))
 
 	for _, record := range records {
-		userID := record.GetString("user")
+		user := record.GetString("user")
 
-		// The actor's own like is held back and put first.
-		if actorID != "" && userID == actorID {
+		if userID != "" && user == userID {
+			state.liked = true
 			if actorFirst == "" {
-				actorFirst = userID
+				actorFirst = user
 			}
 			continue
 		}
 
-		ids = append(ids, userID)
-		if limit > 0 && len(ids) >= limit {
-			break
-		}
+		ids = append(ids, user)
 	}
 
 	if actorFirst != "" {
 		ids = append([]string{actorFirst}, ids...)
 	}
+	state.likers = ids
 
-	// The limit counts the whole list, the actor's row included.
-	if limit > 0 && len(ids) > limit {
-		ids = ids[:limit]
-	}
-
-	return ids, nil
+	return state, nil
 }
 
 // addLike likes a post.

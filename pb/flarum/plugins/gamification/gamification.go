@@ -147,28 +147,50 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	// caller may see the tally (upstream's `Field::visible()`): an
 	// invisible field is ABSENT rather than zero, so a reader without the
 	// permission is not told a post scored nothing.
+	//
+	// The three attributes below share ONE read of the post's votes: the
+	// tally is the sum of the rows, and the reader's vote is the one row
+	// that is theirs. Reading them separately asked the vote table three
+	// times per post, and the attributes are computed for EVERY post on a
+	// page — so a listing of twenty posts cost sixty reads to learn
+	// twenty tallies and forty flags.
+	//
+	// The shared read is memoized in the request context (see
+	// `vote_cache.go`), so the cost is one read per post.
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypePost,
 		Name:     "votes",
 		Visible:  p.canSeeVotes,
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return postScore(req.App, p.physical[votesCollection], req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			state, err := voteStateFor(ctx, req.App, p.physical[votesCollection], req.RecordID, req.ActorID)
+			if err != nil {
+				return nil, err
+			}
+			return state.score, nil
 		},
 	})
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypePost,
 		Name:     "hasUpvoted",
 		Visible:  p.canSeeVotes,
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return hasVote(req.App, p.physical[votesCollection], req.RecordID, req.ActorID, VoteUp)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			state, err := voteStateFor(ctx, req.App, p.physical[votesCollection], req.RecordID, req.ActorID)
+			if err != nil {
+				return nil, err
+			}
+			return state.up, nil
 		},
 	})
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypePost,
 		Name:     "hasDownvoted",
 		Visible:  p.canSeeVotes,
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return hasVote(req.App, p.physical[votesCollection], req.RecordID, req.ActorID, VoteDown)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			state, err := voteStateFor(ctx, req.App, p.physical[votesCollection], req.RecordID, req.ActorID)
+			if err != nil {
+				return nil, err
+			}
+			return state.down, nil
 		},
 	})
 	ext.AddAttribute(plugin.AttributeContributor{
@@ -203,8 +225,8 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Resource: api.TypeDiscussion,
 		Name:     "votes",
 		Visible:  func(req *plugin.AttributeRequest) bool { return canOnSelf(req, domain.PermissionSeeVoteCount) },
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			score, _, _, err := p.discussionVoteAttributes(req.App, req.RecordID, req.ActorID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			score, _, _, err := p.discussionVoteAttributes(ctx, req.App, req.RecordID, req.ActorID)
 			return score, err
 		},
 	})
@@ -237,8 +259,8 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Visible: func(req *plugin.AttributeRequest) bool {
 			return canOnSelf(req, domain.PermissionSeeVoteCount) && req.ActorID != ""
 		},
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			_, up, _, err := p.discussionVoteAttributes(req.App, req.RecordID, req.ActorID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			_, up, _, err := p.discussionVoteAttributes(ctx, req.App, req.RecordID, req.ActorID)
 			return up, err
 		},
 	})
@@ -248,8 +270,8 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Visible: func(req *plugin.AttributeRequest) bool {
 			return canOnSelf(req, domain.PermissionSeeVoteCount) && req.ActorID != ""
 		},
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			_, _, down, err := p.discussionVoteAttributes(req.App, req.RecordID, req.ActorID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			_, _, down, err := p.discussionVoteAttributes(ctx, req.App, req.RecordID, req.ActorID)
 			return down, err
 		},
 	})
@@ -260,25 +282,31 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	// `Schema\Number::make('points')->property('votes')`), and `votes` is
 	// kept because this port's older frontend and its clients read that
 	// one. Both are the votes the account's posts RECEIVED.
+	//
+	// `votes` and `points` are the SAME number under two names, so they
+	// share one read: the score is memoized in the request context.
+	//
+	// The read matters: the score is the votes an account's posts
+	// RECEIVED, and it is rendered for every user on a page.
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypeUser,
 		Name:     "votes",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return userScore(req.App, p.physical[votesCollection], p.postsPhysical, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			return userScoreFor(ctx, req.App, p.physical[votesCollection], p.postsPhysical, req.RecordID)
 		},
 	})
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypeUser,
 		Name:     "points",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return userScore(req.App, p.physical[votesCollection], p.postsPhysical, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			return userScoreFor(ctx, req.App, p.physical[votesCollection], p.postsPhysical, req.RecordID)
 		},
 	})
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypeUser,
 		Name:     "rank",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return userRank(req.App, p.physical[ranksCollection], p.physical[votesCollection], p.postsPhysical, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			return userRankFor(ctx, req.App, p.physical[ranksCollection], p.physical[votesCollection], p.postsPhysical, req.RecordID)
 		},
 	})
 
@@ -288,8 +316,12 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Name:     "upvotes",
 		Type:     api.TypeUser,
 		Many:     true,
-		Resolve: func(_ context.Context, req *plugin.RelationshipRequest) ([]plugin.Identifier, error) {
-			return voterIDs(req.App, p.physical[votesCollection], req.RecordID, 1)
+		Resolve: func(ctx context.Context, req *plugin.RelationshipRequest) ([]plugin.Identifier, error) {
+			state, err := voteStateFor(ctx, req.App, p.physical[votesCollection], req.RecordID, req.ActorID)
+			if err != nil {
+				return nil, err
+			}
+			return state.upvoters, nil
 		},
 	})
 	ext.AddRelationship(plugin.RelationshipContributor{
@@ -297,8 +329,12 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Name:     "downvotes",
 		Type:     api.TypeUser,
 		Many:     true,
-		Resolve: func(_ context.Context, req *plugin.RelationshipRequest) ([]plugin.Identifier, error) {
-			return voterIDs(req.App, p.physical[votesCollection], req.RecordID, -1)
+		Resolve: func(ctx context.Context, req *plugin.RelationshipRequest) ([]plugin.Identifier, error) {
+			state, err := voteStateFor(ctx, req.App, p.physical[votesCollection], req.RecordID, req.ActorID)
+			if err != nil {
+				return nil, err
+			}
+			return state.downvoters, nil
 		},
 	})
 

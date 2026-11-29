@@ -76,7 +76,7 @@ func timestamp(t time.Time) string {
 // payload: the frontend reads the user from the store, and a
 // relationship's identifier alone carries no attributes.
 func (s *Server) UserResource(user *domain.User) Resource {
-	return s.userResourceWithGroups("", user, user.Groups)
+	return s.userResourceWithGroups(context.Background(), "", user, user.Groups)
 }
 
 // UserResourceFor renders an account as the CALLER sees it.
@@ -86,7 +86,7 @@ func (s *Server) UserResource(user *domain.User) Resource {
 // than [Server.UserResource], which passes no actor and therefore renders the
 // generic view.
 func (s *Server) UserResourceFor(actorID string, user *domain.User) Resource {
-	return s.userResourceWithGroups(actorID, user, user.Groups)
+	return s.userResourceWithGroups(context.Background(), actorID, user, user.Groups)
 }
 
 // avatarURL is the public URL of an account's picture, or empty.
@@ -145,7 +145,7 @@ func (s *Server) applyPluginAttributes(ctx context.Context, resource *Resource, 
 // `actorID` is the CALLER. The suspend extension's `canSuspend` attribute
 // is a question about the pair, not about the account alone, so the caller
 // has to travel with the resource.
-func (s *Server) userResourceWithGroups(actorID string, user *domain.User, groups []string) Resource {
+func (s *Server) userResourceWithGroups(ctx context.Context, actorID string, user *domain.User, groups []string) Resource {
 	if groups == nil {
 		groups = user.Groups
 	}
@@ -217,7 +217,7 @@ func (s *Server) userResourceWithGroups(actorID string, user *domain.User, group
 	// whatever user the request named, not the actor), so a contributor
 	// that gates on IsAdmin answers for a non-administrator here. The one
 	// such field, `statisticsEntities`, lives on the forum document.
-	if err := s.applyPluginAttributes(context.Background(), &resource, actorID, user.ID, false); err != nil {
+	if err := s.applyPluginAttributes(ctx, &resource, actorID, user.ID, false); err != nil {
 		s.logger.Debug("forum: a user attribute could not be computed", slog.String("error", err.Error()))
 	}
 
@@ -227,7 +227,7 @@ func (s *Server) userResourceWithGroups(actorID string, user *domain.User, group
 	//
 	// A failure is logged rather than fatal, for the same reason the
 	// attributes are: this resource is rendered inside list responses.
-	if err := s.applyPluginRelationships(context.Background(), &resource, actorID, user.ID); err != nil {
+	if err := s.applyPluginRelationships(ctx, &resource, actorID, user.ID); err != nil {
 		s.logger.Debug("forum: a user relationship could not be computed", slog.String("error", err.Error()))
 	}
 

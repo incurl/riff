@@ -1,6 +1,7 @@
 package gamification
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -106,28 +107,27 @@ func (p *Plugin) canOnDiscussion(req *plugin.AttributeRequest, permission string
 //	votes, seeVotes, canVote, hasUpvoted, hasDownvoted
 //
 // The first post is read from the discussion's own `first_post` column.
-func (p *Plugin) discussionVoteAttributes(app core.App, discussionID, actorID string) (score int, up, down bool, err error) {
+func (p *Plugin) discussionVoteAttributes(ctx context.Context, app core.App, discussionID, actorID string) (score int, up, down bool, err error) {
 	postID, err := firstPostOfDiscussion(app, p.discussionsPhysical, discussionID)
 	if err != nil || postID == "" {
 		return 0, false, false, nil //nolint:nilerr // a discussion with no first post has no tally
 	}
 
-	score, err = postScore(app, p.physical[votesCollection], postID)
+	// ONE read answers all three attributes: the tally is the sum of the
+	// post's votes, and the reader's vote is the one row that is theirs.
+	//
+	// Reading them separately asked the vote table three times per post —
+	// and the attributes are computed for EVERY post on a page, so a
+	// listing paid three reads per row to learn one number and two flags.
+	//
+	// The read is MEMOIZED in the request context, so a discussion and its
+	// first post — which are the same votes — share one read.
+	state, err := voteStateFor(ctx, app, p.physical[votesCollection], postID, actorID)
 	if err != nil {
 		return 0, false, false, err
 	}
 
-	up, err = hasVote(app, p.physical[votesCollection], postID, actorID, VoteUp)
-	if err != nil {
-		return 0, false, false, err
-	}
-
-	down, err = hasVote(app, p.physical[votesCollection], postID, actorID, VoteDown)
-	if err != nil {
-		return 0, false, false, err
-	}
-
-	return score, up, down, nil
+	return state.score, state.up, state.down, nil
 }
 
 // canOnSelf asks a permission against a DISCUSSION named by an id that is

@@ -95,21 +95,36 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	// --- layer 2: the API ----------------------------------------------
 	// The like state and the count are attributes on the post resource;
 	// the likers are a relationship.
+	//
+	// The two attributes below share ONE read of the post's likes: the
+	// count is how many rows there are, and the reader's like is the one
+	// row that is theirs. Reading them separately asked the like table
+	// twice per post, and the attributes are computed for EVERY post on a
+	// page — so a listing paid two reads per row to learn one count and
+	// one flag.
+	//
+	// The shared read is memoized in the request context (see
+	// `plugin.RequestCache`), so the cost is one read per post.
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypePost,
 		Name:     "likesCount",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return likeCount(req.App, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			state, err := likeStateFor(ctx, req.App, req.RecordID, req.ActorID)
+			if err != nil {
+				return nil, err
+			}
+			return state.count, nil
 		},
 	})
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypePost,
 		Name:     "isLiked",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			if req.ActorID == "" {
-				return false, nil
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			state, err := likeStateFor(ctx, req.App, req.RecordID, req.ActorID)
+			if err != nil {
+				return nil, err
 			}
-			return isLiked(req.App, req.RecordID, req.ActorID)
+			return state.liked, nil
 		},
 	})
 	ext.AddAttribute(plugin.AttributeContributor{
@@ -150,14 +165,23 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Name:     "likes",
 		Type:     api.TypeUser,
 		Many:     true,
-		Resolve: func(_ context.Context, req *plugin.RelationshipRequest) ([]plugin.Identifier, error) {
+		Resolve: func(ctx context.Context, req *plugin.RelationshipRequest) ([]plugin.Identifier, error) {
 			// The current user's like comes FIRST, so the frontend
 			// can tell which of the listed likers is the reader.
 			// That is upstream's ordering: it sorts the actor's own
 			// row to the front before the `created_at` order.
-			ids, err := likerIDs(req.App, req.RecordID, MaxLikes, req.ActorID)
+			//
+			// The rows are the SAME ones the two attributes read, so the
+			// read is shared: without it the like table was read twice
+			// per post (once for the attributes, once for this
+			// relationship).
+			state, err := likeStateFor(ctx, req.App, req.RecordID, req.ActorID)
 			if err != nil {
 				return nil, err
+			}
+			ids := state.likers
+			if MaxLikes > 0 && len(ids) > MaxLikes {
+				ids = ids[:MaxLikes]
 			}
 			out := make([]plugin.Identifier, 0, len(ids))
 			for _, id := range ids {

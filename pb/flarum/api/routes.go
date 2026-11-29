@@ -3,6 +3,9 @@ package api
 import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/incurl/riff/pb/flarum/domain"
+	"github.com/incurl/riff/pb/flarum/plugin"
 )
 
 // Mount registers the JSON:API routes on a router.
@@ -14,6 +17,124 @@ import (
 // would be a sibling of that pattern, not a child, and the process would
 // not start.
 func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
+	s.mountRoutes(newRouteRegistrar(r, s))
+}
+
+// RouteRegistrar registers a route.
+//
+// It is the seam the request cache is installed on: the API's routes are
+// registered through it, and it binds the cache middleware to EACH route
+// rather than to the router's group.
+//
+// # Why the middleware is ROUTE-level
+//
+// A middleware on the ROOT router group is inherited by every route
+// registered on it, including the SPA's method-less catch-all — the least
+// specific pattern in the mux. The forum's own catch-all
+// (`GET /forum/api/{path...}`, the JSON:API 404) then stops answering:
+// every unrouted API path answered 200 with an empty body instead of a 404,
+// and every authenticated API path answered 200 with no resource.
+//
+// The route-level form attaches to the routes the forum owns and to nothing
+// else.
+//
+// # Why the middleware calls e.Next()
+//
+// The hook chain is built by `Trigger`, which wires each handler to the next
+// and then calls `event.Next()` ONCE. A handler that returns without calling
+// it never runs the route's action, so the request answers 200 with an empty
+// body. The failure looks like "the route is not registered" — which is
+// why it is recorded here rather than left to the next reader.
+type RouteRegistrar interface {
+	// GET registers a GET route.
+	GET(path string, action func(e *core.RequestEvent) error)
+	// POST registers a POST route.
+	POST(path string, action func(e *core.RequestEvent) error)
+	// PATCH registers a PATCH route.
+	PATCH(path string, action func(e *core.RequestEvent) error)
+	// PUT registers a PUT route.
+	PUT(path string, action func(e *core.RequestEvent) error)
+	// DELETE registers a DELETE route.
+	DELETE(path string, action func(e *core.RequestEvent) error)
+}
+
+// routeRegistrar binds the request caches to each route it registers.
+type routeRegistrar struct {
+	router *router.Router[*core.RequestEvent]
+}
+
+// newRouteRegistrar returns a registrar that binds the request caches.
+//
+// The caches are installed in the REQUEST CONTEXT, so they are per request by
+// construction:
+//
+//   - The permission cache: every permission check reads the permission
+//     table, and the answer depends only on the caller's GROUPS and the
+//     ACTION. A listing asks several questions per post, so without the
+//     cache the same handful of rows were read once per post.
+//
+//   - The plugins' request cache: a plugin's attributes are computed for
+//     EVERY resource of a type on a page, and several of them are usually
+//     ONE question (the gamification plugin's three vote attributes are the
+//     post's tally and the reader's own vote). The cache lets them share a
+//     read.
+//
+// A request-scoped cache is deliberate, and not an app-level one with
+// invalidation: the permission table changes only when an administrator
+// saves it, and a cache that outlived a request would keep serving the OLD
+// answer to the very next one — so an administrator who revoked a
+// permission would watch it still work. Invalidating correctly means
+// hooking every write path, and a missed hook is a permission that outlives
+// its revocation.
+func newRouteRegistrar(r *router.Router[*core.RequestEvent], _ *Server) RouteRegistrar {
+	return &routeRegistrar{router: r}
+}
+
+// withRequestCaches is the middleware the registrar binds to every route.
+//
+// It MUST call `e.Next()`. The hook chain is built by `Trigger`, which wires
+// each handler to the next one and then calls `event.Next()` once; a handler
+// that returns WITHOUT calling it never runs the route's action — the
+// request answers 200 with an empty body, and every route the middleware was
+// bound to looks broken. That is not a subtle failure: it is the shape of a
+// middleware that forgot the one line that continues the chain.
+func withRequestCaches(e *core.RequestEvent) error {
+	ctx := e.Request.Context()
+	ctx = domain.WithPermissionCache(ctx)
+	ctx = plugin.WithRequestCache(ctx)
+
+	e.Request = e.Request.WithContext(ctx)
+
+	return e.Next()
+}
+
+// GET registers a GET route with the request caches bound.
+func (reg *routeRegistrar) GET(path string, action func(e *core.RequestEvent) error) {
+	reg.router.GET(path, action).BindFunc(withRequestCaches)
+}
+
+// POST registers a POST route with the request caches bound.
+func (reg *routeRegistrar) POST(path string, action func(e *core.RequestEvent) error) {
+	reg.router.POST(path, action).BindFunc(withRequestCaches)
+}
+
+// PATCH registers a PATCH route with the request caches bound.
+func (reg *routeRegistrar) PATCH(path string, action func(e *core.RequestEvent) error) {
+	reg.router.PATCH(path, action).BindFunc(withRequestCaches)
+}
+
+// PUT registers a PUT route with the request caches bound.
+func (reg *routeRegistrar) PUT(path string, action func(e *core.RequestEvent) error) {
+	reg.router.PUT(path, action).BindFunc(withRequestCaches)
+}
+
+// DELETE registers a DELETE route with the request caches bound.
+func (reg *routeRegistrar) DELETE(path string, action func(e *core.RequestEvent) error) {
+	reg.router.DELETE(path, action).BindFunc(withRequestCaches)
+}
+
+// mountRoutes registers the JSON:API routes through the registrar.
+func (s *Server) mountRoutes(r RouteRegistrar) {
 	api := s.apiPath
 
 	// --- the forum document -------------------------------------------
