@@ -16,7 +16,12 @@
 //     .github/workflows/release.yml) and downloads it into this
 //     path before `go build` runs in `build-binaries`; local
 //     developers must run `cd web && pnpm release` before
-//     `go run .` or `go build` for the embed to compile.
+//     `go run .` or `go build` for the embed to compile. A Docker
+//     build needs neither: scripts/Dockerfile's `frontend` stage
+//     builds the SPA from the build context and `.dockerignore`
+//     excludes this `dist/`, because the directive below fails only
+//     for a MISSING directory — a stale one compiles and bakes an
+//     old SPA into the binary.
 //
 //  2. A single static route registered on the PocketBase router
 //     at OnServe time. The route uses {path...} (the Go 1.22

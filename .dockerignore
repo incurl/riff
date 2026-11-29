@@ -8,14 +8,38 @@ coverage.out
 /.pnpm-store/
 /.worktrees/
 
+# THE SPA IS BUILT INSIDE THE IMAGE (the `frontend` stage in
+# scripts/Dockerfile), so the host's copy is never the source of the embed.
+#
+# `server/frontend/dist` is `//go:embed all:dist` in server/frontend/embed.go:
+# a STALE tree there compiles perfectly and bakes a months-old SPA into the
+# binary, which is how the umbrella setting once shipped as "the field is
+# missing" while the source had it. Excluding the directory means a `docker
+# build` cannot pick it up even if it exists on the host; the stage below
+# produces it from THIS context's `web/` sources instead.
+/server/frontend/dist/
+
 # Not used by the image build
-/web/
 /docs/
 /.github/
 *.md
 /.gitignore
 /.dockerignore
 /.golangci.yaml
+
+# The SPA sources ARE used (the `frontend` stage), but their installed and
+# generated trees are not: they are platform-specific build output that the
+# stage recreates from the lockfile. Sending them would be hundreds of
+# megabytes and, worse, a host `node_modules` shadowing the image's install.
+/web/node_modules/
+/web/dist/
+
+# The forum's npm install is HOST-ONLY tooling: the Dockerfile embeds
+# `pb/flarum/frontend/ui/dist` (built by scripts/build_flarum_spa.sh) and never
+# compiles the vendored front end, so its 200 MB of node_modules is dead weight
+# in every build context. The bare `node_modules` segment also covers the
+# per-plugin trees under `packages/plugins/*/js`.
+**/node_modules/
 
 # Local metadata and secrets
 /.git/

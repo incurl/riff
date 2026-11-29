@@ -1,3 +1,62 @@
+# ---------------------------------------------------------------------------
+# Stage 0 — the SPA, built HERE.
+#
+# `server/frontend/embed.go` bakes `server/frontend/dist` into the riff binary
+# with `//go:embed all:dist`, and that embed only ever fails for a MISSING
+# directory. A STALE one compiles perfectly — so a host that ran
+# `pnpm release` a month ago produced an image whose SPA was a month old, with
+# nothing in the build output to say so. That is not hypothetical: the umbrella
+# setting shipped as "the field is missing" while its source was present,
+# because the dist tree predated the feature.
+#
+# Building the SPA from THIS context's `web/` sources removes the class of bug
+# rather than checking for it: the embedded bundle and the Go code are now
+# always the same revision. `.dockerignore` excludes `server/frontend/dist` for
+# the same reason, so a host copy cannot win even if it exists.
+#
+# The stage runs on $BUILDPLATFORM: the output is platform-independent static
+# assets, so a cross-arch image must not try to run node under emulation.
+# ---------------------------------------------------------------------------
+FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend
+WORKDIR /src/web
+
+# The exact pnpm CI uses (web/package.json's `packageManager`, and the version
+# AGENTS.md pins). Installing it explicitly rather than through corepack keeps
+# the layer non-interactive — corepack asks before downloading a package
+# manager, and a prompt in a build is a hang.
+RUN npm install -g --no-audit --no-fund pnpm@11.0.1
+
+# The dependency layer: the manifest, the lockfile, the workspace file AND the
+# patches directory — `pnpm-workspace.yaml` declares `patchedDependencies`, so
+# the install reads web/patches/*.patch and fails without it. Only these, so
+# editing a source file does not re-resolve the tree.
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+COPY web/patches ./patches
+RUN --mount=type=cache,target=/pnpm-store \
+    pnpm config set store-dir /pnpm-store && \
+    pnpm install --frozen-lockfile
+
+# The sources. `.dockerignore` keeps the host's node_modules out, so the install
+# above is the one that gets used.
+COPY web/ ./
+
+# The base path the SPA is served under: the prefix caddy strips before riff
+# sees the request. The default matches every shipped layout that fronts the SPA
+# with one (scripts/Caddyfile, Caddyfile.fly.community and scripts/compose.yaml
+# all mount it at /memos/); the root-mounted `Caddyfile.fly` layout passes
+# SPA_BASE_PATH=/. It is a BUILD argument because Vite inlines it: a wrong value
+# is `/memos/` answering a page that asks for `/assets/...`, which the static
+# site then 404s — a blank page with a clean console.
+ARG SPA_BASE_PATH=/memos/
+ENV VITE_BASE_PATH=${SPA_BASE_PATH}
+
+# `release` writes `../server/frontend/dist` (web/package.json), i.e.
+# /src/server/frontend/dist inside this stage — the exact path the backend
+# stage copies the result to.
+RUN pnpm release && \
+    test -f /src/server/frontend/dist/index.html
+
+# ---------------------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM golang:1.27.0-alpine AS backend
 WORKDIR /backend-build
 
@@ -12,14 +71,45 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # Copy source code (use .dockerignore to exclude unnecessary files)
 COPY . .
 
-# Build the riff binary. The frontend must be pre-built into
-# server/frontend/dist before invoking `docker build`; see
-# `cd web && pnpm release` in AGENTS.md. The `.dockerignore`
-# already excludes `web/`, so a `pnpm install` inside the
-# container is not possible. The `//go:embed all:dist`
-# directive in server/frontend/embed.go bakes the dist tree
-# into the riff binary at this `go build` step, so the final
-# runtime image does not need a separate `COPY` for the SPA.
+# The SPA the `frontend` stage built. It is copied AFTER the context, so it is
+# what `//go:embed all:dist` sees — and `.dockerignore` excludes the host's
+# server/frontend/dist, so this is the only possible source.
+COPY --from=frontend /src/server/frontend/dist ./server/frontend/dist
+
+# The two module front ends are still built on the HOST (their sources live
+# outside this context: the forum's npm workspace with its vendored Flarum tree,
+# and the wiki's out-of-repo LeafWiki checkout). Their embeds are the opposite
+# trap to the SPA's: `//go:embed all:ui` compiles WITHOUT them because a
+# fallback shell is tracked, so an incomplete build produces an image that looks
+# fine and serves the wrong front end.
+#
+# The forum's is a hard failure: the fallback is not a working forum, and the
+# stylesheet is the file that goes missing unnoticed — the forum still renders,
+# unstyled, with a 404 on /forum/assets/forum.css and a clean console.
+#
+# The wiki's is a warning: its fallback IS a working reader, so a host without a
+# LeafWiki checkout can still produce a usable image.
+RUN set -eu; \
+    missing=""; \
+    for f in forum.js forum-en.js admin.js admin-en.js forum.css admin.css; do \
+      if [ ! -f "pb/flarum/frontend/ui/dist/$f" ]; then missing="$missing $f"; fi; \
+    done; \
+    if [ -n "$missing" ]; then \
+      echo "error: pb/flarum/frontend/ui/dist is missing:$missing" >&2; \
+      echo "       Build it first: sh scripts/build_flarum_spa.sh" >&2; \
+      echo "       The embed does NOT fail without these files; the image would" >&2; \
+      echo "       serve the dependency-free fallback shell (or an unstyled forum)." >&2; \
+      exit 1; \
+    fi; \
+    if [ ! -f pb/leafwiki/ui/dist/index.html ]; then \
+      echo "warning: pb/leafwiki/ui/dist is absent; the image bakes the tracked" >&2; \
+      echo "         fallback reader instead of LeafWiki's own SPA" >&2; \
+    fi
+
+# Build the riff binary. The `//go:embed all:dist` directive in
+# server/frontend/embed.go bakes the dist tree above into the binary at this
+# `go build` step, so the final runtime image does not need a separate COPY for
+# the SPA.
 #
 # VERSION comes from `scripts/release_version.sh
 # development-version` for development builds, or from the

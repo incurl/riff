@@ -161,9 +161,37 @@ jobs:
           path: leafwiki/ui/leafwiki-ui/dist
           retention-days: 1
 
+  build-flarum-spa:
+    name: Build Forum SPA
+    needs: [prepare, upgrade-smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: pb/flarum/frontend/package-lock.json
+
+      # The same script a release and the smoke use, so a bundle that only
+      # builds here cannot exist. It runs `npm install --legacy-peer-deps`
+      # itself (the vendored front end is a Yarn workspace upstream).
+      - name: Build the forum front end
+        run: bash scripts/build_flarum_spa.sh
+
+      - name: Upload the forum SPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flarum-spa-dist
+          path: pb/flarum/frontend/ui/dist
+          retention-days: 1
+
   build-binaries:
     name: Build ${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goarm && format('v{0}', matrix.goarm) || '' }}
-    needs: [prepare, build-frontend, build-wiki-spa]
+    needs: [prepare, build-frontend, build-wiki-spa, build-flarum-spa]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -203,6 +231,15 @@ jobs:
         with:
           name: wiki-spa-dist
           path: pb/leafwiki/ui/dist
+
+      # //go:embed all:ui compiles WITHOUT these (the tracked ui/index.html is
+      # the fallback shell), so a missing artifact is not a build failure — it is
+      # a binary that serves a dependency-free stand-in for the forum.
+      - name: Download the forum SPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: flarum-spa-dist
+          path: pb/flarum/frontend/ui/dist
 
       - name: Build binary
         env:
@@ -313,7 +350,7 @@ jobs:
 
   build-push:
     name: Build Image ${{ matrix.platform }}
-    needs: [prepare, build-frontend, build-wiki-spa]
+    needs: [prepare, build-frontend, build-wiki-spa, build-flarum-spa]
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
@@ -330,17 +367,27 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Download frontend artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: frontend-dist
-          path: server/frontend/dist
+      # NO frontend-dist download: the image builds the riff SPA itself (the
+      # Dockerfile's `frontend` stage) and `.dockerignore` excludes
+      # `server/frontend/dist`, so a downloaded tree would be ignored — and a
+      # STALE one would otherwise be baked in, which is the failure this job
+      # used to ship silently. The `build-frontend` dependency stays so the
+      # image is not published before the SPA job has passed.
 
       - name: Download the wiki SPA artifact
         uses: actions/download-artifact@v4
         with:
           name: wiki-spa-dist
           path: pb/leafwiki/ui/dist
+
+      # The forum's front end is host-built (its npm workspace is not in a
+      # Node stage), and the Dockerfile FAILS the build without it: the embed
+      # compiles either way, so a missing bundle would ship the fallback shell.
+      - name: Download the forum SPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: flarum-spa-dist
+          path: pb/flarum/frontend/ui/dist
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -374,9 +421,15 @@ jobs:
           context: .
           file: ./scripts/Dockerfile
           platforms: ${{ matrix.platform }}
+          # SPA_BASE_PATH is the prefix Vite inlines into the SPA at build time.
+          # /memos/ matches the layout the published image runs
+          # (Caddyfile.fly.community, and scripts/Caddyfile's /memos/*) and the
+          # value the `build-frontend` job builds with. It is a build arg here,
+          # not an environment variable on a developer's laptop.
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
             COMMIT=${{ github.sha }}
+            SPA_BASE_PATH=/memos/
           # The ravine Jekyll site lives in a separate repo and is not
           # fetched by CI today, so the published image is shipped
           # without the static site at `/`. The build context `ravine`

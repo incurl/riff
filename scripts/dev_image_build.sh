@@ -19,11 +19,16 @@
 # config consumes the pushed reference.
 #
 # Preconditions:
-#   1. `server/frontend/dist/index.html` exists. The Dockerfile's
-#      `//go:embed all:dist` directive in server/frontend/embed.go fails at
-#      `go build` time without it. Build the SPA first with
-#      `cd web && VITE_BASE_PATH=/memos/ pnpm release`
-#      (or `pnpm release` for the root-mounted layout).
+#   1. Nothing for the riff SPA. The Dockerfile builds it INSIDE the image (the
+#      `frontend` stage, node:24-alpine + pnpm 11.0.1 from web/package.json)
+#      and `.dockerignore` excludes `server/frontend/dist`, so a host build can
+#      neither be needed nor be picked up by accident. The base path the SPA
+#      asks its assets under is RIFF_SPA_BASE_PATH (default /memos/, matching
+#      every shipped caddy layout that fronts the SPA with a prefix; pass
+#      RIFF_SPA_BASE_PATH=/ for the root-mounted Caddyfile.fly layout).
+#      That is deliberate: `//go:embed all:dist` fails only for a MISSING
+#      directory, so a STALE host build used to compile silently and bake a
+#      months-old SPA into the binary.
 #   2. `pb/flarum/frontend/ui/dist/{forum,admin}.{js,css}` and the locale
 #      bundles exist. The forum's
 #      `//go:embed all:ui` (pb/flarum/frontend/frontend.go) does NOT fail
@@ -60,6 +65,13 @@ set -eu
 # the build invocation can resolve with `readlink -f`; a real path also
 # works.
 : "${RIFF_RAVINE_LINK:=scripts/ravine}"
+# The prefix the SPA is served under, i.e. what caddy strips before riff sees
+# the request. Vite inlines it at build time, so it is a BUILD argument: the
+# default matches scripts/Caddyfile, Caddyfile.fly.community and compose.yaml
+# (all mount the SPA at /memos/). Pass RIFF_SPA_BASE_PATH=/ for Caddyfile.fly,
+# where riff owns the hostname root.
+: "${RIFF_SPA_BASE_PATH:=/memos/}"
+
 # Alpine mirror URLs the Dockerfile's apk install layer will probe.
 # Defaults match the Dockerfile; override for a private mirror or a
 # regional CDN when dl-cdn.alpinelinux.org is unreachable from the
@@ -138,21 +150,11 @@ EOF
   fi
 fi
 
-if [ ! -f server/frontend/dist/index.html ]; then
-  cat >&2 <<EOF
-server/frontend/dist/index.html is missing — the SPA has not been built yet.
-
-The Dockerfile bakes server/frontend/dist into the riff binary via
-//go:embed all:dist (server/frontend/embed.go), so the build will fail
-without it. Build the SPA first:
-
-    cd web && pnpm release                  # root-mounted layout
-    cd web && VITE_BASE_PATH=/memos/ pnpm release   # caddy /memos/ sub-path
-
-Then re-run this script.
-EOF
-  exit 1
-fi
+# The riff SPA is NOT checked here on purpose: the Dockerfile's `frontend` stage
+# builds it from this context's web/ sources, and `.dockerignore` excludes
+# server/frontend/dist — so a host tree neither helps nor hurts. (A host
+# `go build`/`go run` still needs `cd web && pnpm release`; that is a different
+# workflow, and AGENTS.md documents it there.)
 
 # The forum front end. Its embed never fails without these files (ui/index.html
 # is tracked, so //go:embed all:ui always compiles), so a missing or stale
@@ -216,6 +218,7 @@ echo "       --build-context ravine=${ravine_ctx} \\"
 echo "       --build-arg VERSION=${version} \\"
 echo "       --build-arg COMMIT=${commit} \\"
 echo "       --build-arg ALPINE_REPO_PRIMARY=${RIFF_ALPINE_REPO_PRIMARY} \\"
+echo "       --build-arg SPA_BASE_PATH=${RIFF_SPA_BASE_PATH} \\"
 echo "       --build-arg ALPINE_REPO_FALLBACK=${RIFF_ALPINE_REPO_FALLBACK} \\"
 echo "       -t ${RIFF_IMAGE_TAG} --load ."
 
@@ -227,6 +230,7 @@ exec docker buildx build \
   --build-arg "COMMIT=${commit}" \
   --build-arg "ALPINE_REPO_PRIMARY=${RIFF_ALPINE_REPO_PRIMARY}" \
   --build-arg "ALPINE_REPO_FALLBACK=${RIFF_ALPINE_REPO_FALLBACK}" \
+  --build-arg "SPA_BASE_PATH=${RIFF_SPA_BASE_PATH}" \
   -t "${RIFF_IMAGE_TAG}" \
   --load \
   .

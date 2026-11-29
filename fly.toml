@@ -52,10 +52,11 @@
 #                                            the baked-in static site
 #                                            serves at the root and
 #                                            riff is mounted under
-#                                            /memos/. The SPA is
+#                                            /memos/. The image is
 #                                            built with
-#                                            VITE_BASE_PATH=/memos/
-#                                            so the prefix lines up.
+#                                            --build-arg
+#                                            SPA_BASE_PATH=/memos/ so
+#                                            the prefix lines up.
 #
 # Neither variant terminates TLS; Fly's edge does, hence force_https below.
 
@@ -111,9 +112,10 @@ swap_size_mb = 512
   # (scripts/supervisord.conf), which is what makes a non-`Caddyfile` file
   # name usable at all: caddy infers the adapter from the base name and
   # otherwise exits with "ambiguous config file format". The riff SPA
-  # under /memos/ is built with VITE_BASE_PATH=/memos/ pnpm
-  # release (see web/vite.config.mts) so its asset URLs and the
-  # connect-web baseUrl line up with the prefix the caddy layer strips.
+  # baked into the image is built by the Dockerfile's `frontend` stage
+  # with --build-arg SPA_BASE_PATH=/memos/ (it becomes Vite's base —
+  # see web/vite.config.mts) so its asset URLs and the connect-web
+  # baseUrl line up with the prefix the caddy layer strips.
   CADDYFILE = "Caddyfile.fly.community"
   # Canonical public URL. It drives the MCP Origin allow-list and the links in
   # notification emails, and an empty value disables both features, so it must

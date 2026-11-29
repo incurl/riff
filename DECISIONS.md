@@ -5,6 +5,50 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A DOCKER BUILD CANNOT EMBED A STALE SPA ANY MORE (2026-11-29)
+
+`server/frontend/embed.go` bakes `server/frontend/dist` with `//go:embed
+all:dist`, and **that directive fails only for a MISSING directory**. A stale
+one compiles perfectly. The result is an image that builds clean, boots clean,
+and serves a front end from weeks ago — measured here: the dist tree was from
+25 November while the umbrella setting landed on 29 November, so the field
+simply was not in the browser while every check the repository had said it was.
+
+The old arrangement could not catch it. `.dockerignore` excluded `web/` (so the
+image could not build the SPA) and *included* `server/frontend/dist` (so a host
+tree was copied into the context and baked in), and the only guard was
+`scripts/dev_image_build.sh` asking whether `dist/index.html` EXISTS — which it
+did, four days older than the sources. Any `docker buildx build` run by hand
+skipped even that.
+
+**The image now builds the SPA itself**, which removes the class of bug instead
+of testing for it:
+
+* `scripts/Dockerfile`’s `frontend` stage (`node:24-alpine`, `pnpm@11.0.1` — the
+  version in `web/package.json`’s `packageManager` and the one CI uses) runs
+  `pnpm install --frozen-lockfile` and `pnpm release` from the context’s `web/`
+  sources. The stage is pinned to `$BUILDPLATFORM`: the output is static assets,
+  so a cross-arch build must not run node under emulation.
+* the backend stage copies the result in with `COPY --from=frontend` **after**
+  `COPY . .`, so it is what the embed sees;
+* `.dockerignore` **excludes `server/frontend/dist`**, so even a `docker buildx
+  build` invoked by hand cannot pick up the host tree — and the context shrank
+  to a few megabytes as a side effect of dropping `web/node_modules` too.
+
+The base path became a BUILD argument (`SPA_BASE_PATH`, default `/memos/`, `/`
+for the root-mounted `Caddyfile.fly`) because Vite inlines it: it used to be an
+environment variable the operator had to remember, and getting it wrong is a
+page whose assets 404 against the static site with a clean console.
+
+The other two embeds are the opposite trap and are handled separately, in the
+Dockerfile itself now: the forum’s `//go:embed all:ui` compiles WITHOUT its
+bundle (a fallback shell is tracked), so the build ASSERTS
+`ui/dist/{forum,admin}.{js,css}` plus the two locale bundles and fails with the
+`build_flarum_spa.sh` command to run; the wiki’s fallback is a working reader,
+so a missing `pb/leafwiki/ui/dist` is a warning. Both remain host-built, because
+their sources are not in this context (the forum’s npm workspace with its
+vendored Flarum tree, and LeafWiki’s out-of-repo checkout).
+
 ## THE QUEUE PANEL WAS TELLING THE OPERATOR THE OPPOSITE OF THE TRUTH (2026-11-29)
 
 The forum's admin payload published `queueDriver: "sync"` with an empty
