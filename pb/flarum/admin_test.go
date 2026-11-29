@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -347,21 +348,70 @@ func TestAdmin_SavingMailSettingsConfiguresTheInstanceMailer(t *testing.T) {
 	assert.Equal(t, "smtp.example.com", app.Settings().SMTP.Host)
 }
 
-// TestAdmin_TestMailSendsThroughTheInstanceMailer pins the button end to end:
-// the forum's "send test email" reaches a real SMTP socket, through PocketBase's
-// mailer, after the operator configured mail on the same page.
-func TestAdmin_TestMailSendsThroughTheInstanceMailer(t *testing.T) {
+// TestAdmin_TheMailPageSavesWithItsDefaultSender pins the flow the OPERATOR
+// performs, which is not the one the test below drives.
+//
+// The page posts every setting it renders, including `mail_from`, and this
+// instance's default for that field is upstream's `noreply@localhost`. PocketBase
+// validates `Meta.SenderAddress` with `is.EmailFormat`, which requires a dotted
+// domain — so writing that value made `app.Save` fail, which made the WHOLE
+// settings save a 422 and left the mailer unconfigured. The Mail page then
+// reported the relay back as rejected, and the test button refused with "mail is
+// not configured".
+func TestAdmin_TheMailPageSavesWithItsDefaultSender(t *testing.T) {
 	app, handler := newTestForum(t)
 	cookies := testSuperuser(t, app)
 
-	// A minimal SMTP server: greet, accept the envelope, take the body, ACK it.
-	// The DATA section must be ACKed BEFORE hanging up, or the mailer reports a
-	// delivery failure that did not happen.
+	host, port, received := fakeSMTP(t)
+
+	// Exactly what the page posts on a fresh instance: the driver, its five
+	// fields, and the `mail_from` default the payload published.
+	raw, err := json.Marshal(map[string]any{
+		"mail_driver":     "smtp",
+		"mail_format":     "multipart",
+		"mail_from":       "noreply@localhost",
+		"mail_host":       host,
+		"mail_port":       strconv.Itoa(port),
+		"mail_encryption": "tls",
+	})
+	require.NoError(t, err)
+
+	recorder := do(t, handler, http.MethodPost, "/forum/api/settings", string(raw), cookies)
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+	require.True(t, app.Settings().SMTP.Enabled, "the relay must be configured by the save")
+	assert.Equal(t, host, app.Settings().SMTP.Host)
+
+	// The unusable sender is NOT written: PocketBase keeps its own, which is a
+	// valid address the relay will at least consider.
+	assert.NotEqual(t, "noreply@localhost", app.Settings().Meta.SenderAddress)
+	assert.NotEmpty(t, app.Settings().Meta.SenderAddress)
+
+	// And the button the page offers right after that save DELIVERS. This is the
+	// half the old behaviour lost entirely: the save was a 422, so the mailer was
+	// never configured and the test answered "mail is not configured".
+	recorder = do(t, handler, http.MethodPost, "/forum/api/mail/test", "", cookies)
+	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+
+	select {
+	case body := <-received:
+		assert.Contains(t, body, "forum-admin@example.com")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the test email never reached the relay")
+	}
+}
+
+// fakeSMTP starts a one-shot SMTP server: it greets, accepts one envelope, takes
+// the DATA section and ACKs it. The body it received is delivered on the
+// returned channel, which is how a test proves a message actually left.
+func fakeSMTP(t *testing.T) (host string, port int, received <-chan string) {
+	t.Helper()
+
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 
-	received := make(chan string, 1)
+	body := make(chan string, 1)
 	go func() {
 		conn, acceptErr := listener.Accept()
 		if acceptErr != nil {
@@ -380,27 +430,45 @@ func TestAdmin_TestMailSendsThroughTheInstanceMailer(t *testing.T) {
 		_, _ = reader.ReadString('\n') // DATA
 		_, _ = conn.Write([]byte("354 Start mail input\r\n"))
 
-		var body strings.Builder
+		var mail strings.Builder
 		for {
 			line, readErr := reader.ReadString('\n')
-			body.WriteString(line)
+			mail.WriteString(line)
 			if readErr != nil || line == ".\r\n" {
 				break
 			}
 		}
+		// ACK the body BEFORE hanging up, or the mailer reports a delivery
+		// failure that did not happen.
 		_, _ = conn.Write([]byte("250 OK\r\n"))
 		_, _ = reader.ReadString('\n') // QUIT
 		_, _ = conn.Write([]byte("221 Bye\r\n"))
 
-		received <- body.String()
+		body <- mail.String()
 	}()
 
 	address, ok := listener.Addr().(*net.TCPAddr)
 	require.True(t, ok, "the listener must have a TCP address")
+
+	return address.IP.String(), address.Port, body
+}
+
+// TestAdmin_TestMailSendsThroughTheInstanceMailer pins the button end to end:
+// the forum's "send test email" reaches a real SMTP socket, through PocketBase's
+// mailer, after the operator configured mail on the same page.
+func TestAdmin_TestMailSendsThroughTheInstanceMailer(t *testing.T) {
+	app, handler := newTestForum(t)
+	cookies := testSuperuser(t, app)
+
+	// A minimal SMTP server: greet, accept the envelope, take the body, ACK it.
+	// The DATA section must be ACKed BEFORE hanging up, or the mailer reports a
+	// delivery failure that did not happen.
+	host, port, received := fakeSMTP(t)
+
 	require.NoError(t, mail.Apply(app, mail.Settings{
 		Enabled:  true,
-		Host:     address.IP.String(),
-		Port:     address.Port,
+		Host:     host,
+		Port:     port,
 		From:     "forum@example.com",
 		FromName: "Riff Forum",
 	}))
@@ -474,6 +542,10 @@ func TestAdmin_AFreshInstanceDoesNotShipAPlaceholderRelay(t *testing.T) {
 	settings := module.adminSettings()
 	assert.Empty(t, settings["mail_host"], "a fresh instance must not show PocketBase's placeholder host")
 	assert.Empty(t, settings["mail_username"])
+	// NOT upstream's `noreply@localhost`: PocketBase's sender validation wants a
+	// dotted domain, so publishing it put a value in the form that made the very
+	// next save a 422 (see `mail.SenderUsable`).
+	assert.Empty(t, settings["mail_from"], "the form must not offer a sender the save refuses")
 
 	cookies := testSuperuser(t, app)
 	recorder := do(t, handler, http.MethodPost, "/forum/api/settings",
@@ -481,4 +553,18 @@ func TestAdmin_AFreshInstanceDoesNotShipAPlaceholderRelay(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
 
 	assert.False(t, app.Settings().SMTP.Enabled, "saving the empty form must not enable the mailer")
+
+	// Once the instance HAS a mailer, the form shows the sender it sends as —
+	// the read-through, so an operator editing the relay can see (and correct) the
+	// address the mail actually carries.
+	require.NoError(t, mail.Apply(app, mail.Settings{
+		Enabled: true,
+		Host:    "smtp.example.com",
+		Port:    587,
+		From:    "forum@example.com",
+	}))
+
+	configured := module.adminSettings()
+	assert.Equal(t, "smtp.example.com", configured["mail_host"])
+	assert.Equal(t, "forum@example.com", configured["mail_from"])
 }

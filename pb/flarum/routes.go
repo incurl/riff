@@ -926,9 +926,14 @@ func (m *Module) adminSettings() map[string]any {
 		// settings endpoint returns, and this port serves one driver: `smtp`
 		// (PocketBase owns the transport, so there is no sendmail or log
 		// driver to pick). A default of "mail" left the select empty.
-		"mail_driver":                    "smtp",
-		"mail_format":                    "multipart",
-		"mail_from":                      "noreply@localhost",
+		"mail_driver": "smtp",
+		"mail_format": "multipart",
+		// EMPTY, NOT UPSTREAM'S `noreply@localhost`. PocketBase validates the
+		// sender as an email address and REFUSES a bare hostname, so publishing
+		// upstream's default put a value in the form that made every Mail-page
+		// save fail (see `mail.SenderUsable`). Empty means "keep the instance's
+		// sender", and the read-through below fills in the live one as soon as
+		// the mailer is configured.
 		"open_as_app":                    "1",
 		"show_advanced_settings":         "0",
 		"slug_driver_Flarum\\User\\User": "default",
@@ -949,34 +954,6 @@ func (m *Module) adminSettings() map[string]any {
 		"fontawesome_forced_style": "",
 		"welcome_message":          "",
 		"welcome_title":            "",
-	}
-
-	// The Mail page's non-secret fields are DEFAULTS from the live mailer.
-	//
-	// Upstream reads a driver's settings out of `app.data.settings`, and this
-	// port's mail transport is PocketBase's — so without these the page renders
-	// an EMPTY relay form on an instance that is already sending mail, and the
-	// next save would wipe the configuration it never showed. A value the forum
-	// stored itself still wins (the stored merge below runs after this), and the
-	// password is deliberately absent: PocketBase masks it, and this page must
-	// not be a way to read it.
-	//
-	// ONLY A CONFIGURED MAILER IS COPIED. PocketBase's default settings already
-	// carry a placeholder host (`smtp.example.com`) with the mailer disabled, and
-	// copying that into the form would make a fresh instance's FIRST save
-	// (driver=smtp, host=smtp.example.com) ENABLE a mailer pointing at a host
-	// nobody owns — every notification email would then fail on a fresh install.
-	if live := mail.FromApp(m.app); mail.Configured(m.app) {
-		settings["mail_from"] = live.From
-		settings["mail_host"] = live.Host
-		settings["mail_port"] = strconv.Itoa(live.Port)
-		settings["mail_username"] = live.Username
-		if live.TLS {
-			settings["mail_encryption"] = "ssl"
-		} else {
-			settings["mail_encryption"] = "tls"
-		}
-		settings["mail_driver"] = "smtp"
 	}
 
 	// The enabled plugins, as upstream's setting holds them: a JSON
@@ -1026,6 +1003,38 @@ func (m *Module) adminSettings() map[string]any {
 		for key, value := range stored {
 			settings[key] = value
 		}
+	}
+
+	// THE LIVE MAILER WINS OVER THE STORED MAIL ROWS.
+	//
+	// Upstream reads a driver's settings out of `app.data.settings`, where they are
+	// the ONLY copy. Here PocketBase owns the transport and the forum's rows are a
+	// MIRROR of it, written when the operator saved this very form — so a stored
+	// value can only be stale: it is what the form said last time, not what
+	// `app.NewMailClient()` will dial.
+	//
+	// Leaving the mirror to win made the page show the OLD relay (and, worse, a
+	// `mail_from` the save had refused to store) while mail went out through the
+	// new one, and the next save then wrote the stale values back over it. This is
+	// the same precedence the memos notification page uses
+	// (`pb/connect/instance_settings.go::withLiveMailer`).
+	//
+	// ONLY A CONFIGURED MAILER IS COPIED: PocketBase's defaults carry a placeholder
+	// host (`smtp.example.com`) with the mailer disabled, and copying that into an
+	// empty form would make the instance's FIRST save enable a mailer pointing at a
+	// host nobody owns. The password is deliberately absent — PocketBase masks it,
+	// and this page must not be a way to read it.
+	if live := mail.FromApp(m.app); mail.Configured(m.app) {
+		settings["mail_from"] = live.From
+		settings["mail_host"] = live.Host
+		settings["mail_port"] = strconv.Itoa(live.Port)
+		settings["mail_username"] = live.Username
+		if live.TLS {
+			settings["mail_encryption"] = "ssl"
+		} else {
+			settings["mail_encryption"] = "tls"
+		}
+		settings["mail_driver"] = "smtp"
 	}
 
 	// EVERY setting is a STRING, the way upstream's settings table

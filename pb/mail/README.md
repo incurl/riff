@@ -81,6 +81,14 @@ The two switches are mutually exclusive in the UI, which is exactly right:
 PocketBase has ONE `TLS` flag. Mapping `use_tls` onto it dials a 587 server with
 TLS and every send fails; leaving `use_ssl` unmapped sends plaintext to 465.
 
+**The page READS the live mailer too** (`pb/connect/instance_settings.go::withLiveMailer`),
+including on the path where no `instance_settings` row exists at all — which is
+the state of an instance configured from the forum. Without that overlay the form
+rendered empty and the page said "not configured" on an instance that was
+sending, and saving it would have written blanks over a working relay. The
+password is never copied back: it is `INPUT_ONLY`, PocketBase masks it, and a
+blank value keeps the stored one (§2.3 rule 2).
+
 ### 2.2 The forum's page (Admin → Mail)
 
 `GET /forum/api/mail/settings` advertises **one driver**, `smtp`, with the five
@@ -89,7 +97,7 @@ fields the admin app renders a form for:
 | Form setting | Written to | Notes |
 | --- | --- | --- |
 | `mail_driver` | chooses the driver | only `smtp` is honoured; `mail` (sendmail) and `log` are not offered, because this port has no sendmail binary and a `log` driver would silently swallow mail |
-| `mail_from` | `Meta.SenderAddress` | upstream's default `noreply@localhost` is not a valid sender address, so it is only written when the mailer is enabled |
+| `mail_from` | `Meta.SenderAddress` | **only written when PocketBase will accept it** (`mail.SenderUsable`). Upstream's default `noreply@localhost` is REFUSED by PocketBase's `is.EmailFormat` (a bare hostname has no dotted domain), so the payload publishes an EMPTY default and an unusable value keeps the instance's current sender |
 | `mail_format` | *nothing* | PocketBase's mailer always sends multipart (text + HTML); the setting is accepted so the form round-trips |
 | `mail_host` | `SMTP.Host` | |
 | `mail_port` | `SMTP.Port` | |
@@ -104,6 +112,12 @@ copied — PocketBase's default settings carry a placeholder host
 (`smtp.example.com`) with the mailer disabled, and mirroring that would make a
 fresh instance's first save enable a mailer pointing at a host nobody owns.
 
+**The live mailer WINS over the forum's stored `mail_*` rows**, not the other way
+round (`pb/flarum/routes.go::adminSettings` applies the read-through *after* the
+stored merge). Those rows are written by this very form, so they hold what the
+form said last time rather than what `app.NewMailClient()` dials — and letting
+them win made the page show the old relay, and the next save write it back.
+
 ### 2.3 Three rules that keep the configuration sane
 
 1. **An enabled mailer without a host is stored DISABLED.** PocketBase's
@@ -115,9 +129,18 @@ fresh instance's first save enable a mailer pointing at a host nobody owns.
    PocketBase masks the password so the forum's field cannot show it. A *changed*
    host with no password means "this relay needs no auth", because carrying the
    old credential to a server the operator just typed would hand it over.
-3. **The sender identity is only written when the mailer is enabled.** A disabled
-   mailer needs no sender, and writing upstream's `noreply@localhost` would fail
-   PocketBase's email validation on a form that has not been switched on yet.
+3. **The sender identity is only written when it is USABLE, and only when the
+   mailer is enabled** (`mail.SenderUsable`, which is PocketBase's own
+   `is.EmailFormat`). A disabled mailer needs no sender; and an address the
+   validator refuses must never be written, because `app.Save` then fails and the
+   WHOLE save is lost. That is not hypothetical: the Mail page posts every setting
+   it renders, including `mail_from`, so with upstream's `noreply@localhost` as the
+   default every save of the form answered
+   `422 meta: (senderAddress: must be a valid email address.)` — the relay was
+   never stored, and the page's "send test email" button then reported *mail is not
+   configured* on a form that had been filled in correctly. An unusable value
+   keeps the instance's current sender rather than blanking it: `SenderAddress` is
+   required, so blanking is a second way to fail the same save.
 
 ### 2.4 The upgrade path
 
@@ -298,7 +321,10 @@ channel here and not upstream.
 
 Both are sent **synchronously** and their provider error is returned to the
 caller: a test email whose result arrives later cannot tell the operator it
-failed.
+failed. The forum's button is **disabled while the form has unsaved changes**
+(upstream's `MailPage` does that), so it always tests the SAVED configuration —
+which is why a save that fails is indistinguishable, from the operator's chair,
+from a mailer that cannot send.
 
 ### 4.4 Not ours
 

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/incurl/riff/pb/mail"
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
 )
 
@@ -317,4 +318,65 @@ func TestTestInstanceEmailSetting_DoesNotSaveTheDraft(t *testing.T) {
 	assert.False(t, app.Settings().SMTP.Enabled, "testing a draft must not configure the instance")
 	assert.NotEqual(t, "127.0.0.1", app.Settings().SMTP.Host)
 	assert.Empty(t, app.Settings().SMTP.Username)
+}
+
+// TestInstanceEmailSetting_ShowsTheLiveMailer pins bug 2: the memos
+// Notification page must show the mailer the instance ACTUALLY sends through.
+//
+// PocketBase owns the SMTP configuration, and the forum's Mail page writes it.
+// The memos form is a second copy of the same facts (a proto payload on the
+// NOTIFICATION row), so on a forum-configured instance there is NO row at all and
+// the page used to render an empty relay form \u2014 "mail is not configured" on an
+// instance that was sending. The read path now overlays the live mailer.
+func TestInstanceEmailSetting_ShowsTheLiveMailer(t *testing.T) {
+	app := newHookedApp(t)
+	inst := NewInstanceServer(app)
+	ctx := withViewer(context.Background(), newSettingsAdmin(t, app))
+
+	require.NoError(t, mail.Apply(app, mail.Settings{
+		Enabled:  true,
+		Host:     "smtp.example.com",
+		Port:     465,
+		Username: "relay-user",
+		Password: "relay-secret",
+		TLS:      true,
+		From:     "forum@example.com",
+		FromName: "Riff Forum",
+	}))
+
+	// No `instance_settings` row was written: the forum configured the mailer,
+	// which is the state the page used to report as "nothing configured".
+	rows, err := app.FindRecordsByFilter("instance_settings", "key = {:k}", "", 0, 0,
+		map[string]any{"k": "NOTIFICATION"})
+	require.NoError(t, err)
+	require.Empty(t, rows)
+
+	got, err := inst.GetInstanceSetting(ctx, &v1.GetInstanceSettingRequest{
+		Name: "instance/settings/NOTIFICATION",
+	})
+	require.NoError(t, err)
+
+	email := got.GetNotificationSetting().GetEmail()
+	require.NotNil(t, email)
+
+	assert.True(t, email.GetEnabled(), "the page shows the mailer as enabled because it is")
+	assert.Equal(t, "smtp.example.com", email.GetSmtpHost())
+	assert.Equal(t, int32(465), email.GetSmtpPort())
+	assert.Equal(t, "relay-user", email.GetSmtpUsername())
+	assert.Equal(t, "forum@example.com", email.GetFromEmail())
+	assert.Equal(t, "Riff Forum", email.GetFromName())
+	assert.True(t, email.GetUseSsl(), "PocketBase's TLS flag is implicit TLS")
+	assert.False(t, email.GetUseTls())
+
+	// The credential never travels: the field is INPUT_ONLY and the form says a
+	// blank value keeps the stored one.
+	assert.Empty(t, email.GetSmtpPassword(), "the SMTP password must not reach a client")
+
+	// The batch read is the one the settings page actually performs.
+	batch, err := inst.BatchGetInstanceSettings(ctx, &v1.BatchGetInstanceSettingsRequest{
+		Names: []string{"instance/settings/NOTIFICATION"},
+	})
+	require.NoError(t, err)
+	require.Len(t, batch.GetSettings(), 1)
+	assert.Equal(t, "smtp.example.com", batch.GetSettings()[0].GetNotificationSetting().GetEmail().GetSmtpHost())
 }

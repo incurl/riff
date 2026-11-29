@@ -158,3 +158,69 @@ func TestFromInstanceSetting_ReadsTheStoredRow(t *testing.T) {
 	assert.Equal(t, 587, settings.Port)
 	assert.Equal(t, "noreply@example.com", settings.From)
 }
+
+// TestSenderUsable_MatchesPocketBasesRule pins the rule the sender is judged by.
+//
+// The value that broke the Mail page is upstream's default `noreply@localhost`:
+// syntactically an address, but PocketBase's `Meta.SenderAddress` validation
+// (ozzo's `is.EmailFormat`) wants a DOTTED domain and refuses it. `SenderUsable`
+// is that same validator rather than a re-derivation, so this test is the
+// statement of the contract the mail form depends on.
+func TestSenderUsable_MatchesPocketBasesRule(t *testing.T) {
+	assert.True(t, SenderUsable("noreply@example.com"))
+	assert.True(t, SenderUsable("support@example.co.uk"))
+	assert.True(t, SenderUsable("  spaced@example.com  "), "the value is trimmed before it is judged")
+
+	assert.False(t, SenderUsable("noreply@localhost"), "a bare hostname is NOT acceptable to PocketBase")
+	assert.False(t, SenderUsable("not-an-address"))
+	assert.False(t, SenderUsable(""))
+}
+
+// TestApply_KeepsTheSenderWhenTheSubmittedOneIsUnusable pins the bug that made
+// the forum's Mail page unable to configure anything.
+//
+// The page posts every setting it renders, including `mail_from`; this
+// instance's default for it was upstream's `noreply@localhost`. Writing that into
+// `Meta.SenderAddress` failed PocketBase's own validation, which failed the WHOLE
+// settings save \u2014 so the relay was never stored and the test button answered
+// "mail is not configured" on a form that had been filled in correctly.
+func TestApply_KeepsTheSenderWhenTheSubmittedOneIsUnusable(t *testing.T) {
+	app, err := tests.NewTestApp()
+	require.NoError(t, err)
+	t.Cleanup(app.Cleanup)
+	testutil.DisableLogPersistence(app)
+
+	before := app.Settings().Meta.SenderAddress
+	require.NotEmpty(t, before, "PocketBase ships a default sender")
+
+	require.NoError(t, Apply(app, Settings{
+		Enabled: true,
+		Host:    "smtp.example.com",
+		Port:    587,
+		From:    "noreply@localhost",
+	}))
+
+	assert.True(t, app.Settings().SMTP.Enabled, "the relay is still configured by the save")
+	assert.Equal(t, "smtp.example.com", app.Settings().SMTP.Host)
+	assert.Equal(t, before, app.Settings().Meta.SenderAddress,
+		"an unusable sender is skipped, not written and not blanked")
+}
+
+// TestApply_WritesAUsableSender pins the other half: a real address is stored.
+func TestApply_WritesAUsableSender(t *testing.T) {
+	app, err := tests.NewTestApp()
+	require.NoError(t, err)
+	t.Cleanup(app.Cleanup)
+	testutil.DisableLogPersistence(app)
+
+	require.NoError(t, Apply(app, Settings{
+		Enabled:  true,
+		Host:     "smtp.example.com",
+		Port:     465,
+		From:     "forum@example.com",
+		FromName: "Riff Forum",
+	}))
+
+	assert.Equal(t, "forum@example.com", app.Settings().Meta.SenderAddress)
+	assert.Equal(t, "Riff Forum", app.Settings().Meta.SenderName)
+}

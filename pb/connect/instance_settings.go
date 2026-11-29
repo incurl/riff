@@ -47,7 +47,7 @@ func (s *InstanceServer) GetInstanceSetting(ctx context.Context, req *v1.GetInst
 		// revert to defaults doesn't have it resurrected on the
 		// next read.
 		if setting := defaultInstanceSettingForKey(key); setting != nil {
-			return setting, nil
+			return s.withLiveMailer(setting), nil
 		}
 		// Defensive: the switch in splitInstanceSettingName is
 		// the single source of truth for the closed set; if a
@@ -56,7 +56,7 @@ func (s *InstanceServer) GetInstanceSetting(ctx context.Context, req *v1.GetInst
 		// rather than silently returning the wrong default.
 		return nil, connect.NewError(connect.CodeNotFound, "setting not found")
 	}
-	return recordToInstanceSetting(row), nil
+	return s.withLiveMailer(recordToInstanceSetting(row)), nil
 }
 
 // BatchGetInstanceSettings fetches several settings in one round-trip.
@@ -83,7 +83,7 @@ func (s *InstanceServer) BatchGetInstanceSettings(ctx context.Context, req *v1.B
 			// No row yet: synthesise the default body. Mirrors
 			// GetInstanceSetting's miss path above.
 			if setting := defaultInstanceSettingForKey(key); setting != nil {
-				out = append(out, setting)
+				out = append(out, s.withLiveMailer(setting))
 				continue
 			}
 			// Defensive: a known key should always have a
@@ -91,7 +91,7 @@ func (s *InstanceServer) BatchGetInstanceSettings(ctx context.Context, req *v1.B
 			// sync, skip rather than 500.
 			continue
 		}
-		out = append(out, recordToInstanceSetting(row))
+		out = append(out, s.withLiveMailer(recordToInstanceSetting(row)))
 	}
 	return &v1.BatchGetInstanceSettingsResponse{Settings: out}, nil
 }
@@ -157,7 +157,7 @@ func (s *InstanceServer) UpdateInstanceSetting(ctx context.Context, req *v1.Upda
 			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
 	}
-	return recordToInstanceSetting(rec), nil
+	return s.withLiveMailer(recordToInstanceSetting(rec)), nil
 }
 
 // TestInstanceEmailSetting sends a REAL test email.
@@ -494,5 +494,59 @@ func defaultInstanceSettingForKey(key string) *v1.InstanceSetting {
 	default:
 		return nil
 	}
+	return setting
+}
+
+// withLiveMailer overlays the instance's mailer onto a NOTIFICATION setting.
+//
+// **THE MEMOS NOTIFICATION PAGE MUST SHOW THE MAILER THAT IS ACTUALLY SENDING.**
+// PocketBase owns the SMTP configuration and it is what every surface sends
+// through, so the forum's Mail page (`pb/flarum/api/mail.go`) WRITES it, the
+// memos page writes it on save, and `pb/hooks/mail_sync.go` can seed it from an
+// upgraded instance's stored row. But this proto body is a SECOND copy of the
+// same facts — a stored `instance_settings` payload that is only present if the
+// memos page itself was the author.
+//
+// Without this overlay, an operator who configured mail on the FORUM sees an
+// empty relay form here (and an empty form means "mail is not configured", which
+// is false), while an operator who configured it here and later changed it on the
+// forum sees the old values and can re-save them over the live ones. The live
+// mailer is therefore the source of truth for the transport fields, exactly as it
+// already is for the forum's own page (`pb/flarum/routes.go`'s read-through).
+//
+// The PASSWORD is deliberately not copied: PocketBase never returns it to a
+// client, the proto field is INPUT_ONLY, and the form's help text says a blank
+// value keeps the stored one — which `mail.WithPreservedPassword` implements on
+// the write side. `reply_to` is not PocketBase's at all, so it stays as stored.
+func (s *InstanceServer) withLiveMailer(setting *v1.InstanceSetting) *v1.InstanceSetting {
+	if setting == nil || setting.GetNotificationSetting() == nil {
+		return setting
+	}
+	if !mail.Configured(s.app) {
+		return setting
+	}
+
+	live := mail.FromApp(s.app)
+
+	body := setting.GetNotificationSetting()
+	email := body.GetEmail()
+	if email == nil {
+		email = &v1.InstanceSetting_NotificationSetting_EmailSetting{}
+	}
+
+	email.Enabled = true
+	email.SmtpHost = live.Host
+	email.SmtpPort = int32(live.Port)
+	email.SmtpUsername = live.Username
+	email.FromEmail = live.From
+	email.FromName = live.FromName
+	// PocketBase has ONE transport flag: implicit TLS. Everything else is a
+	// plain connection that upgrades when the server offers STARTTLS, which is
+	// what the form's `use_tls` means.
+	email.UseSsl = live.TLS
+	email.UseTls = !live.TLS
+
+	body.Email = email
+
 	return setting
 }

@@ -5,6 +5,60 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE MAIL FORM COULD NOT BE SAVED, SO THE TEST BUTTON COULD NOT SEND (2026-11-29)
+
+Two admin pages configure one mailer and neither was telling the truth about the
+other.
+
+**The forum's Mail page could not save at all.** PocketBase validates
+`Meta.SenderAddress` with `is.EmailFormat` (an ozzo rule that wants a DOTTED
+domain), and the page posts every setting it renders — including `mail_from`,
+whose default this port published as upstream's `noreply@localhost`. Writing that
+into PocketBase's sender failed the save, and because the save is one call the
+WHOLE settings request answered 422:
+
+```
+The mail settings were rejected: mail: the settings could not be saved:
+meta: (senderAddress: must be a valid email address.)
+```
+
+So the relay was never stored, and the "send test email" button — which the page
+disables until the form is saved, because upstream tests the SAVED config —
+answered "mail is not configured" on a form the operator had filled in correctly.
+Two independent mistakes met: a validation guard that checked only for EMPTY
+(the comment on it even said the validator refuses `noreply@localhost`, and the
+code wrote it anyway), and a default that cannot be a usable value in this host's
+mail transport. Now `mail.SenderUsable` is `is.EmailFormat` itself — the same
+rule `app.Save` will apply, imported rather than re-derived — and an unusable
+sender KEEPS the instance's current one instead of blanking it (`SenderAddress`
+is required, so blanking is a second way to fail the same save). The payload's
+`mail_from` default is empty: upstream's value is not saveable here, and a form
+that shows a value the save refuses is a control that cannot work.
+
+**The memos Notification page could not SEE the mailer.** PocketBase owns the
+SMTP configuration and every surface sends through it, but the memos form is a
+second copy of the same facts: a proto payload on the `NOTIFICATION` row. On an
+instance configured from the FORUM there is no such row at all, so
+`GetInstanceSetting` synthesised the default body and the page rendered an empty
+relay form — "mail is not configured" on an instance that was sending — and an
+operator who saved that form would have written blanks over a working relay. The
+read path now overlays the live mailer (`withLiveMailer`), on the no-row path as
+well, exactly as the forum's own payload read-through already did; the password
+is never copied (PocketBase masks it, the proto field is INPUT_ONLY, and a blank
+value keeps the stored one).
+
+**And the forum's own read-through had the precedence backwards.** It copied the
+live relay into the payload as a DEFAULT, before the stored rows were merged — and
+the stored rows are a MIRROR of PocketBase's mailer, written by this same form, so
+they can only ever be stale: they are what the form said last time, not what
+`app.NewMailClient()` dials. Measured: after a save whose sender PocketBase
+refused, the page kept showing `noreply@localhost` while the live mailer held
+`forum@example.com`, and the next save wrote the stale value back. The block now
+runs AFTER the stored merge, so the live transport wins whenever it is
+configured and the stored rows only show through on an instance with no mailer
+yet. Both admin pages are then views of one configuration, which is what the mail
+row of the design has claimed all along.
+
 ## A DOCKER BUILD CANNOT EMBED A STALE SPA ANY MORE (2026-11-29)
 
 `server/frontend/embed.go` bakes `server/frontend/dist` with `//go:embed

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"github.com/pocketbase/ozzo-validation/v4/is"
 	"github.com/pocketbase/pocketbase/core"
 	pbmailer "github.com/pocketbase/pocketbase/tools/mailer"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -128,6 +129,23 @@ func FromApp(app core.App) Settings {
 	}
 }
 
+// SenderUsable reports whether PocketBase will accept an address as the
+// instance's sender.
+//
+// It is PocketBase's OWN rule — `is.EmailFormat`, the validator its
+// `Settings.Validate` applies to `Meta.SenderAddress` — imported rather than
+// re-derived, so the form and the save cannot disagree about what is acceptable.
+// The rule wants a DOTTED domain, which is why upstream Flarum's default sender
+// (`noreply@localhost`) is refused here while any hostname is fine to PHP's mail
+// transport.
+func SenderUsable(address string) bool {
+	address = strings.TrimSpace(address)
+	// An EMPTY value is not an address, even though ozzo's format rule passes
+	// it (`Required` is the rule that refuses it, and this helper answers "can
+	// this be written?", not "is the whole settings record valid?").
+	return address != "" && is.EmailFormat.Validate(address) == nil
+}
+
 // Apply stores the settings in PocketBase.
 //
 // The app's settings are cloned, mutated and saved: PocketBase's own system
@@ -173,15 +191,26 @@ func Apply(app core.App, settings Settings) error {
 	clone.SMTP.TLS = settings.TLS
 	clone.SMTP.LocalName = settings.LocalName
 
-	// THE SENDER IDENTITY IS ONLY WRITTEN WHEN THE MAILER IS ON.
+	// THE SENDER IDENTITY IS ONLY WRITTEN WHEN IT IS USABLE, AND ONLY WHEN THE
+	// MAILER IS ON.
 	//
-	// PocketBase validates `Meta.SenderAddress` as an email address, and
-	// upstream Flarum's default `mail_from` is `noreply@localhost` — a value that
-	// validator rejects (no TLD). Writing it unconditionally would make the very
-	// first save of the Mail form fail with a message about the mailer, on a form
-	// the operator has not enabled yet. A DISABLED mailer needs no sender, so the
-	// identity is left alone until there is something to send.
-	if settings.From != "" && clone.SMTP.Enabled {
+	// A DISABLED mailer needs no sender, so the identity is left alone until there
+	// is something to send.
+	//
+	// And PocketBase validates `Meta.SenderAddress` as an email address, which is
+	// what made the Mail page unable to configure anything: the form posts every
+	// setting it renders, including `mail_from`, and this instance's default for
+	// that field is upstream's `noreply@localhost` — a value the validator
+	// REFUSES (no dotted domain). Writing it made `app.Save` fail, so the whole
+	// settings save answered 422 (`meta: (senderAddress: must be a valid email
+	// address.)`), the relay was never stored, and the page's test button then
+	// reported “mail is not configured” on a form that had been filled in
+	// correctly.
+	//
+	// An unusable value therefore KEEPS the instance's current sender instead of
+	// blanking it: `SenderAddress` is required, so blanking would be a second way
+	// to fail the same save, and a mailer with a generic sender still delivers.
+	if settings.From != "" && clone.SMTP.Enabled && SenderUsable(settings.From) {
 		clone.Meta.SenderAddress = settings.From
 	}
 	if settings.FromName != "" && clone.SMTP.Enabled {
