@@ -56,29 +56,75 @@ func NewEmailDispatcher(p *profile.Profile, app core.App, sender EmailSender) *E
 // instance URL, invalid SMTP config) returns nil so the caller
 // never has to inspect the error path.
 func (d *EmailDispatcher) DispatchInboxEmail(ctx context.Context, rec *core.Record) error {
-	if rec == nil {
+	config, msg, err := d.prepareInboxEmail(ctx, rec)
+	if err != nil || msg == nil {
+		return err
+	}
+	d.sender(config, msg)
+	return nil
+}
+
+// DeliverNotificationEmail sends one notification's email SYNCHRONOUSLY.
+//
+// It is the background queue's entry point, and it is deliberately different
+// from [EmailDispatcher.DispatchInboxEmail] in one way: the send's error is
+// returned rather than dropped. That is what lets the queue retry a transient
+// SMTP failure instead of losing the message, which is the whole reason the
+// email path moved onto the queue.
+//
+// "There is nothing to send" — the row was deleted, no SMTP setting, no
+// receiver address, a kind with no template — is a nil return, because retrying
+// it would never produce a different outcome.
+func (d *EmailDispatcher) DeliverNotificationEmail(ctx context.Context, notificationID string) error {
+	if d == nil || d.app == nil || notificationID == "" {
 		return nil
+	}
+
+	rec, err := d.app.FindRecordById("notifications", notificationID)
+	if err != nil {
+		// The receiver read and deleted the notification between the write
+		// and the worker; there is nothing left to email about.
+		return nil //nolint:nilerr // a deleted notification is a finished task, not a failure
+	}
+
+	config, msg, err := d.prepareInboxEmail(ctx, rec)
+	if err != nil || msg == nil {
+		return err
+	}
+
+	return email.Send(config, msg)
+}
+
+// prepareInboxEmail builds the message for one notification row.
+//
+// It performs every check that decides whether an email should be sent at
+// all, so the synchronous path and the queued path cannot disagree about
+// which notifications are emailable. A nil message with a nil error means
+// "nothing to send".
+func (d *EmailDispatcher) prepareInboxEmail(ctx context.Context, rec *core.Record) (*email.Config, *email.Message, error) {
+	if rec == nil {
+		return nil, nil, nil
 	}
 	emailSetting, err := d.notificationEmailSetting(ctx)
 	if err != nil {
-		return errors.Wrap(err, "notifications_email: failed to load email setting")
+		return nil, nil, errors.Wrap(err, "notifications_email: failed to load email setting")
 	}
 	if emailSetting == nil || !emailSetting.GetEnabled() {
-		return nil
+		return nil, nil, nil
 	}
 	if d.baseURL() == "" {
 		slog.Warn("notifications_email: skipping email, instance URL not set",
 			slog.String("notification_id", rec.Id),
 			slog.String("receiver_id", rec.GetString("user")))
-		return nil
+		return nil, nil, nil
 	}
 	receiver, err := d.app.FindRecordById("users", rec.GetString("user"))
 	if err != nil {
-		return errors.Wrap(err, "notifications_email: failed to load receiver")
+		return nil, nil, errors.Wrap(err, "notifications_email: failed to load receiver")
 	}
 	receiverEmail := strings.TrimSpace(receiver.GetString("email"))
 	if receiverEmail == "" {
-		return nil
+		return nil, nil, nil
 	}
 
 	// Build a per-kind message. Unknown kinds are a silent
@@ -86,19 +132,19 @@ func (d *EmailDispatcher) DispatchInboxEmail(ctx context.Context, rec *core.Reco
 	// a new notification type is introduced in the future.
 	msg, err := d.buildMessage(ctx, rec, receiver)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if msg == nil {
-		return nil
+		return nil, nil, nil
 	}
 	msg.ReplyTo = emailSetting.GetReplyTo()
 
 	config := d.configFromSetting(emailSetting)
 	if err := config.Validate(); err != nil {
-		return errors.Wrap(err, "notifications_email: invalid notification email setting")
+		return nil, nil, errors.Wrap(err, "notifications_email: invalid notification email setting")
 	}
-	d.sender(config, msg)
-	return nil
+
+	return config, msg, nil
 }
 
 // DispatchTestEmail sends a one-off "test email from your

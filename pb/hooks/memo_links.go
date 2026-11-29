@@ -12,6 +12,7 @@ import (
 
 	"github.com/incurl/riff/internal/linkmeta"
 	"github.com/incurl/riff/markdown"
+	"github.com/incurl/riff/pb/jobs"
 )
 
 // memoLinkFetchTimeout caps how long any single linkmeta.Fetch
@@ -209,6 +210,19 @@ func registerMemoLinks(app core.App) {
 
 	bind := func(e *core.RecordEvent) error {
 		defer func() { _ = e.Next() }()
+
+		// THE QUEUE IS THE PRODUCTION PATH. The task is durable, so a crash
+		// between the memo's commit and the fetch no longer loses the
+		// previews; the detached goroutine below is what a bare test app
+		// (which installs no queue) still uses.
+		if jobs.FromApp(e.App) != nil {
+			if err := jobs.EnqueueMemoLinks(e.App, e.Record.Id); err != nil {
+				memoLinkLog.Warn("memo_links: could not enqueue the fan-out",
+					"memo", e.Record.Id, "err", err)
+			}
+			return nil
+		}
+
 		// A save that lands after teardown has begun is
 		// NOT tracked: the wait group is mid-`Wait` and
 		// `Add` on it would panic the process. The
@@ -242,6 +256,28 @@ func registerMemoLinks(app core.App) {
 
 	app.OnRecordAfterCreateSuccess("memos").BindFunc(bind)
 	app.OnRecordAfterUpdateSuccess("memos").BindFunc(bind)
+}
+
+// refreshMemoLinks re-runs the link fan-out for ONE memo.
+//
+// It is the queue's entry point, and it re-reads the memo rather than taking
+// the record: a task can run seconds after the save, and the row it describes
+// may have been edited again in the meantime (in which case the newer save
+// enqueued its own task and this one converges on the same result).
+func refreshMemoLinks(app core.App, memoID string) error {
+	rec, err := app.FindRecordById("memos", memoID)
+	if err != nil {
+		// Deleted between the save and the worker: nothing to unfurl.
+		return nil //nolint:nilerr // a missing memo is a finished task, not a failure
+	}
+
+	services := markdown.NewService(
+		markdown.WithTagExtension(),
+		markdown.WithMentionExtension(),
+	)
+	memoLinksFanOut(app, services, rec)
+
+	return nil
 }
 
 // memoLinksFanOut is the post-save fan-out. It is the only

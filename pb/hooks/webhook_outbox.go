@@ -5,6 +5,8 @@ import (
 	"log/slog"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/incurl/riff/pb/jobs"
 )
 
 // webhookOutboxLog is the slog logger for the
@@ -100,6 +102,16 @@ func enqueueMemoWebhook(app core.App, rec *core.Record, eventType string) {
 		if err := app.Save(row); err != nil {
 			webhookOutboxLog.Warn("webhook outbox: enqueue failed",
 				"memo", rec.Id, "webhook", hook.Id, "err", err)
+			continue
+		}
+
+		// The row is the durable record; the task is what makes something
+		// HAPPEN without a sweeper. `EnqueueWebhook` is a no-op when the
+		// process runs no queue (a bare test app), and the boot-time recovery
+		// sweep in webhook_drain.go is what covers that case in production.
+		if err := jobs.EnqueueWebhook(app, row.Id); err != nil {
+			webhookOutboxLog.Warn("webhook outbox: could not enqueue the delivery",
+				"memo", rec.Id, "delivery", row.Id, "err", err)
 		}
 	}
 }

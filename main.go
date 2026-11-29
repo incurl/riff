@@ -6,6 +6,7 @@ package main
 
 import (
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 	"github.com/incurl/riff/pb/bark"
 	"github.com/incurl/riff/pb/connect"
 	"github.com/incurl/riff/pb/hooks"
+	"github.com/incurl/riff/pb/jobs"
 	"github.com/incurl/riff/pb/leafwiki"
 
 	// Register our Go migrations in core.AppMigrations. The blank import
@@ -121,6 +123,25 @@ func main() {
 	// broadcasts, etc.). See pb/hooks/hooks.go for the entry point
 	// and the individual subpackages for behavior.
 	hooks.Register(app)
+
+	// --- Background queue -----------------------------------------------
+	// Every asynchronous workload — notification email, user-webhook
+	// delivery, link previews, motion-photo inspection — runs on one embedded
+	// Backlite queue inside this process. The tasks live in PocketBase's own
+	// SQLite database, the dispatcher is a goroutine started on OnServe, and
+	// the dashboard is mounted at <forum base path>/queue.
+	//
+	// The workers are supplied by pb/hooks because it owns the data the tasks
+	// act on; pb/jobs owns only the durability, the retries and the dashboard.
+	// Installing it BEFORE the hooks register is not required (the enqueue is
+	// resolved at hook-fire time), but installing it before the app serves is.
+	if _, err := jobs.Install(app, jobs.Options{
+		BasePath: envOr("RIFF_FORUM_BASE_PATH", flarum.DefaultBasePath),
+		Workers:  hooks.Workers(app),
+		Logger:   slog.Default(),
+	}); err != nil {
+		log.Fatal(err)
+	}
 
 	// --- Notification email dispatcher ---------------------------------
 	// The Phase 5 inbox work introduced a notification email

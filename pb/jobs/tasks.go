@@ -1,0 +1,125 @@
+package jobs
+
+import (
+	"time"
+
+	"github.com/mikestefanello/backlite"
+)
+
+// Queue names.
+//
+// A queue's name is also the value stored in `backlite_tasks.queue`, so it is
+// part of the on-disk contract: renaming one orphans the rows of the old name
+// (they would be picked up and handed to a queue that no longer exists). Treat
+// them as stable identifiers.
+const (
+	// QueueEmail delivers notification emails over SMTP.
+	QueueEmail = "email"
+	// QueueWebhook delivers user webhooks to their receivers.
+	QueueWebhook = "webhook"
+	// QueueMemoLinks fetches link-preview metadata for a memo's links.
+	QueueMemoLinks = "memo_links"
+	// QueueMotionMedia inspects an uploaded attachment for an embedded video.
+	QueueMotionMedia = "motion_media"
+)
+
+// Retention keeps every finished task for a week, with its payload only when
+// the task FAILED. The payload of a successful task is noise after the fact,
+// while the payload of a failed one is the only way to see what the worker was
+// asked to do. The dashboard reads this table, so a week is the operator's
+// window into what the instance has been doing.
+var retainedForAWeek = &backlite.Retention{
+	Duration: 7 * 24 * time.Hour,
+	Data:     &backlite.RetainData{OnlyFailed: true},
+}
+
+// EmailTask delivers one inbox notification's email.
+//
+// The payload is the notification's ID, not its content: the row is the source
+// of truth, and by the time the worker runs the receiver may have deleted it
+// (a no-op, not an error). Storing an id also keeps the queue table small and
+// the payload free of the account's email address.
+type EmailTask struct {
+	NotificationID string `json:"notification_id"`
+}
+
+// Config implements backlite.Task.
+//
+// Five attempts with a one-minute backoff spans five minutes, which covers a
+// provider's transient 4xx/5xx burst without keeping a stale email queued for
+// hours. A permanent failure (a wrong password) is reported once, then dropped.
+func (EmailTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{
+		Name:        QueueEmail,
+		MaxAttempts: 5,
+		Timeout:     60 * time.Second,
+		Backoff:     time.Minute,
+		Retention:   retainedForAWeek,
+	}
+}
+
+// WebhookTask delivers one `webhook_deliveries` row.
+//
+// MaxAttempts is 1 on purpose: the row owns its own retry schedule (an
+// exponential backoff persisted in `next_attempt_at`, capped at 30 minutes),
+// and the worker RE-ENQUEUES itself for the next attempt. Letting Backlite
+// retry as well would give the receiver two independent retry schedules and
+// make `attempts` — the number the operator reads — meaningless.
+type WebhookTask struct {
+	DeliveryID string `json:"delivery_id"`
+}
+
+// Config implements backlite.Task.
+func (WebhookTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{
+		Name:        QueueWebhook,
+		MaxAttempts: 1,
+		Timeout:     30 * time.Second,
+		Retention:   retainedForAWeek,
+	}
+}
+
+// MemoLinksTask fetches the link previews of one memo's links.
+type MemoLinksTask struct {
+	MemoID string `json:"memo_id"`
+}
+
+// Config implements backlite.Task.
+//
+// Three attempts with a 30-second backoff: the work is one HTTP GET per link,
+// and a site that is briefly unreachable is worth retrying. A site that is
+// permanently gone leaves the link row without metadata, which the feed
+// renders as a plain link — the same thing an unfurler that gave up shows.
+func (MemoLinksTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{
+		Name:        QueueMemoLinks,
+		MaxAttempts: 3,
+		Timeout:     30 * time.Second,
+		Backoff:     30 * time.Second,
+		Retention:   retainedForAWeek,
+	}
+}
+
+// MotionMediaTask inspects one uploaded attachment.
+type MotionMediaTask struct {
+	// Collection is the physical collection the attachment lives in
+	// (`patches` or `samples`).
+	Collection string `json:"collection"`
+	// RecordID is the attachment row's id.
+	RecordID string `json:"record_id"`
+}
+
+// Config implements backlite.Task.
+//
+// The work is a local disk read, so it needs no long backoff; three attempts
+// at 15 seconds absorb a transient read error (a file being written while the
+// hook fires) without retrying a corrupt file for minutes.
+func (MotionMediaTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{
+		Name:        QueueMotionMedia,
+		MaxAttempts: 3,
+		Timeout:     time.Minute,
+		Backoff:     15 * time.Second,
+		Retention:   retainedForAWeek,
+	}
+}

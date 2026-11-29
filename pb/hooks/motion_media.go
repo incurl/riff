@@ -11,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/incurl/riff/internal/motionphoto"
+	"github.com/incurl/riff/pb/jobs"
 )
 
 // motionMediaLog is the slog logger used by the auto-detect
@@ -116,6 +117,17 @@ var motionMediaSkipExtensions = map[string]struct{}{
 func registerMotionMedia(app core.App) {
 	bind := func(e *core.RecordEvent) error {
 		defer func() { _ = e.Next() }()
+
+		// THE QUEUE IS THE PRODUCTION PATH: a durable, retried task instead of
+		// a goroutine that a restart would silently drop. A bare test app
+		// installs no queue and keeps the detached worker below.
+		if jobs.FromApp(e.App) != nil {
+			if err := jobs.EnqueueMotionMedia(e.App, "attachments", e.Record.Id); err != nil {
+				motionMediaLog.Warn("motion-media: could not enqueue the inspection",
+					"attachment", e.Record.Id, "err", err)
+			}
+			return nil
+		}
 		// Detached goroutine so a slow disk read does
 		// not stall the API response. Failures are
 		// logged and dropped; the memo save is the
@@ -213,6 +225,20 @@ func WaitMotionMediaWorkers(app core.App) {
 	if st != nil {
 		st.workers.Wait()
 	}
+}
+
+// inspectMotionMedia is the queue's entry point for one attachment.
+//
+// It re-reads the record rather than trusting an id from the task: the blob is
+// what is inspected, and the record is the only way to reach it.
+func inspectMotionMedia(app core.App, collection, recordID string) error {
+	rec, err := app.FindRecordById(collection, recordID)
+	if err != nil {
+		// Deleted between the upload and the worker: nothing to inspect.
+		return nil //nolint:nilerr // a missing attachment is a finished task, not a failure
+	}
+	detectMotionMedia(app, rec)
+	return nil
 }
 
 // detectMotionMedia reads the file on the record,

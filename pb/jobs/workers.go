@@ -1,0 +1,152 @@
+package jobs
+
+import (
+	"context"
+	"time"
+
+	"github.com/mikestefanello/backlite"
+	"github.com/pkg/errors"
+	"github.com/pocketbase/pocketbase/core"
+)
+
+// Workers are the implementations of the four task kinds.
+//
+// Every field is an interface rather than a function so the queue package
+// stays free of the vocabulary of the work it performs: `pb/jobs` knows the
+// word "email", not the word "notification" or "memo". The implementations
+// live in `pb/hooks`, which owns the data those tasks act on.
+//
+// A nil implementation is a valid configuration. Its queue accepts tasks and
+// acks them without doing anything, which is what a test app that never
+// installed an SMTP setting wants — and a partially wired instance must not
+// crash on an empty interface.
+type Workers struct {
+	// Email delivers one inbox notification's email.
+	Email EmailWorker
+	// Webhook attempts one user-webhook delivery.
+	Webhook WebhookWorker
+	// MemoLinks fetches the link previews of one memo.
+	MemoLinks MemoLinkWorker
+	// MotionMedia inspects one attachment for an embedded video.
+	MotionMedia MotionMediaWorker
+}
+
+// EmailWorker delivers a notification email.
+//
+// It returns an error only for a TRANSIENT failure (the SMTP server refused
+// the connection, timed out, or answered 4xx): that is what Backlite retries.
+// "There is nothing to send" — no email setting, no address, the receiver
+// deleted the notification — is a nil return.
+type EmailWorker interface {
+	DeliverNotificationEmail(ctx context.Context, notificationID string) error
+}
+
+// WebhookWorker attempts one user-webhook delivery.
+//
+// It returns the duration after which the delivery must be retried, or zero
+// when the delivery is finished. The RETRY SCHEDULE BELONGS TO THE ROW: the
+// `webhook_deliveries` table stores `attempts` and `next_attempt_at`, and the
+// operator reads both, so a second schedule inside the queue would make those
+// columns lie. The worker therefore re-enqueues itself through the returned
+// duration.
+type WebhookWorker interface {
+	DeliverWebhook(ctx context.Context, deliveryID string) (time.Duration, error)
+}
+
+// MemoLinkWorker fetches the link previews of one memo.
+type MemoLinkWorker interface {
+	FetchMemoLinks(ctx context.Context, memoID string) error
+}
+
+// MotionMediaWorker inspects one attachment for an embedded video.
+type MotionMediaWorker interface {
+	InspectMotionMedia(ctx context.Context, collection, recordID string) error
+}
+
+// runEmail is the email queue's processor.
+func runEmail(ctx context.Context, worker EmailWorker, task EmailTask) error {
+	if worker == nil || task.NotificationID == "" {
+		return nil
+	}
+	return worker.DeliverNotificationEmail(ctx, task.NotificationID)
+}
+
+// runWebhook is the webhook queue's processor.
+//
+// A non-zero retry duration enqueues the SAME delivery again with a
+// `wait_until` in the future; that is the only path by which a delivery is
+// retried. An error is not swallowed (Backlite records it in the task's
+// `error` column, which the dashboard shows), but with `MaxAttempts: 1` it
+// does not produce a second attempt.
+func runWebhook(ctx context.Context, app core.App, worker WebhookWorker, task WebhookTask) error {
+	if worker == nil || task.DeliveryID == "" {
+		return nil
+	}
+
+	retryAfter, err := worker.DeliverWebhook(ctx, task.DeliveryID)
+	if err != nil {
+		return errors.Wrap(err, "jobs: the webhook delivery failed")
+	}
+	if retryAfter <= 0 {
+		return nil
+	}
+
+	service := FromApp(app)
+	if service == nil {
+		return nil
+	}
+	return service.reschedule(task, retryAfter)
+}
+
+// runMemoLinks is the link-preview queue's processor.
+func runMemoLinks(ctx context.Context, worker MemoLinkWorker, task MemoLinksTask) error {
+	if worker == nil || task.MemoID == "" {
+		return nil
+	}
+	return worker.FetchMemoLinks(ctx, task.MemoID)
+}
+
+// runMotionMedia is the attachment-inspection queue's processor.
+func runMotionMedia(ctx context.Context, worker MotionMediaWorker, task MotionMediaTask) error {
+	if worker == nil || task.RecordID == "" {
+		return nil
+	}
+	if task.Collection == "" {
+		return errors.New("jobs: the motion-media task names no collection")
+	}
+	return worker.InspectMotionMedia(ctx, task.Collection, task.RecordID)
+}
+
+// EnqueueEmail queues one notification's email.
+//
+// It is a no-op when the app runs no queue, which is the state of a bare test
+// app: the caller (the inbox write hook) must never fail a notification
+// because the background engine was not installed.
+func EnqueueEmail(app core.App, notificationID string) error {
+	return enqueue(app, EmailTask{NotificationID: notificationID})
+}
+
+// EnqueueWebhook queues one webhook delivery.
+func EnqueueWebhook(app core.App, deliveryID string) error {
+	return enqueue(app, WebhookTask{DeliveryID: deliveryID})
+}
+
+// EnqueueMemoLinks queues one memo's link-preview fetch.
+func EnqueueMemoLinks(app core.App, memoID string) error {
+	return enqueue(app, MemoLinksTask{MemoID: memoID})
+}
+
+// EnqueueMotionMedia queues one attachment's inspection.
+func EnqueueMotionMedia(app core.App, collection, recordID string) error {
+	return enqueue(app, MotionMediaTask{Collection: collection, RecordID: recordID})
+}
+
+// enqueue adds a task to the app's queue, if it has one.
+func enqueue(app core.App, task backlite.Task) error {
+	service := FromApp(app)
+	if service == nil {
+		return nil
+	}
+	_, err := service.Enqueue(task)
+	return err
+}

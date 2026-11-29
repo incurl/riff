@@ -178,8 +178,10 @@ func TestWebhookDrain_Success(t *testing.T) {
 	row.Set("next_attempt_at", nowDateTime().Add(-1*time.Hour))
 	require.NoError(t, app.Save(row))
 
-	// Run a single drain sweep.
-	processWebhookDrainBatch(app)
+	// Run one delivery attempt.
+	retryAfter, err := deliverWebhookDelivery(app, row.Id)
+	require.NoError(t, err)
+	assert.Zero(t, retryAfter, "a delivered row has no next attempt")
 
 	// The row should now be "success".
 	updated, err := app.FindRecordById("webhook_deliveries", row.Id)
@@ -227,7 +229,10 @@ func TestWebhookDrain_RetriesOnFailure(t *testing.T) {
 	row.Set("next_attempt_at", nowDateTime().Add(-1*time.Hour))
 	require.NoError(t, app.Save(row))
 
-	processWebhookDrainBatch(app)
+	retryAfter, err := deliverWebhookDelivery(app, row.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 60*time.Second, retryAfter, "the first retry waits a minute")
+
 	updated, err := app.FindRecordById("webhook_deliveries", row.Id)
 	require.NoError(t, err)
 	assert.Equal(t, "pending", updated.GetString("status"), "row must remain pending for a retry")
@@ -236,25 +241,50 @@ func TestWebhookDrain_RetriesOnFailure(t *testing.T) {
 	assert.Equal(t, int32(1), atomic.LoadInt32(&hitCount))
 }
 
-// TestWebhookDrain_StopsOnTerminate exercises the
-// shutdown path: closing the stop channel should
-// cause a fresh drain tick to exit without
-// processing rows. The test does not start the
-// drain goroutine itself; it just verifies the
-// shutdown signal is honoured by the loop helper.
-func TestWebhookDrain_StopsOnTerminate(t *testing.T) {
-	stopCh := make(chan struct{})
-	close(stopCh)
-	select {
-	case <-stopCh:
-		// success
-	default:
-		t.Fatal("expected stopCh to be closed")
-	}
-	// A drain loop with a closed stopCh exits
-	// at the next tick. We do not run the loop
-	// here; this test pins the contract that
-	// closing the channel is the way to signal
-	// shutdown, which the registerWebhookDrain
-	// OnTerminate hook relies on.
+// TestWebhookDrain_FinishedRowIsNotRedelivered pins the idempotence the queue
+// relies on: a duplicate task (the boot-time recovery sweep racing the outbox,
+// or a retried execution) must not POST a delivery that already succeeded.
+func TestWebhookDrain_FinishedRowIsNotRedelivered(t *testing.T) {
+	app := testAppFor(t)
+	allowPrivateDeliveryForTest(t)
+
+	hitCount := int32(0)
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&hitCount, 1)
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"code": 0, "message": "ok"}`))
+	}))
+	t.Cleanup(receiver.Close)
+
+	users, err := app.FindCollectionByNameOrId("users")
+	require.NoError(t, err)
+	alice := core.NewRecord(users)
+	alice.Set("username", "alice5")
+	alice.Set("email", "alice5@example.com")
+	alice.Set("password", "alicepassw")
+	require.NoError(t, app.Save(alice))
+
+	webhooks, err := app.FindCollectionByNameOrId("user_webhooks")
+	require.NoError(t, err)
+	hook := core.NewRecord(webhooks)
+	hook.Set("user", alice.Id)
+	hook.Set("url", receiver.URL)
+	hook.Set("signing_secret", "whsec_MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=")
+	require.NoError(t, app.Save(hook))
+
+	deliveries, err := app.FindCollectionByNameOrId("webhook_deliveries")
+	require.NoError(t, err)
+	row := core.NewRecord(deliveries)
+	row.Set("user_webhook", hook.Id)
+	row.Set("event_type", "memo.create")
+	row.Set("payload", `{"event":"memo.create"}`)
+	row.Set("status", "success")
+	row.Set("attempts", 1)
+	row.Set("next_attempt_at", nowDateTime().Add(-1*time.Hour))
+	require.NoError(t, app.Save(row))
+
+	retryAfter, err := deliverWebhookDelivery(app, row.Id)
+	require.NoError(t, err)
+	assert.Zero(t, retryAfter)
+	assert.Equal(t, int32(0), atomic.LoadInt32(&hitCount), "a finished row must not be delivered again")
 }
