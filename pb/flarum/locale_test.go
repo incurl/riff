@@ -53,7 +53,7 @@ func newLocaleTestForum(t *testing.T, locale string) (core.App, http.Handler, *M
 	require.NoError(t, module.boot(context.Background()), "the plugins should load")
 
 	r := newTestRouter(t, app)
-	module.mount(r)
+	require.NoError(t, module.mount(r), "the module should mount")
 
 	mux, err := r.BuildMux()
 	require.NoError(t, err, "BuildMux should succeed")
@@ -387,7 +387,7 @@ func TestLocale_ALocaleThatWasNotBuiltFallsBackToEnglish(t *testing.T) {
 	require.Equal(t, "en", module.activeLocale(nil, session.Actor{}))
 
 	r := newTestRouter(t, app)
-	module.mount(r)
+	require.NoError(t, module.mount(r), "the module should mount")
 
 	mux, err := r.BuildMux()
 	require.NoError(t, err, "BuildMux should succeed")

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pkg/errors"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
@@ -23,11 +24,16 @@ import (
 	"github.com/incurl/riff/pb/mail"
 )
 
-// mount binds the module's routes.
+// mount binds the module's routes and schedules.
 //
 // Everything is mounted beneath the module's base path, so the forum
 // never takes a route the host application already owns.
-func (m *Module) mount(r *router.Router[*core.RequestEvent]) {
+//
+// It returns an error for the one thing a plugin can declare badly: a cron
+// expression the app's scheduler cannot parse. A schedule is code, so an
+// unparseable one is a bug to fix, not a runtime condition to survive — and
+// failing here names the plugin instead of leaving a job that never fires.
+func (m *Module) mount(r *router.Router[*core.RequestEvent]) error {
 	// --- the JSON:API --------------------------------------------------
 	m.api.Mount(r)
 
@@ -131,6 +137,58 @@ func (m *Module) mount(r *router.Router[*core.RequestEvent]) {
 			mountPluginRoute(r, m.opts.BasePath, m.api, route)
 		}
 	}
+
+	// --- the plugin schedules -------------------------------------------
+	// A plugin declares a recurring task and the MODULE installs it: the app
+	// owns the cron, and a plugin's `Boot` is handed extenders rather than the
+	// app. PocketBase starts the cron on OnServe and stops it on
+	// OnBootstrapClear, so a job's lifecycle is the app's — no goroutine and
+	// no teardown of the plugin's own.
+	//
+	// The id is the plugin's FLATTENED id plus the task's own
+	// (`fof-sitemap:rebuild`), so the dashboard and the logs name the plugin a
+	// schedule belongs to, and two plugins cannot collide on a bare name.
+	for _, id := range m.plugins.Order() {
+		extenders := m.plugins.PluginExtenders()[id]
+		if extenders == nil {
+			continue
+		}
+		for _, task := range extenders.CronTasks() {
+			if task.Run == nil || task.Schedule == "" {
+				continue
+			}
+
+			task := task
+			jobID := repository.ExtensionID(id) + ":" + task.ID
+
+			// The scheduler fires a due job with `routine.FireAndForget`, which
+			// nobody joins — so a tick that lands while the app is being torn
+			// down panics on a closed database, and an uncaught panic there
+			// takes the host process with it. Recovering HERE means a plugin
+			// author does not have to remember (the device-authorization sweep
+			// wraps its own body for the same reason).
+			run := func() {
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						m.logger.Warn("a plugin's cron task panicked; the app is probably shutting down",
+							slog.String("plugin", id),
+							slog.String("task", task.ID),
+							slog.Any("panic", recovered),
+						)
+					}
+				}()
+
+				task.Run(context.Background(), m.app)
+			}
+
+			err := m.app.Cron().Add(jobID, task.Schedule, run)
+			if err != nil {
+				return errors.Wrapf(err, "the plugin %s declares the cron task %q", id, task.ID)
+			}
+		}
+	}
+
+	return nil
 }
 
 // mountPluginRoute mounts one plugin route.

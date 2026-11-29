@@ -22,6 +22,7 @@ method corresponds to one extender area.
 | `AddPermission` | Permissions | Register a permission handler. |
 | `AddAsset` | Frontend assets | Declare the plugin's JS/CSS bundles. |
 | `AddSettings` | Settings | Declare the admin settings the plugin reads. |
+| `AddCron` | Scheduling | Declare a recurring task the module installs on the app's cron. |
 
 The container and the event bus are fields on the extender, so a plugin
 binds services and subscribes to events through the same object.
@@ -47,6 +48,33 @@ A setting the server does not read must NOT be declared. The
 `TestForum_ThePluginSettingsAreTheOnesTheServerReads` and
 `TestForum_TheAdminBundlesCarryNoDeadSettings` tests pin both
 directions. See [the deviations](deviations.md#10a-the-plugin-settings-are-upstreams-keys-but-only-the-ones-the-server-reads).
+
+### `AddCron` and background work
+
+A plugin cannot register a cron job itself: `Boot` is handed extenders,
+not the app, and the app is what owns the scheduler. So a plugin
+DECLARES a `plugin.CronTask` — an id, a five-field cron expression and a
+`Run(ctx, app)` function — and the module installs it on `app.Cron()`
+while it mounts, under the plugin's flattened id (`fof-sitemap:rebuild`).
+
+PocketBase starts the cron on `OnServe` and stops it on
+`OnBootstrapClear`, so a job's lifecycle is the app's: no goroutine of the
+plugin's own, and no teardown to get wrong (the same reasoning as the
+rest of the port's background work — see AGENTS.md's teardown notes).
+
+A declared expression the scheduler cannot parse fails the MOUNT, which
+fails the boot with an error naming the plugin. A schedule is code, so
+that is a bug to fix rather than a condition to survive.
+
+Two rules keep a job cheap: it must be **idempotent** (the cron fires
+whatever the instance is doing) and it must do **nothing when there is
+nothing to do** — the sitemap's job, for instance, reads its settings and
+compares a timestamp before it considers building anything.
+
+For durable work with retries rather than a schedule, the port has the
+background queue (`pb/jobs`, Backlite) — a cron job is the right home for
+"do this every N minutes", and the queue for "deliver this thing until it
+succeeds".
 
 ## The container
 

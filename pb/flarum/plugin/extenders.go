@@ -119,6 +119,42 @@ type NotificationType struct {
 	Channels []string
 }
 
+// CronTask is a recurring unit of plugin work.
+//
+// A plugin cannot register one itself: `Boot` receives extenders, not the app,
+// and the app is what owns the cron. So the plugin DECLARES the schedule and the
+// module installs it on `app.Cron()` while it mounts — the same division the rest
+// of this file uses (the plugin declares, the module wires).
+//
+// PocketBase's cron starts on `OnServe` and stops on `OnBootstrapClear`
+// (`core/base.go`), which is why a job lives there rather than in a goroutine of
+// the plugin's own: the lifecycle is already correct, including in a test that
+// tears the app down mid-run.
+//
+// The work must be IDEMPOTENT and cheap when there is nothing to do: the cron
+// fires on its schedule whatever the instance is doing, and a job that walks the
+// database on every tick is a job that costs a large forum real work for nothing.
+//
+// A PANIC IS RECOVERED BY THE MODULE, not by the task: the scheduler runs a due
+// job in a goroutine nobody joins (`routine.FireAndForget`), so a tick that
+// lands while the app is shutting down panics on a closed database — and an
+// uncaught panic there takes the host process down.
+type CronTask struct {
+	// ID identifies the job within the plugin. It must be stable: PocketBase
+	// keys its jobs by id, and the module prefixes this one with the
+	// plugin's flattened id (`fof-sitemap:rebuild`), so the dashboard and the
+	// logs name the plugin a schedule belongs to.
+	ID string
+	// Schedule is a standard five-field cron expression
+	// (`"*/10 * * * *"`), the format `app.Cron().Add` parses. A malformed
+	// expression fails the MOUNT, which fails the boot with an error naming
+	// the plugin — a bad schedule is a programming error, not a runtime one.
+	Schedule string
+	// Run is the work. It receives the app, so a task reads the collections and
+	// settings it needs the same way a handler does.
+	Run func(ctx context.Context, app core.App)
+}
+
 // AttributeContributor contributes an attribute to a JSON:API resource.
 //
 // This is how a plugin exposes a field on a core resource without the
@@ -434,6 +470,9 @@ type Extenders struct {
 	locales []LocaleBundle
 	// notificationTypes collects the notification kinds the plugins send.
 	notificationTypes []NotificationType
+	// crons collects the recurring tasks the module installs on the app's
+	// cron while it mounts.
+	crons []CronTask
 }
 
 // NameResolver resolves logical model names to physical collection names.
@@ -581,6 +620,14 @@ func (e *Extenders) AddNotificationType(notificationType NotificationType) {
 	e.notificationTypes = append(e.notificationTypes, notificationType)
 }
 
+// AddCron declares a recurring task.
+//
+// The module installs it on `app.Cron()` when it mounts, because the app is what
+// owns the cron and a plugin never sees it.
+func (e *Extenders) AddCron(task CronTask) {
+	e.crons = append(e.crons, task)
+}
+
 // Routes returns the declared routes.
 func (e *Extenders) Routes() []RouteDef { return e.routes }
 
@@ -617,6 +664,9 @@ func (e *Extenders) Locales() []LocaleBundle { return e.locales }
 
 // NotificationTypes returns the declared notification kinds.
 func (e *Extenders) NotificationTypes() []NotificationType { return e.notificationTypes }
+
+// CronTasks returns the declared recurring tasks.
+func (e *Extenders) CronTasks() []CronTask { return e.crons }
 
 // Migrate runs a plugin's migrations.
 //

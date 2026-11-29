@@ -162,7 +162,9 @@ func Register(app core.App, opts Options) error {
 		if err := module.boot(context.Background()); err != nil {
 			return err
 		}
-		module.mount(e.Router)
+		if err := module.mount(e.Router); err != nil {
+			return err
+		}
 		module.realtime.start()
 
 		// The teardown is bound here rather than in Register: it needs the

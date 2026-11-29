@@ -54,7 +54,7 @@ func newTestForumModule(t *testing.T) (core.App, http.Handler, *Module) {
 	require.NoError(t, module.boot(context.Background()), "the plugins should load")
 
 	r := newTestRouter(t, app)
-	module.mount(r)
+	require.NoError(t, module.mount(r), "the module should mount")
 	mux, err := r.BuildMux()
 	require.NoError(t, err, "BuildMux should succeed")
 
