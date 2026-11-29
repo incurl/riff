@@ -256,9 +256,14 @@ func (h *realtimeHub) handler(e *core.RequestEvent) error {
 //
 // Every publication is kept in a 25-entry, one-minute history stream: a client
 // that loses its connection for a moment resubscribes with the position it
-// reached and Centrifuge replays what it missed. A longer outage is not
-// recovered from history — the client revalidates the page instead, which is
-// the correct answer for a gap that may be minutes wide.
+// reached and Centrifuge replays what it missed.
+//
+// A gap LONGER than that window is not replayed, and the node answers the
+// resubscribe with `unrecoverable position` rather than silently pretending the
+// client is up to date. The pages are written to tolerate a missed event — every
+// handler revalidates instead of patching state, so the page heals on its next
+// event or navigation — but the browser client does not yet turn that refusal
+// into a revalidation of its own (see realtime.md, "Known gaps").
 func (h *realtimeHub) publish(channel, eventType string, data any) {
 	payload, err := json.Marshal(realtimeEvent{Type: eventType, Data: data})
 	if err != nil {

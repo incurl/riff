@@ -338,6 +338,13 @@ export default class RealtimeClient {
         // A refused subscription (a private channel, a signed-out reader) is
         // not retried here: the page's next mount asks again, and the answer
         // may legitimately change once the reader signs in.
+        //
+        // `unrecoverable position` arrives the same way, when the reconnect
+        // comes back after the channel's one-minute history window. The page
+        // keeps its (now stale) epoch/offset and stops receiving events until
+        // it unmounts — a documented gap, see pb/flarum/realtime.md under
+        // "Known gaps": clearing `epoch`/`offset` here would at least let
+        // the next connect resubscribe from scratch.
         state.live = false;
       });
   }

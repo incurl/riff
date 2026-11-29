@@ -13,6 +13,11 @@ reused Flarum Mithril frontend.
   and the coexistence rules.
 - [Shared users boundary](shared-users.md) — how the forum reuses the
   host's PocketBase `users` collection without owning it.
+- **The realtime feed** — the WebSocket transport, the credentials a
+  handshake accepts, the channel and event contracts, the browser client and
+  the failure modes — is documented beside its code, in
+  [`pb/flarum/realtime.md`](../../../pb/flarum/realtime.md). It is a living
+  reference (it records the known gaps too), which is why it is not here.
 - [Extension points](extension-points.md) — the extender vocabulary a
   plugin uses, and the event bus.
 - [Plugin authoring](plugin-authoring.md) — how to write a plugin, with

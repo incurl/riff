@@ -4,9 +4,11 @@ The forum is a Flarum-compatible forum module for the riff host
 application: a Go backend on PocketBase that speaks Flarum's JSON:API
 contract, plus the reused Flarum frontend.
 
-- The design documents are in [`docs/design/flarum/`](../docs/design/flarum/).
-- The Go module is in [`pb/flarum/`](flarum/) — the vendored
+- The design documents are in [`docs/design/flarum/`](../../docs/design/flarum/).
+- The Go module is in [`pb/flarum/`](./) — the vendored
   frontend is in `pb/flarum/frontend/packages/`.
+- The realtime feed (the WebSocket, its channels and its events) has its own
+  reference: [`realtime.md`](realtime.md).
 
 ## Layout
 
