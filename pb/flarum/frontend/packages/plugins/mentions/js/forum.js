@@ -24,6 +24,7 @@
 // requests happen later, on a click — long after the app is booted.
 import app from 'flarum/forum/app';
 import Extend from 'flarum/common/extenders';
+import { extend as extendMethod } from 'flarum/common/extend';
 import Notification from 'flarum/forum/components/Notification';
 import NotificationModel from 'flarum/common/models/Notification';
 import Post from 'flarum/common/models/Post';
@@ -86,4 +87,33 @@ export const extend = [
   // `UserMentionedBlueprint::getType()`), and the serializer publishes
   // it as `contentType`.
   new Extend.Notification().add('userMentioned', UserMentionedNotification),
+
+  {
+    extend() {
+      // The row on the settings page's notification grid.
+      //
+      // Without it a mention arrives and the reader has no control over it —
+      // and no way to learn it exists. The key the grid writes is
+      // `notify_userMentioned_alert`, which the server publishes in the
+      // user's `preferences` and honours when it writes the notification, so
+      // the checkbox and the write path agree.
+      //
+      // The component is named by PATH, not imported: `NotificationGrid`
+      // lives in a lazy chunk, so a static import would resolve to
+      // `undefined` at bundle-evaluation time and the `extend` call would
+      // throw. Naming the path defers the registration through
+      // `flarum.reg.onLoad` until the chunk lands — which is what upstream's
+      // own `extend('flarum/forum/components/NotificationGrid', ...)` does.
+      //
+      // The label is untranslated English: this port ships no locale bundle
+      // for the extension, and a missing key renders literally.
+      extendMethod('flarum/forum/components/NotificationGrid', 'notificationTypes', function (items) {
+        items.add('userMentioned', {
+          name: 'userMentioned',
+          icon: 'fas fa-at',
+          label: 'Notify me when someone mentions me',
+        });
+      });
+    },
+  },
 ];

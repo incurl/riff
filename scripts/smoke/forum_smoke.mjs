@@ -471,6 +471,66 @@ const flows = [
     },
   },
   {
+    // The notification grid's checkboxes must be ENABLED, and a change must
+    // persist.
+    //
+    // The grid renders one row per notification KIND and one column per
+    // CHANNEL (the web alert and the email), and a cell is DISABLED unless the
+    // reader's `preferences` map names the key `notify_{kind}_{channel}`.
+    //
+    // The server publishes a preference for every DECLARED kind, and the
+    // vendored grid renders the core's `discussionRenamed` row unconditionally
+    // (upstream's core grid hardcodes it, because upstream's core sends that
+    // notification). So the two halves have to agree — and when they did not,
+    // the row rendered as a pair of DEAD controls: the reader could not turn
+    // the notification on, and the page looked broken.
+    name: 'member: the notification grid is enabled and a change persists',
+    as: 'member',
+    async run({ page }) {
+      await page.goto(`${baseUrl}/forum/settings`, { waitUntil: 'networkidle' });
+
+      // The grid.
+      const grid = page.locator('.NotificationGrid');
+      await grid.waitFor({ timeout: TIMEOUT });
+
+      // Every checkbox must be enabled. A disabled one is a control that
+      // changes nothing, and it is silent — the page looks like a form.
+      const disabled = await grid.locator('input[type=checkbox][disabled]').count();
+      if (disabled > 0) {
+        const kinds = await grid.locator('tbody tr').allInnerTexts();
+        throw new Error(`the notification grid has ${disabled} disabled checkbox(es): ${JSON.stringify(kinds)}`);
+      }
+
+      // There is at least one checkbox, or the grid rendered nothing.
+      const total = await grid.locator('input[type=checkbox]').count();
+      if (total === 0) {
+        throw new Error('the notification grid rendered no checkboxes');
+      }
+
+      // Turn one OFF and reload: the change must have persisted.
+      const first = grid.locator('input[type=checkbox]').first();
+      const wasChecked = await first.isChecked();
+
+      await first.click();
+      // The save is a PATCH to the user resource; the spinner clears when it
+      // lands.
+      await page.waitForTimeout(500);
+
+      await page.reload({ waitUntil: 'networkidle' });
+      const reloaded = page.locator('.NotificationGrid input[type=checkbox]').first();
+      await reloaded.waitFor({ timeout: TIMEOUT });
+
+      const nowChecked = await reloaded.isChecked();
+      if (nowChecked === wasChecked) {
+        throw new Error(`the notification preference did not persist (checked=${wasChecked}, after reload=${nowChecked})`);
+      }
+
+      // Put it back, so a rerun is clean.
+      await reloaded.click();
+      await page.waitForTimeout(500);
+    },
+  },
+  {
     name: 'wiki: a renamed site reaches the served shell',
     async run({ auth }) {
       const before = await api('/wiki/api/branding');

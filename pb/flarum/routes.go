@@ -1226,7 +1226,25 @@ func (m *Module) PluginSettingSchemas() []plugin.SettingsSchema {
 // which is what the settings page renders a checkbox for — so a kind nobody
 // declares is a kind a reader cannot switch off.
 func (m *Module) NotificationTypes() []plugin.NotificationType {
-	var types []plugin.NotificationType
+	types := []plugin.NotificationType{}
+
+	// The CORE's own kind, declared here because there is no core PLUGIN to
+	// declare it.
+	//
+	// Upstream's core sends a `discussionRenamed` notification when a
+	// discussion's title changes — and upstream's core grid renders that
+	// row, hardcoded, because upstream's core owns the kind.
+	//
+	// The row is in the vendored grid, so the kind has to be declared: the
+	// settings page renders a checkbox per (kind, channel) pair and
+	// DISABLES the ones the reader has no preference for. A kind nobody
+	// declares has no preference, so the row renders as a pair of dead
+	// controls — the reader cannot turn the notification on, and the page
+	// looks broken.
+	types = append(types, plugin.NotificationType{
+		Type:     domain.NotificationTypeDiscussionRenamed,
+		Channels: []string{"alert", "email"},
+	})
 
 	for _, extenders := range m.plugins.PluginExtenders() {
 		types = append(types, extenders.NotificationTypes()...)

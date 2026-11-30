@@ -201,6 +201,19 @@ func (r *Repository) CreateNotification(notification *domain.Notification) error
 		return nil
 	}
 
+	return r.writeNotificationRow(r.app, notification)
+}
+
+// writeNotificationRow inserts the notification row.
+//
+// It takes the app so a caller can write the row inside ITS OWN transaction:
+// the rename writes its notification in the same transaction as the rename, so
+// a failed notification does not leave a rename nobody was told about.
+//
+// It is NOT `CreateNotification`: that one is the public entry point, and it
+// asks the reader's preference first. This one writes the row, because the
+// caller has already asked.
+func (r *Repository) writeNotificationRow(app core.App, notification *domain.Notification) error {
 	collection, err := r.collection("notifications")
 	if err != nil {
 		return err
@@ -219,7 +232,7 @@ func (r *Repository) CreateNotification(notification *domain.Notification) error
 	if notification.FromUserID != "" {
 		record.Set("from_user", notification.FromUserID)
 	}
-	return r.app.Save(record)
+	return app.Save(record)
 }
 
 // errNotOwned reports an attempt to touch another account's row.

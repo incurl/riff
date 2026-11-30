@@ -5,6 +5,67 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE NOTIFICATION GRID'S CHECKBOXES COULD NOT BE ENABLED (2026-11-30)
+
+The settings page's notification grid renders one row per notification KIND
+and one column per CHANNEL (the web alert and the email), and every cell is a
+checkbox. The cell is DISABLED unless the reader's `preferences` map names the
+key `notify_{kind}_{channel}` — upstream's rule, and the reason a kind nobody
+declared has no preference and so nothing to toggle.
+
+**THE CORE'S `discussionRenamed` ROW RENDERED AS TWO DEAD CONTROLS.** The
+vendored grid is upstream's, and upstream's core grid HARDCODES that row —
+because upstream's core SENDS a `discussionRenamed` notification (the core
+registers `discussionRenamed` in `app.notificationComponents`, and a row in the
+grid is a kind the core owns).
+
+This port did NOT send that notification: a rename was recorded as an EVENT
+POST (upstream's `discussionRenamed` *post*), and the reader was told
+nothing. So the server published no preference for the kind, the grid's two
+keys (`notify_discussionRenamed_alert` and `_email`) were absent from the
+map, and both cells rendered `disabled` — a control the reader cannot
+operate, which looks like a broken page rather than a missing kind.
+
+The server now DECLARES the kind (the module, which owns the core's kinds,
+publishes it) and SENDS it: a rename notifies the discussion's AUTHOR, in
+the same transaction as the rename, and the editor is not notified of their
+own rename.
+
+**THE MENTIONS KIND WAS DECLARED BY NOBODY.** The mentions plugin wrote the
+`userMentioned` notification but declared no type, so the server published no
+preference for it and the grid had no row for it: a reader was mentioned and
+had no control over it, which is the exact thing the declaration exists to
+prevent. It now declares the kind (both channels) and the plugin's bundle
+adds the grid row.
+
+**THE `forum_notifications` TYPE SELECT WAS STALE.** It listed
+`mentionedInPost` — a kind nothing writes — and did not list
+`userMentioned` or `discussionRenamed`. The field is NOT `Required`, so
+PocketBase does not enforce the list on write, and the rows were written
+anyway: the mismatch was invisible. The list is still the contract an
+operator reads, so a migration brings the core's own kind in line (a
+plugin's kind is the plugin's business, and the mentions plugin widens the
+list itself).
+
+**THE GRID ROWS ARE A TWO-HALF CONTRACT, AND THE HALVES ARE IN TWO PLACES.**
+The row is in the FRONTEND (the grid, or a plugin's extension of it) and the
+preference is in the BACKEND (the declared kind). The two halves agree by
+NAME — `notify_{kind}_{channel}` — and nothing checks that they do. So the
+fix is pinned on both sides: a Go test asserts every key the grid asks for is
+published (and that the reader's map carries it), and a frontend test asserts
+the rows exist.
+
+**AND THE BROWSER IS THE ONLY PLACE THE SYMPTOM IS VISIBLE.** The Go test
+saw the missing key; the BROWSER saw the disabled control. The forum smoke
+now drives the settings page and asserts that no checkbox is disabled and
+that a change persists across a reload — because a Go test cannot tell that
+a checkbox is dead, only that a key is absent.
+
+The flow is mutation-checked: with the core's kind declaration removed, the
+smoke reports "the notification grid has 2 disabled checkbox(es)" — the
+`discussionRenamed` row's Web and Email, with the mentions and likes rows
+enabled. That is the exact symptom.
+
 ## THE FORUM'S INBOX NEVER LIVED, AND THE HOOK WAS BOUND TO A COLLECTION NOBODY WRITES TO (2026-11-30)
 
 Comparing the forum's realtime against upstream's `flarum/realtime` found two

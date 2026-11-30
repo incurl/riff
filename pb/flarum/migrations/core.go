@@ -4,6 +4,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/incurl/riff/pb/flarum/domain"
 	"github.com/incurl/riff/pb/flarum/repository"
 )
 
@@ -29,6 +30,7 @@ func Core(app core.App, _ *repository.Registry) error {
 		createPluginState,
 		createPluginMigrations,
 		createNotifications,
+		addNotificationKinds,
 		createActivityLog,
 	}
 
@@ -697,6 +699,64 @@ func createNotifications(app core.App) error {
 	collection.AddIndex("idx_forum_notifications_user_read", false, "user, read_at", "")
 
 	return saveIfMissing(app, collection)
+}
+
+// addNotificationKinds adds the notification kinds the forum sends to the
+// `forum_notifications` type select.
+//
+// THE SELECT LIST DID NOT NAME THE CORE'S OWN KIND. It listed
+// `mentionedInPost` — a kind nothing writes — and did not list
+// `discussionRenamed`, which the core sends. A kind that is missing from the
+// list is a kind the schema does not describe, and the select is what an
+// operator reads to learn what the forum can send.
+//
+// The field is NOT `Required`, so PocketBase does not enforce the list on
+// write — the rows were written anyway, which is why the mismatch stayed
+// invisible. The list is still the contract, so it is brought in line here.
+//
+// The PLUGIN-owned kinds are NOT this step's business: a plugin widens the
+// list itself (the mentions plugin's `allowNotificationKind` step does it),
+// because a plugin's kind is a plugin's business.
+//
+// The step is IDEMPOTENT: a kind already in the list is left alone, so
+// re-running it (or running it against a fresh install) changes nothing.
+func addNotificationKinds(app core.App) error {
+	collection, err := app.FindCollectionByNameOrId("forum_notifications")
+	if err != nil {
+		// The collection does not exist yet: `createNotifications` owns
+		// it, and it lists the values from the start.
+		return nil //nolint:nilerr // a missing collection means nothing to alter
+	}
+
+	field := collection.Fields.GetByName("type")
+	if field == nil {
+		return nil
+	}
+
+	selectField, ok := field.(*core.SelectField)
+	if !ok {
+		return nil
+	}
+
+	present := map[string]bool{}
+	for _, value := range selectField.Values {
+		present[value] = true
+	}
+
+	changed := false
+	for _, kind := range []string{domain.NotificationTypeDiscussionRenamed} {
+		if present[kind] {
+			continue
+		}
+		selectField.Values = append(selectField.Values, kind)
+		changed = true
+	}
+
+	if !changed {
+		return nil
+	}
+
+	return app.Save(collection)
 }
 
 // createActivityLog creates the audit trail.

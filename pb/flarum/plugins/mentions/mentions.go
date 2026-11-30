@@ -108,6 +108,22 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		},
 	})
 
+	// The notification kind, DECLARED.
+	//
+	// A kind nobody declares is a kind a reader cannot switch off: the
+	// settings page's grid renders a checkbox per (kind, channel) pair,
+	// and the server publishes a preference for every DECLARED kind. So an
+	// undeclared kind has no preference, no checkbox, and no way to turn
+	// the notification off — a message the reader cannot refuse.
+	//
+	// Both channels: the alert is the bell, and the forum's mail is wired
+	// (PocketBase's mailer), so a mention can reach the reader by mail and
+	// the reader can refuse that too.
+	ext.AddNotificationType(plugin.NotificationType{
+		Type:     NotificationType,
+		Channels: []string{"alert", "email"},
+	})
+
 	// --- layer 2: the API ----------------------------------------------
 	// `mentionedByCount` and `mentionedBy` are upstream's
 	// `PostResourceFields` contributions: the count says how many posts

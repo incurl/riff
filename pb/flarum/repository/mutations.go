@@ -174,8 +174,61 @@ func (r *Repository) UpdateDiscussionTitle(id, title, editorID string) error {
 			return err
 		}
 
-		return createRenamedEventPost(txApp, id, editorID, oldTitle, title)
+		if err := createRenamedEventPost(txApp, id, editorID, oldTitle, title); err != nil {
+			return err
+		}
+
+		return r.notifyRenamed(txApp, record, editorID, oldTitle, title)
 	})
+}
+
+// notifyRenamed tells the discussion's author that their discussion was
+// renamed.
+//
+// Upstream sends a `discussionRenamed` NOTIFICATION for this, and its core
+// grid renders that row — so the reader has a control for it, and the
+// server publishes the preference the control writes.
+//
+// This port recorded the rename as an EVENT POST only, so the notification
+// never existed: the settings page rendered the row (the grid is upstream's,
+// and the row is hardcoded in it) with a DEAD control, because the server
+// published no preference for the kind.
+//
+// The recipient is the discussion's AUTHOR — a rename is a change to their
+// discussion. The editor is NOT notified: upstream's
+// `DiscussionRenamedBlueprint` sends to the author, and the editor did the
+// renaming.
+//
+// The notification is written in the SAME transaction as the rename, so a
+// failed notification does not leave a rename nobody was told about.
+func (r *Repository) notifyRenamed(app core.App, discussion *core.Record, editorID, oldTitle, newTitle string) error {
+	authorID := discussion.GetString("user")
+	if authorID == "" {
+		return nil
+	}
+
+	// The editor renamed their own discussion: there is nothing to tell
+	// them.
+	if editorID != "" && editorID == authorID {
+		return nil
+	}
+
+	notification := &domain.Notification{
+		UserID:       authorID,
+		Type:         domain.NotificationTypeDiscussionRenamed,
+		DiscussionID: discussion.Id,
+		FromUserID:   editorID,
+		Subject:      newTitle,
+		Excerpt:      oldTitle,
+	}
+
+	// The preference is honoured: a reader who turned the alert off does
+	// not get the row.
+	if !r.NotificationEnabled(authorID, notification.Type) {
+		return nil
+	}
+
+	return r.writeNotificationRow(app, notification)
 }
 
 // createRenamedEventPost writes the `discussionRenamed` event post.

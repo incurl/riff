@@ -193,6 +193,17 @@ type Post struct {
 	Type string
 }
 
+// NotificationTypeDiscussionRenamed is the kind of notification a renamed
+// discussion produces.
+//
+// It is the core's own kind, so it lives in the domain: the repository writes
+// it and the module publishes the preference the settings page's grid writes.
+//
+// Upstream's core sends this notification, and upstream's core grid renders
+// the row — so a port that records the rename as an EVENT POST only must
+// still declare the kind, or the row renders as a pair of dead controls.
+const NotificationTypeDiscussionRenamed = "discussionRenamed"
+
 // Notification is an in-app notification.
 type Notification struct {
 	// ID is the notification's id.
