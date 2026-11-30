@@ -359,6 +359,20 @@ func (m *Module) pluginCan(ctx context.Context, actorID string) func(action, sub
 	}
 }
 
+// pluginCanEditPost returns the OWNERSHIP-aware "may edit this post"
+// question, bound to the calling actor.
+//
+// It is separate from [Module.pluginCan] because the two are different
+// questions: `PermissionEditPost` is the moderator grant, and the author's
+// right to edit their own post comes from the ownership rule. A plugin flag
+// that means "may change this post" has to ask the second one.
+func (m *Module) pluginCanEditPost(ctx context.Context, actorID string) func(postID string) bool {
+	return func(postID string) bool {
+		allowed, err := m.api.CanEditPostForActor(ctx, actorID, postID)
+		return err == nil && allowed
+	}
+}
+
 // pluginCanScoped is the scoped form of [Module.pluginCan]: the
 // subject's own rules answer the question, and the global grant is not
 // consulted.
@@ -446,12 +460,13 @@ func (m *Module) boot(ctx context.Context) error {
 
 			value := func(ctx context.Context, req api.AttributeRequest) (any, error) {
 				return attribute.Value(ctx, &plugin.AttributeRequest{
-					App:      m.app,
-					ActorID:  req.ActorID,
-					RecordID: req.RecordID,
-					Type:     req.Type,
-					IsAdmin:  req.IsAdmin,
-					Can:      m.pluginCan(ctx, req.ActorID),
+					App:         m.app,
+					ActorID:     req.ActorID,
+					RecordID:    req.RecordID,
+					Type:        req.Type,
+					IsAdmin:     req.IsAdmin,
+					Can:         m.pluginCan(ctx, req.ActorID),
+					CanEditPost: m.pluginCanEditPost(ctx, req.ActorID),
 				})
 			}
 
@@ -462,11 +477,12 @@ func (m *Module) boot(ctx context.Context) error {
 
 			m.api.AddVisibleAttribute(attribute.Resource, attribute.Name, func(req api.AttributeRequest) bool {
 				return attribute.Visible(&plugin.AttributeRequest{
-					App:      m.app,
-					ActorID:  req.ActorID,
-					RecordID: req.RecordID,
-					Type:     req.Type,
-					IsAdmin:  req.IsAdmin,
+					App:         m.app,
+					ActorID:     req.ActorID,
+					RecordID:    req.RecordID,
+					Type:        req.Type,
+					IsAdmin:     req.IsAdmin,
+					CanEditPost: m.pluginCanEditPost(ctx, req.ActorID),
 					// A `Visible` predicate may ask a permission — it is
 					// upstream's `->visible(fn ($post, $context) =>
 					// $context->getActor()->can('canSeeVotes', $post))`.

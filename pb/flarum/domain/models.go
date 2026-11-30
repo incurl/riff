@@ -384,6 +384,17 @@ const (
 	// under that name, and its `LeaderboardResource` denies the request
 	// when the actor cannot.
 	PermissionViewRankingPage = "viewRankingPage"
+	// PermissionStartPoll allows STARTING a poll.
+	//
+	// It is upstream's `polls.start`, read by
+	// `fof/polls`'s `Access\PostPolicy::startPoll()` — which allows
+	// the act when the caller may start polls in the discussion AND
+	// either is creating the post or may edit it.
+	//
+	// Without this power there is no way to grant poll creation: the
+	// create route would have to accept every signed-in caller, and the
+	// `canStartPoll` flag the UI branches on could not be computed.
+	PermissionStartPoll = "startPoll"
 	// PermissionVotePoll allows voting in a poll.
 	//
 	// It is upstream's `polls.vote`, which `fof/polls` registers and its

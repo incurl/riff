@@ -266,6 +266,12 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Forum:    "plugins/likes/forum.js",
 		Admin:    "plugins/likes/admin.js",
 		CSS:      "plugins/likes/style.css",
+		// The extension's OWN catalogue.
+		//
+		// The shell loads the core catalogue plus the ACTIVE locale's, and
+		// neither carries an extension's namespace — so without this the
+		// bundle's `trans()` calls render their raw keys.
+		Locale: "plugins/likes/forum-en.js",
 	})
 
 	return nil

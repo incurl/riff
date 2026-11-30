@@ -66,3 +66,27 @@
   display: flex;
   gap: 0.35rem;
 }
+
+/*
+ * The poll editor's option rows.
+ *
+ * Each row is an input and, until the poll is down to the minimum of
+ * two answers, a remove button. They are laid out as one line so the
+ * list reads as a list rather than as a stack of stray boxes.
+ */
+.CreatePollModal-answer {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.CreatePollModal-answer .FormControl {
+  flex: 1;
+}
+
+/* The poll badge on the index page. */
+.Badge--poll {
+  background: var(--control-color, #4c6ef5);
+  color: #fff;
+}

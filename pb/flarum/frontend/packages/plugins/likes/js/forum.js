@@ -49,7 +49,9 @@ class PostLikedNotification extends Notification {
   content() {
     const user = this.attrs.notification.fromUser();
 
-    return user ? `${user.displayName()} liked your post.` : 'Someone liked your post.';
+    if (!user) return null;
+
+    return app.translator.trans('flarum-likes.forum.notifications.post_liked_text', { username: user.displayName() });
   }
 
   excerpt() {
@@ -114,8 +116,8 @@ function likeButton(post) {
       onclick={() => toggleLike(post)}
       disabled={!canLike || busy}
       aria-pressed={liked ? 'true' : 'false'}
-      aria-label={liked ? 'Unlike' : 'Like'}
-      title={liked ? 'Unlike' : 'Like'}
+      aria-label={app.translator.trans(liked ? 'flarum-likes.forum.post.unlike_link' : 'flarum-likes.forum.post.like_link')}
+      title={app.translator.trans(liked ? 'flarum-likes.forum.post.unlike_link' : 'flarum-likes.forum.post.like_link')}
     >
       <Icon icon={liked ? 'fas fa-thumbs-up' : 'far fa-thumbs-up'} />
       {count > 0 ? <span className="Post-like-count">{count}</span> : null}
@@ -189,13 +191,16 @@ export const extend = [
       // `flarum.reg.onLoad` until the chunk lands — which is what upstream's
       // own `extend('flarum/forum/components/NotificationGrid', ...)` does.
       //
-      // The label is untranslated English: this port ships no locale bundle
-      // for the extension, and a missing key renders literally.
+      // The label is upstream's key, resolved against THIS extension's
+      // catalogue (`plugins/likes/forum-en.js`), which the shell loads before
+      // the bundle that renders it. It used to be a plain English string,
+      // because the extension shipped no catalogue — so the row stayed
+      // English in a forum a language pack had translated.
       extendMethod('flarum/forum/components/NotificationGrid', 'notificationTypes', function (items) {
         items.add('postLiked', {
           name: 'postLiked',
           icon: 'far fa-thumbs-up',
-          label: 'Notify me when someone likes my post',
+          label: app.translator.trans('flarum-likes.forum.settings.notify_post_liked_label'),
         });
       });
     },

@@ -162,6 +162,58 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		},
 	})
 
+	// Whether the CALLER may add a poll to this post.
+	//
+	// It is upstream's `PostPolicy::startPoll()`: the caller must be able
+	// to start polls in the discussion AND be able to edit the post — so a
+	// member may add a poll to their own post, and nothing else. The two
+	// questions are asked of the forum's own permission service, which is
+	// the same service the create route asks, so the flag the UI renders
+	// and the write path cannot disagree.
+	//
+	// Without this attribute the create control has no gate: it would be
+	// drawn on every post and refused on submit.
+	ext.AddAttribute(plugin.AttributeContributor{
+		Resource: api.TypePost,
+		Name:     "canStartPoll",
+		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
+			if req.Can == nil {
+				return false, nil
+			}
+
+			discussionID, err := p.discussionOfPost(req.App, req.RecordID)
+			if err != nil || discussionID == "" {
+				return false, nil //nolint:nilerr // a post with no discussion has no poll
+			}
+
+			if !req.Can(domain.PermissionStartPoll, api.TypeDiscussion, discussionID) {
+				return false, nil
+			}
+
+			// **MAY EDIT THE POST** is the ownership-aware question, NOT the
+			// `PermissionEditPost` row: that row is the MODERATOR grant, so
+			// asking it would refuse the author. `req.CanEditPost` is the
+			// forum's own rule — the same one the edit endpoint applies.
+			if req.CanEditPost == nil {
+				return false, nil
+			}
+
+			return req.CanEditPost(req.RecordID), nil
+		},
+	})
+
+	// Whether the DISCUSSION carries a poll, for the index page's badge.
+	//
+	// It is upstream's `Discussion::hasPoll()`. The badge is what tells a
+	// reader there is a poll inside before they open the discussion.
+	ext.AddAttribute(plugin.AttributeContributor{
+		Resource: api.TypeDiscussion,
+		Name:     "hasPoll",
+		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
+			return p.discussionHasPoll(req.App, req.RecordID)
+		},
+	})
+
 	// The post's poll arrives WITH its options and with the reader's own
 	// votes. Upstream declares it on the post's endpoint:
 	//
@@ -290,7 +342,22 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Handler: p.listPollsHandler,
 	})
 
+	// Creating a poll. Upstream serves it as the `polls` RESOURCE endpoint
+	// (`POST /api/polls`) with the post in `data.relationships.post`, which
+	// is what the frontend's post control posts to.
+	ext.AddRoute(plugin.RouteDef{
+		Method:  "POST",
+		Path:    "/api/polls",
+		Handler: p.createPollHandler,
+	})
+
 	// --- the permissions -------------------------------------------------
+	ext.AddPermission(plugin.PermissionHandler{
+		Action: domain.PermissionStartPoll,
+		Check: func(_ context.Context, _ *plugin.PermissionRequest) error {
+			return nil
+		},
+	})
 	ext.AddPermission(plugin.PermissionHandler{
 		Action: domain.PermissionVotePoll,
 		Check: func(_ context.Context, _ *plugin.PermissionRequest) error {

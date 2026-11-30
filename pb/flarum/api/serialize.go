@@ -59,10 +59,22 @@ const DefaultForumTitle = "Forum"
 // The frontend's Model.transformDate parses it with new Date(), so the
 // string must be a valid RFC 3339 timestamp. A zero time renders as an
 // empty string, which the frontend reads as "no date".
-func timestamp(t time.Time) string {
+// timestamp renders an instant for the wire, or NULL when there is none.
+//
+// **AN ABSENT DATE IS `null`, NOT `""`.** The frontend transforms the value
+// with `Model.transformDate`, which is `value != null ? new Date(value) :
+// value` — so `""` becomes `new Date("")`, an INVALID DATE OBJECT, which is
+// truthy. Every derived flag on the model then reads backwards: `isHidden()`
+// is `!!hiddenAt`, so EVERY post and discussion reported itself as hidden, the
+// hide control never rendered (the delete/restore branch took over), and every
+// content extension gated on `!post.isHidden()` — the poll, the markdown
+// enhancements — silently drew nothing. `null` short-circuits the transform
+// and the flag is false.
+func timestamp(t time.Time) any {
 	if t.IsZero() {
-		return ""
+		return nil
 	}
+
 	return t.UTC().Format(time.RFC3339)
 }
 
@@ -302,11 +314,31 @@ func discussionResource(discussion *domain.Discussion, canReply, canRename, canH
 //
 // The `contentHtml` attribute is what the frontend renders; `content`
 // carries the Markdown source for the edit form.
+//
+// **`contentType` IS THE POST'S KIND, NOT THE SOURCE'S MEDIA TYPE.** Upstream's
+// `PostSerializer` sets it to `$post->type` (`comment`,
+// `discussionRenamed`, …), and the frontend uses it as a KEY:
+//
+//	app.postComponents[post.contentType()]   // PostType.tsx
+//	post.contentType() === 'comment'         // PostControls, likes, PostPreview
+//
+// This port published the SOURCE FORMAT there (`text/html`), which is what
+// `posts.content_type` holds — so `app.postComponents['text/html']` was
+// undefined and `PostType` rendered NOTHING: the discussion page showed an
+// empty article for every post, with the avatar and the header and no body.
+// It also silently disabled everything gated on the same string — the like
+// button, the poll, the edit/hide/delete controls, the last-post excerpt in
+// the discussion list, and the `discussionRenamed` event post.
+//
+// The source format is still on the wire, under its own name: it is a fact
+// about the stored row, not the post's kind, and the frontend has no reader
+// for it — it exists so a client that wants it does not have to guess.
 func postResource(post *domain.Post, canEdit, canDelete, canHide bool, extra map[string]any) Resource {
 	attributes := map[string]any{
 		"content":      postContent(post),
 		"contentHtml":  post.ContentHTML,
-		"contentType":  post.ContentType,
+		"contentType":  post.Type,
+		"sourceFormat": post.ContentType,
 		"createdAt":    timestamp(post.CreatedAt),
 		"editedAt":     timestamp(post.EditedAt),
 		"hiddenAt":     timestamp(post.HiddenAt),

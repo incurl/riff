@@ -19,8 +19,13 @@ import Extend from 'flarum/common/extenders';
 import { extend as extendMethod } from 'flarum/common/extend';
 import CommentPost from 'flarum/forum/components/CommentPost';
 import Post from 'flarum/common/models/Post';
+import Discussion from 'flarum/common/models/Discussion';
+import PostControls from 'flarum/forum/utils/PostControls';
+import Badge from 'flarum/common/components/Badge';
+import Button from 'flarum/common/components/Button';
 import Icon from 'flarum/common/components/Icon';
 import { Poll, PollOption, PollVote } from './models';
+import CreatePollModal from './components/CreatePollModal';
 
 /** The forum's API root, e.g. `/forum/api`. */
 function apiUrl() {
@@ -100,8 +105,43 @@ function toggleOption(poll, optionId, selected) {
  * The poll under a post.
  *
  * It renders the question, the options and the total.
+ *
+ * **A FUNCTION COMPONENT'S FIRST ARGUMENT IS THE VNODE, NOT ITS ATTRS.**
+ * `m(PostPoll, { poll, post })` calls `PostPoll(vnode)`, and the props live at
+ * `vnode.attrs` — destructuring `{ poll, post }` from the argument yields
+ * `undefined` for both, so the first `poll.hasEnded()` threw, and a throw in a
+ * component takes the WHOLE post down: the discussion page rendered the post's
+ * header and nothing else, with no error a reader could see. A class
+ * component's `this.attrs` is the same trap on the other side.
  */
-function PostPoll({ poll, post }) {
+function PostPoll(vnode) {
+  const { poll, post } = vnode.attrs;
+
+  try {
+    return renderPoll(poll, post);
+  } catch (error) {
+    // **A BROKEN POLL MUST NOT TAKE THE POST DOWN.** A throw inside a component
+    // is not contained by Mithril: the whole subtree fails to render, so the
+    // discussion page showed a post with its header and nothing else — the
+    // body, the like button and the reply controls gone — and the console was
+    // the only place that said why. The poll renders inside this boundary so a
+    // fault here costs the POLL, not the conversation.
+    console.error('the poll could not be rendered', error); // eslint-disable-line no-console
+
+    return (
+      <div className="Post-poll Post-poll--failed">
+        <p className="helpText">{String(error && error.message ? error.message : error)}</p>
+      </div>
+    );
+  }
+}
+
+/**
+ * Render a poll, given the models.
+ *
+ * Split from [PostPoll] so the component can hold a boundary around it.
+ */
+function renderPoll(poll, post) {
   const selected = selectedOptionIds(poll);
   const voted = selected.length > 0;
   const ended = poll.hasEnded();
@@ -228,11 +268,55 @@ export const extend = [
   // object of type `polls` not allowed" for an unregistered type.
   new Extend.Store().add('polls', Poll).add('poll_options', PollOption).add('poll_votes', PollVote),
 
-  // The post carries the polls.
-  new Extend.Model(Post).hasMany('polls'),
+  // The post carries the polls, and says whether the READER may add one.
+  //
+  // `canStartPoll` is upstream's `PostPolicy::startPoll`: may start polls in
+  // the discussion AND may edit the post. Registering it as a model method is
+  // load-bearing — the server sends it as a plain attribute, and
+  // `post.canStartPoll()` is a method call: without the registration the
+  // method is `undefined`, the call throws inside `extend`, and `extend()`
+  // swallows it, so the control never renders at all.
+  new Extend.Model(Post).hasMany('polls').attribute('canStartPoll'),
+
+  // The DISCUSSION says whether any of its posts carries a poll, for the
+  // index page's badge.
+  new Extend.Model(Discussion).attribute('hasPoll'),
 
   {
     extend() {
+      // The poll badge on the index page.
+      //
+      // Upstream's `addDiscussionBadge`: priority 5, so it sorts ahead of the
+      // ordinary badges. It is what tells a reader there is a poll inside
+      // before they open the discussion.
+      extendMethod(Discussion.prototype, 'badges', function (badges) {
+        if (!this.hasPoll || !this.hasPoll()) return;
+
+        badges.add(
+          'poll',
+          <Badge type="poll" icon="fas fa-poll" label={app.translator.trans('fof-polls.forum.tooltip.badge')} />,
+          5
+        );
+      });
+
+      // The create control on a post.
+      //
+      // Upstream's `addPostControls`: a moderation control, gated on
+      // `canStartPoll`. The flag and the endpoint ask the same question, so
+      // the control is offered exactly when the save would be accepted — a
+      // control offered where the server refuses is a dead affordance.
+      extendMethod(PostControls, 'moderationControls', function (items, post) {
+        if (!post || post.isHidden()) return;
+        if (!post.canStartPoll || !post.canStartPoll()) return;
+
+        items.add(
+          'addPoll',
+          <Button icon="fas fa-poll" onclick={() => app.modal.show(CreatePollModal, { post })}>
+            {app.translator.trans('fof-polls.forum.moderation.add')}
+          </Button>
+        );
+      });
+
       extendMethod(CommentPost.prototype, 'content', function (content) {
         const post = this.attrs.post;
 

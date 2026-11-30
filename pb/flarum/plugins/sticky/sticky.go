@@ -139,6 +139,12 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Forum:    "plugins/sticky/forum.js",
 		Admin:    "plugins/sticky/admin.js",
 		CSS:      "plugins/sticky/style.css",
+		// The extension's OWN catalogue.
+		//
+		// The shell loads the core catalogue plus the ACTIVE locale's, and
+		// neither carries an extension's namespace — so without this the
+		// bundle's `trans()` calls render their raw keys.
+		Locale: "plugins/sticky/forum-en.js",
 	})
 
 	return nil

@@ -1,0 +1,25 @@
+# The Lock extension's English catalogue.
+#
+# Upstream's namespace is `flarum-lock:`, and this port keeps it: the
+# bundle's `trans()` calls name the same keys upstream's do, so a reader
+# comparing the two catalogues sees the same thing.
+#
+# **THE CATALOGUE IS LOAD-BEARING, NOT DECORATION.** The shell adds the core
+# catalogue plus the ACTIVE locale's, and neither carries an extension's
+# namespace — so without this file every label in the lock UI was the raw key
+# ("flarum-lock.forum.discussion_controls.lock_button"), including the badge
+# tooltip. The Go side declares `Locale: "plugins/lock/forum-en.js"` and
+# `scripts/build_flarum_spa.sh` compiles this file with the core's shared
+# `locale-compile.cjs`, which is what resolves the `=>` references.
+#
+# Only the keys THIS PORT renders are carried: upstream also has the post
+# stream's "locked the discussion" event posts, the notification, the gambit
+# and the settings-row label, and this port has no surface for them — a key
+# for a surface that does not exist is a key nothing reads.
+flarum-lock:
+  forum:
+    badge:
+      locked_tooltip: Locked
+    discussion_controls:
+      lock_button: Lock
+      unlock_button: Unlock

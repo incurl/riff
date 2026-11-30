@@ -26,6 +26,21 @@ fof-polls:
       title: Voters
     modal:
       no_voters: No Votes
+      add_title: Add a Poll
+      question_placeholder: Question
+      options_label: Answers
+      option_placeholder: Answer
+      add_option_label: Add an Option
+      allow_multiple_votes_label: Allow people to vote for multiple options
+      max_votes_label: Max votes per user
+      max_votes_help: Set to 0 to allow users to vote for all options.
+      public_poll_label: Allow people to see who voted
+      hide_votes_label: Hide votes until poll ends
+      submit: Submit
+      include_question: You must include a question
+      min: You must include a minimum of 2 answers
+    moderation:
+      add: Add Poll
     tooltip:
       badge: Poll
       votes: '{count, plural, one {# vote} other {# votes}}'

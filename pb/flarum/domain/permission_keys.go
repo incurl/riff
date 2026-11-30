@@ -118,6 +118,8 @@ var upstreamPermissionKeys = map[string]string{
 	// `Access\PollPolicy` reads them against a discussion), and it
 	// registers the tag-scoped `discussion.polls.*` pair the tags
 	// extension's permission scoping uses.
+	"polls.start":                               PermissionStartPoll,
+	"discussion.polls.start":                    PermissionStartPoll,
 	"polls.vote":                                PermissionVotePoll,
 	"polls.changeVote":                          PermissionChangePollVote,
 	"polls.seeVoters":                           PermissionSeePollVoters,

@@ -1,0 +1,49 @@
+# The Suspend extension's English catalogue.
+#
+# Upstream's namespace is `flarum-suspend:`, and this port keeps it: the
+# bundle's `trans()` calls name upstream's keys wherever the two agree, so a
+# reader comparing the catalogues sees the same thing.
+#
+# **THE CATALOGUE IS LOAD-BEARING, NOT DECORATION.** The shell adds the core
+# catalogue plus the ACTIVE locale's, and neither carries an extension's
+# namespace — so without this file the badge tooltip, the two moderation
+# controls and every field label in the dialog rendered as raw keys. The Go
+# side declares `Locale: "plugins/suspend/forum-en.js"` and
+# `scripts/build_flarum_spa.sh` compiles this file with the core's shared
+# `locale-compile.cjs`.
+#
+# **WHERE THIS DIFFERS FROM UPSTREAM, AND WHY.** Upstream's dialog is three
+# radio choices (not suspended / indefinitely / limited time) with a date
+# PICKER, and un-suspending is the first choice. This port vendors no date
+# picker, so the duration is one plain text field (an RFC 3339 timestamp, and
+# an empty value means "indefinitely"), and un-suspending is its own button.
+# The keys that follow from that are named for what they are
+# (`suspended_until_*`, `unsuspend_button`) rather than borrowed from
+# upstream, where they would mean something else.
+#
+# `submit_button` carries upstream's RESOLVED text: upstream writes
+# `=> core.ref.save_changes`, and the compiler resolves references against
+# THIS file only, so a cross-file reference would fail the build rather than
+# render.
+flarum-suspend:
+  forum:
+    user_badge:
+      suspended_tooltip: Suspended
+    user_controls:
+      suspend_button: Suspend
+      unsuspend_button: Unsuspend
+    suspend_user:
+      title: 'Suspend {username}'
+      reason: Reason for suspension
+      display_message: Display message for user
+      submit_button: Save Changes
+      suspended_until_label: Suspended until
+      suspended_until_placeholder: '2026-01-31T00:00:00Z'
+      suspended_until_help: An RFC 3339 timestamp. Leave it empty to suspend indefinitely.
+    suspension_info:
+      title: This account is suspended
+      limited: 'This suspension will be in force until {date}'
+      indefinite: This is an indefinite suspension
+      reason_label: Reason
+      message_label: Message from the moderators
+      dismiss_button: Dismiss

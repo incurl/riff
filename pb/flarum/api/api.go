@@ -898,7 +898,19 @@ func (s *Server) canEditPostAsAuthor(e *core.RequestEvent, postID string) (bool,
 // resource for it — so re-reading it was a query per post on every listing,
 // for a row the caller was already holding. A nil post means "read it".
 func (s *Server) canEditPostAsAuthorWith(e *core.RequestEvent, postID string, post *domain.Post) (bool, error) {
-	actor := s.actor(e)
+	ctx := e.Request.Context()
+
+	return s.canActorEditPost(ctx, s.domainActor(e), postID, post)
+}
+
+// canActorEditPost is the ownership rule, taking the ACTOR rather than a
+// request.
+//
+// It is split out because a plugin ATTRIBUTE has no request event: its value
+// function receives the context and the actor's id. Both paths have to ask the
+// same question — the flag a plugin renders and the endpoint it calls must
+// agree, or the UI offers a control the server refuses.
+func (s *Server) canActorEditPost(ctx context.Context, actor domain.Actor, postID string, post *domain.Post) (bool, error) {
 	if !actor.IsAuthenticated() {
 		return false, nil
 	}
@@ -912,7 +924,7 @@ func (s *Server) canEditPostAsAuthorWith(e *core.RequestEvent, postID string, po
 	}
 
 	// The moderator's grant.
-	allowed, err := s.permissions.CanAsModerator(e.Request.Context(), s.domainActor(e),
+	allowed, err := s.permissions.CanAsModerator(ctx, actor,
 		domain.PermissionEditPost, TypePost, postID)
 	if err != nil {
 		return false, err
@@ -922,11 +934,11 @@ func (s *Server) canEditPostAsAuthorWith(e *core.RequestEvent, postID string, po
 	}
 
 	// The author's own, while the setting permits it.
-	if post.UserID != actor.User.ID {
+	if post.UserID != actor.UserID {
 		return false, nil
 	}
 
-	canReply, err := s.permissions.Can(e.Request.Context(), s.domainActor(e), domain.PermissionReply, TypeDiscussion, post.DiscussionID)
+	canReply, err := s.permissions.Can(ctx, actor, domain.PermissionReply, TypeDiscussion, post.DiscussionID)
 	if err != nil {
 		return false, err
 	}

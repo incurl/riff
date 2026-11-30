@@ -1,0 +1,37 @@
+# The Likes extension's English catalogue.
+#
+# Upstream's namespace is `flarum-likes:`, and this port keeps it: the bundle's
+# `trans()` calls name upstream's keys, so a reader comparing the catalogues
+# sees the same thing.
+#
+# **THE CATALOGUE IS LOAD-BEARING, NOT DECORATION.** The shell adds the core
+# catalogue plus the ACTIVE locale's, and neither carries an extension's
+# namespace. This bundle used to work around that by carrying its English as
+# plain strings inside the JS — which meant a forum with a French or Chinese
+# language pack showed `flarum-likes`' labels in English while every core label
+# was translated. The Go side now declares
+# `Locale: "plugins/likes/forum-en.js"` and `scripts/build_flarum_spa.sh`
+# compiles this file with the core's shared `locale-compile.cjs`, so the
+# extension's strings travel with the extension and a language pack can
+# override them.
+#
+# **THE `=>` REFERENCES ARE WRITTEN OUT.** Upstream writes `=> core.ref.you`,
+# `=> core.ref.some_others` and `=> core.ref.load_more`, which the Flarum
+# compiler resolves across files. This port's compiler resolves a reference
+# against THIS file only (that is what makes it a single, testable rule), so a
+# cross-file reference would fail the build rather than render. The values
+# below are the core catalogue's, verbatim.
+#
+# Only the keys THIS PORT renders are carried: the "liked by" line, the likers
+# modal and the profile tab are not ported (see
+# `docs/design/flarum/deviations.md`), and a key for a surface that does not
+# exist is a key nothing reads.
+flarum-likes:
+  forum:
+    notifications:
+      post_liked_text: '{username} liked your post'
+    post:
+      like_link: Like
+      unlike_link: Unlike
+    settings:
+      notify_post_liked_label: Someone likes one of my posts

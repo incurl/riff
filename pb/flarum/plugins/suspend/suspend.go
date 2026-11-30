@@ -177,6 +177,12 @@ func (*Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Forum:    "plugins/suspend/forum.js",
 		Admin:    "plugins/suspend/admin.js",
 		CSS:      "plugins/suspend/style.css",
+		// The extension's OWN catalogue.
+		//
+		// The shell loads the core catalogue plus the ACTIVE locale's, and
+		// neither carries an extension's namespace — so without this the
+		// bundle's `trans()` calls render their raw keys.
+		Locale: "plugins/suspend/forum-en.js",
 	})
 
 	return nil

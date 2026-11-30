@@ -196,6 +196,15 @@ type AttributeRequest struct {
 	// re-implemented the rule would drift from its write path, and the UI
 	// would offer a control the endpoint then refuses.
 	Can func(action, subjectType, subjectID string) bool
+	// CanEditPost reports whether the actor may edit a post, by the
+	// forum's OWNERSHIP rule rather than a group permission.
+	//
+	// The rule is the author-and-window one (or a moderator), and it is NOT
+	// the `PermissionEditPost` row: that row is the moderator grant, so
+	// asking it refuses the author. A plugin whose flag means "may change
+	// this post" needs the ownership answer, and it cannot compute it — the
+	// rule reads the forum's settings and the discussion's counters.
+	CanEditPost func(postID string) bool
 }
 
 // RelationshipContributor contributes a relationship to a JSON:API

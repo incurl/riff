@@ -625,6 +625,122 @@ func (p *Plugin) pollIDs(app core.App, postID string) ([]plugin.Identifier, erro
 	return ids, nil
 }
 
+// createPoll writes a poll and its options in ONE transaction.
+//
+// A poll with no options is a poll nobody can answer, so the option rows are
+// part of the same write: a failure halfway through leaves either the whole
+// poll or none of it, never a question with nothing to pick.
+//
+// It returns the new poll's id.
+func createPoll(app core.App, pollsPhysical, optionsPhysical string, poll pollRecord, options []string) (string, error) {
+	polls, err := app.FindCollectionByNameOrId(pollsPhysical)
+	if err != nil {
+		return "", errors.Wrapf(err, "polls: the %q collection is missing", pollsPhysical)
+	}
+	optionRows, err := app.FindCollectionByNameOrId(optionsPhysical)
+	if err != nil {
+		return "", errors.Wrapf(err, "polls: the %q collection is missing", optionsPhysical)
+	}
+
+	pollID := ""
+
+	err = app.RunInTransaction(func(txApp core.App) error {
+		record := core.NewRecord(polls)
+		record.Set("question", poll.Question)
+		record.Set("post", poll.PostID)
+		record.Set("user", poll.UserID)
+		record.Set("settings", poll.Settings.encode())
+		record.Set("vote_count", 0)
+
+		if err := txApp.Save(record); err != nil {
+			return errors.Wrap(err, "polls: the poll could not be saved")
+		}
+
+		for _, answer := range options {
+			option := core.NewRecord(optionRows)
+			option.Set("answer", answer)
+			option.Set("poll", record.Id)
+			option.Set("vote_count", 0)
+			if err := txApp.Save(option); err != nil {
+				return errors.Wrap(err, "polls: an option could not be saved")
+			}
+		}
+
+		pollID = record.Id
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+
+	return pollID, nil
+}
+
+// encode renders the settings document the poll's JSON column stores.
+func (s pollSettings) encode() map[string]any {
+	return map[string]any{
+		settingPublicPoll:         s.PublicPoll,
+		settingAllowMultipleVotes: s.AllowMultipleVotes,
+		settingMaxVotes:           s.MaxVotes,
+		settingHideVotes:          s.HideVotes,
+		settingAllowChangeVote:    s.AllowChangeVote,
+	}
+}
+
+// discussionOfPost returns the discussion a post belongs to.
+//
+// A poll's vote and create permissions are scoped to the DISCUSSION
+// (upstream's `$actor->can('polls.vote', $poll->post->discussion)`), so a
+// question about a post has to name its discussion first.
+func (p *Plugin) discussionOfPost(app core.App, postID string) (string, error) {
+	if postID == "" {
+		return "", nil
+	}
+
+	collection, err := app.FindCollectionByNameOrId(p.postsPhysical)
+	if err != nil {
+		return "", errors.Wrapf(err, "polls: the %q collection is missing", p.postsPhysical)
+	}
+
+	record, err := app.FindRecordById(collection, postID)
+	if err != nil {
+		return "", errors.Wrap(err, "polls: the post could not be read")
+	}
+
+	return record.GetString("discussion"), nil
+}
+
+// discussionHasPoll reports whether any post in a discussion carries a poll.
+//
+// It is upstream's `Discussion::hasPoll()`, which the discussion badge reads:
+// the index page shows a poll badge on a discussion whose post has one, so a
+// reader can tell before opening it.
+//
+// **IT IS ONE QUERY PER DISCUSSION, NOT TWO.** The poll's post is a RELATION,
+// so PocketBase's filter grammar can follow it (`post.discussion = {:id}`) and
+// the database answers the whole question in one statement. The first version
+// read every poll row and then every post of the discussion — an unbounded
+// table read PLUS a query per row on a listing, for a boolean.
+func (p *Plugin) discussionHasPoll(app core.App, discussionID string) (bool, error) {
+	if discussionID == "" {
+		return false, nil
+	}
+
+	collection, err := app.FindCollectionByNameOrId(p.physical[pollsCollection])
+	if err != nil {
+		return false, errors.Wrapf(err, "polls: the %q collection is missing", p.physical[pollsCollection])
+	}
+
+	// One row is enough: the badge asks WHETHER, not how many.
+	records, err := app.FindRecordsByFilter(collection, "post.discussion = {:discussion}", "", 1, 0,
+		map[string]any{"discussion": discussionID})
+	if err != nil {
+		return false, errors.Wrap(err, "polls: the polls could not be read")
+	}
+
+	return len(records) > 0, nil
+}
+
 // optionIDs returns the ids of a poll's options.
 func (p *Plugin) optionIDs(app core.App, pollID string) ([]plugin.Identifier, error) {
 	options, err := findOptions(app, p.physical[optionsCollection], pollID)

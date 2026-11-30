@@ -288,6 +288,221 @@ func (p *Plugin) listPolls(app core.App, postID string) ([]*pollRecord, error) {
 	return polls, nil
 }
 
+// createPollHandler serves POST /api/polls.
+//
+// It is upstream's `CreatePollController`: a poll is created against a POST
+// (`data.relationships.post`), with its question, its options and its
+// settings, and the caller must be allowed to start a poll there —
+// upstream's `PostPolicy::startPoll`, which is `polls.start` scoped to the
+// discussion AND the right to edit the post.
+//
+// **THE POLL AND ITS OPTIONS ARE ONE TRANSACTION.** A poll with no options
+// is a poll nobody can answer: the option rows are part of what the poll IS,
+// not a follow-up, so a partial write would leave a question on screen with
+// nothing to pick.
+//
+// The answer is the poll RESOURCE with its options and the caller's own
+// votes, the same document `writePoll` produces — so the frontend can push
+// it into the store and render it without a refetch.
+func (p *Plugin) createPollHandler(e *core.RequestEvent) error {
+	actor, err := api.RequireAuth(e)
+	if err != nil {
+		return api.WriteError(e, http.StatusUnauthorized, api.CodeNotAuthenticated, "You must be signed in to do that.")
+	}
+	if err := api.VerifyCSRF(e); err != nil {
+		return api.WriteError(e, http.StatusForbidden, api.CodePermissionDenied, "The request could not be verified.")
+	}
+
+	body := map[string]any{}
+	if err := api.DecodeBody(e, &body); err != nil {
+		return api.WriteError(e, http.StatusBadRequest, api.CodeValidationFailed, "The request body could not be read.")
+	}
+
+	attributes, relationships := jsonAPIEnvelope(body)
+
+	postID := relationshipID(relationships, "post")
+	if postID == "" {
+		return api.WriteError(e, http.StatusUnprocessableEntity, api.CodeValidationFailed, "A poll must belong to a post.")
+	}
+
+	discussionID, err := p.discussionOfPost(e.App, postID)
+	if err != nil || discussionID == "" {
+		return api.WriteError(e, http.StatusNotFound, api.CodeNotFound, "That post does not exist.")
+	}
+
+	// Upstream's `PostPolicy::startPoll`: may start polls in the
+	// discussion, and may edit the post — so a member may add a poll to
+	// their own post, and nothing else.
+	allowed, err := api.Can(e, domain.PermissionStartPoll, api.TypeDiscussion, discussionID)
+	if err != nil || !allowed {
+		return api.WriteError(e, http.StatusForbidden, api.CodePermissionDenied, "You are not allowed to start a poll here.")
+	}
+	// **MAY EDIT THE POST** is the core's OWNERSHIP-aware question, not the
+	// moderator grant: `PermissionEditPost` is the group row that lets a
+	// moderator edit anybody's post, and asking it would refuse the author.
+	// Upstream asks `$actor->can('edit', $post)`, which is its `PostPolicy` —
+	// the author while the editing window is open, or a moderator. So the
+	// check is the same one the edit endpoint uses.
+	canEdit, err := api.CanEditPost(e, postID)
+	if err != nil || !canEdit {
+		return api.WriteError(e, http.StatusForbidden, api.CodePermissionDenied, "You are not allowed to start a poll here.")
+	}
+
+	question := strings.TrimSpace(stringAttribute(attributes, "question"))
+	if question == "" {
+		return api.WriteError(e, http.StatusUnprocessableEntity, api.CodeValidationFailed, "A poll needs a question.")
+	}
+
+	options := normaliseAnswers(stringListAttribute(attributes, "answers"))
+	if len(options) < 2 {
+		return api.WriteError(e, http.StatusUnprocessableEntity, api.CodeValidationFailed, "A poll needs at least two options.")
+	}
+
+	settings := pollSettings{
+		AllowChangeVote:    true,
+		PublicPoll:         boolAttribute(attributes, "publicPoll"),
+		AllowMultipleVotes: boolAttribute(attributes, "allowMultipleVotes"),
+		MaxVotes:           intAttribute(attributes, "maxVotes"),
+		HideVotes:          boolAttribute(attributes, "hideVotes"),
+	}
+
+	pollID, err := createPoll(e.App, p.physical[pollsCollection], p.physical[optionsCollection], pollRecord{
+		PostID:   postID,
+		UserID:   actor.User.ID,
+		Question: question,
+		Settings: settings,
+	}, options)
+	if err != nil {
+		return api.WriteError(e, http.StatusInternalServerError, api.CodeInternal, "The poll could not be created.")
+	}
+
+	return p.writePoll(e, http.StatusCreated, pollID)
+}
+
+// jsonAPIEnvelope splits a JSON:API body into its attributes and its
+// relationships.
+//
+// A body the frontend posts is `{"data":{"attributes":{...},
+// "relationships":{...}}}`; a flat body is accepted too, because an upstream
+// client and the forum's own front end do not agree on the wrapper.
+func jsonAPIEnvelope(body map[string]any) (map[string]any, map[string]any) {
+	data, ok := body["data"].(map[string]any)
+	if !ok {
+		return body, nil
+	}
+
+	attributes, hasAttributes := data["attributes"].(map[string]any)
+	if !hasAttributes {
+		attributes = nil
+	}
+
+	relationships, hasRelationships := data["relationships"].(map[string]any)
+	if !hasRelationships {
+		relationships = nil
+	}
+
+	return attributes, relationships
+}
+
+// relationshipID reads the id of a to-one relationship.
+func relationshipID(relationships map[string]any, name string) string {
+	relationship, ok := relationships[name].(map[string]any)
+	if !ok {
+		return ""
+	}
+
+	data, ok := relationship["data"].(map[string]any)
+	if !ok {
+		return ""
+	}
+
+	id, isString := data["id"].(string)
+	if !isString {
+		return ""
+	}
+
+	return id
+}
+
+// stringAttribute reads a string attribute.
+func stringAttribute(attributes map[string]any, name string) string {
+	value, isString := attributes[name].(string)
+	if !isString {
+		return ""
+	}
+
+	return value
+}
+
+// boolAttribute reads a boolean attribute.
+func boolAttribute(attributes map[string]any, name string) bool {
+	value, isBool := attributes[name].(bool)
+	if !isBool {
+		return false
+	}
+
+	return value
+}
+
+// intAttribute reads a numeric attribute.
+func intAttribute(attributes map[string]any, name string) int {
+	if value, ok := attributes[name].(float64); ok {
+		return int(value)
+	}
+	return 0
+}
+
+// stringListAttribute reads a list of strings, in either the array form or the
+// `[{answer: "..."}]` form an option object carries.
+func stringListAttribute(attributes map[string]any, name string) []string {
+	values, ok := attributes[name].([]any)
+	if !ok {
+		return nil
+	}
+
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		switch typed := value.(type) {
+		case string:
+			out = append(out, typed)
+		case map[string]any:
+			if answer, ok := typed["answer"].(string); ok {
+				out = append(out, answer)
+			}
+		default:
+			// An option of another shape carries no answer; it is skipped
+			// rather than guessed at.
+		}
+	}
+
+	return out
+}
+
+// normaliseAnswers trims the answers, drops the blanks and drops duplicates.
+//
+// A duplicate option is a poll whose two choices are one choice: a voter
+// cannot express a preference between them, and the counts split across rows
+// that read the same.
+func normaliseAnswers(answers []string) []string {
+	seen := make(map[string]struct{}, len(answers))
+	options := make([]string, 0, len(answers))
+
+	for _, answer := range answers {
+		answer = strings.TrimSpace(answer)
+		if answer == "" {
+			continue
+		}
+		key := strings.ToLower(answer)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		options = append(options, answer)
+	}
+
+	return options
+}
+
 // writePoll answers with the poll's resource and its included options.
 //
 // **THE INCLUDED SET IS THE POLL'S OPTIONS AND THE CALLER'S OWN VOTES**,

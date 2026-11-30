@@ -134,6 +134,12 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Forum:    "plugins/lock/forum.js",
 		Admin:    "plugins/lock/admin.js",
 		CSS:      "plugins/lock/style.css",
+		// The extension's OWN catalogue.
+		//
+		// The shell loads the core catalogue plus the ACTIVE locale's, and
+		// neither carries an extension's namespace — so without this the
+		// bundle's `trans()` calls render their raw keys.
+		Locale: "plugins/lock/forum-en.js",
 	})
 
 	return nil

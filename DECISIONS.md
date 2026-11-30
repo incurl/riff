@@ -5,6 +5,96 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## AN EMPTY STRING IS NOT AN ABSENT DATE, AND A POST'S `contentType` IS ITS KIND (2026-11-30)
+
+Two wire-contract faults, both invisible to every Go test, together made the
+forum render **no post bodies at all** and silently disabled the like button,
+the poll, the hide control and the discussion-list excerpt.
+
+**`contentType` published the source's media type instead of the post's kind.**
+Upstream's `PostSerializer` sets `contentType` to `$post->type` (`comment`,
+`discussionRenamed`), and the frontend treats it as a KEY —
+`app.postComponents[post.contentType()]` in `PostType.tsx`, and
+`contentType() === 'comment'` in `PostControls`, `PostPreview`, the discussion
+list and `flarum/likes`. This port published `text/html` there (the
+`content_type` column, which is the source format), so the lookup missed and
+`PostType` rendered NOTHING. The post's own `type` attribute was already on the
+wire and correct; the two had simply been swapped in meaning. The source format
+now travels as `sourceFormat`.
+
+**A zero timestamp rendered as `""`, and `""` is a truthy date in the
+frontend.** `Model.transformDate` is `value != null ? new Date(value) : value`,
+so an empty string becomes `new Date("")` — an Invalid Date OBJECT, and objects
+are truthy. Every derived flag then read backwards: `isHidden()` is
+`!!hiddenAt`, so EVERY post and discussion reported itself as hidden. That is
+why the hide control never appeared (the delete/restore branch took over) and
+why every content extension guarded with `!post.isHidden()` drew nothing. The
+value must be `null`, which short-circuits the transform.
+
+Both are the same class as the earlier ones in this file: **the wire is a
+contract, and a plausible-looking value in the wrong slot fails silently.** A
+test that asserts a JSON attribute equals `text/html` was not a test of the
+contract — it was a test of the bug, and it is now
+`TestForum_PostContentTypeIsThePostKind`.
+
+## A DECLARED ASSET IS NOT A BUILT ONE: THE FOUR EXTENSIONS WITH NO CATALOGUE (2026-11-30)
+
+Four extensions shipped their labels as `trans()` calls and no catalogue to
+resolve them against. A missing translation is **not an error**: `trans()`
+returns the key, so the lock badge's tooltip was
+`flarum-lock.forum.badge.locked_tooltip`, the lock and sticky moderation
+buttons were their keys, and the suspend dialog's field labels were keys. The
+console stayed clean, every route answered, every bundle loaded. Only a human
+reading the screen saw it.
+
+`polls` was the one extension that DID ship a catalogue (`locale/` +
+`build-locale.cjs` + `Locale:` in its `AssetBundle` + a stage step in
+`scripts/build_flarum_spa.sh`) — which is why it was the only one whose labels
+rendered. The mechanism was already there; three more extensions just never
+used it, and `likes` had worked around the gap by hardcoding English in the JS
+(so its labels stayed English in a forum a language pack had translated).
+
+The lesson is the same shape as "a route is not a door" and "a declared asset
+that nothing builds": **the declaration is not the implementation.** A
+`trans()` call is a claim that a translation exists somewhere; nothing checks
+it, and the failure mode is silent by design. The pin that closes it is
+`TestFrontendBundles_TheCatalogueCoversTheKeysTheBundleUses`, which reads every
+`flarum-<plugin>.forum.…` literal out of the bundle's SOURCE and requires it in
+the COMPILED catalogue — because a catalogue that is present but missing one
+key leaves exactly one label raw.
+
+Two rules came out of it. **Keys are complete literals**, never assembled from
+a prefix: `'flarum-lock.forum.discussion_controls.' + (locked ? 'unlock' :
+'lock') + '_button'` cannot be grepped for and nothing can check its half, and
+both lock and sticky were written that way. **`=>` references resolve within the
+extension's own file**, so upstream's `=> core.ref.save_changes` is written out
+as the core catalogue's text — a cross-file reference would fail the build
+rather than render.
+
+## A FLAG A PLUGIN CANNOT COMPUTE: `AttributeRequest.CanEditPost` (2026-11-30)
+
+`fof/polls`' create control is gated on upstream's `PostPolicy::startPoll`:
+the caller may start polls in the discussion **and** may edit the post. The
+second half is the forum's OWNERSHIP rule (author-and-window, or a moderator),
+not the `editPost` group permission — that row is the MODERATOR grant, so
+asking it refuses the author.
+
+The plugin could ask neither: `AttributeRequest.Can` is the group permission
+service, and the ownership rule lived on `*api.Server` behind a
+`*core.RequestEvent`. **A core route never puts the server in the request
+context** (only plugin routes do, through `mountPluginRoute`), so a plugin
+ATTRIBUTE — whose value function gets a `context.Context` and an actor id —
+cannot reach it at all. The attempt failed silently: `serverFromContext`
+returned nil, the helper returned an error, and the flag read `false` for the
+author whose endpoint would have accepted the write.
+
+The fix is a seam rather than a duplicate rule: `plugin.AttributeRequest`
+gained `CanEditPost func(postID string) bool`, `Module.pluginCanEditPost` binds
+it to the calling actor, and `Server.canActorEditPost` (the ownership rule,
+split out of `canEditPostAsAuthorWith`) answers it. One rule, two callers — the
+attribute and the create route — so the flag cannot disagree with the write
+path. That is the invariant every `can*` flag in this port is pinned on.
+
 ## A ROUTE IS NOT A DOOR: THE LEADERBOARD PAGE NOBODY COULD REACH (2026-11-30)
 
 Asked where the leaderboard UI was, the answer was `/rankings` \u2014 and nobody

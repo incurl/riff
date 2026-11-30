@@ -15,6 +15,7 @@ import UserControls from 'flarum/forum/utils/UserControls';
 import Badge from 'flarum/common/components/Badge';
 import Button from 'flarum/common/components/Button';
 import FormModal from 'flarum/common/components/FormModal';
+import Modal from 'flarum/common/components/Modal';
 
 /** The forum's API root, e.g. `/forum/api`. */
 function apiUrl() {
@@ -72,12 +73,12 @@ class SuspendUserModal extends FormModal {
           </div>
 
           <div className="Form-group">
-            <label>{app.translator.trans('flarum-suspend.forum.suspend_user.reason_label')}</label>
+            <label>{app.translator.trans('flarum-suspend.forum.suspend_user.reason')}</label>
             <input className="FormControl" value={this.reason} oninput={(e) => (this.reason = e.target.value)} />
           </div>
 
           <div className="Form-group">
-            <label>{app.translator.trans('flarum-suspend.forum.suspend_user.message_label')}</label>
+            <label>{app.translator.trans('flarum-suspend.forum.suspend_user.display_message')}</label>
             <textarea className="FormControl" value={this.message} oninput={(e) => (this.message = e.target.value)} />
           </div>
 
@@ -125,6 +126,110 @@ class SuspendUserModal extends FormModal {
 }
 
 /**
+ * The notice a SUSPENDED account sees, once per suspension.
+ *
+ * It is upstream's `SuspensionInfoModal`, opened by its
+ * `checkForSuspension()` on boot: a suspended member is refused every write,
+ * and without this the reason and the end date are invisible to the person
+ * they apply to — the badge says "Suspended" and nothing says why or until
+ * when. `suspendReason` and `suspendMessage` are published on the account's
+ * OWN record (the user resource only carries them to the owner), so the
+ * notice can be shown without a request.
+ */
+class SuspensionInfoModal extends Modal {
+  className() {
+    return 'SuspensionInfoModal Modal--small';
+  }
+
+  title() {
+    return app.translator.trans('flarum-suspend.forum.suspension_info.title');
+  }
+
+  content() {
+    // The server sends an RFC 3339 string; the notice reads as a date.
+    const raw = suspendedUntil(this.attrs.user);
+    const until = raw ? new Date(raw).toLocaleString() : null;
+    const reason = this.attrs.user.attribute('suspendReason');
+    const message = this.attrs.user.attribute('suspendMessage');
+
+    return (
+      <div className="Modal-body">
+        <div className="Form">
+          <div className="Form-group">
+            <p>
+              {until
+                ? app.translator.trans('flarum-suspend.forum.suspension_info.limited', { date: until })
+                : app.translator.trans('flarum-suspend.forum.suspension_info.indefinite')}
+            </p>
+          </div>
+
+          {reason ? (
+            <div className="Form-group">
+              <label>{app.translator.trans('flarum-suspend.forum.suspension_info.reason_label')}</label>
+              <p>{reason}</p>
+            </div>
+          ) : null}
+
+          {message ? (
+            <div className="Form-group">
+              <label>{app.translator.trans('flarum-suspend.forum.suspension_info.message_label')}</label>
+              <p>{message}</p>
+            </div>
+          ) : null}
+
+          <div className="Form-group">
+            <Button className="Button Button--primary" onclick={() => app.modal.close()}>
+              {app.translator.trans('flarum-suspend.forum.suspension_info.dismiss_button')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
+/**
+ * Show the notice once per suspension.
+ *
+ * The marker is the suspension's own end date, as upstream's is: a NEW
+ * suspension ends at a different time, so it is a new notice, while a reload,
+ * or a second visit on the same day, shows nothing.
+ *
+ * Everything is guarded: this runs during boot, and a throw here would abort
+ * the boot for every extension registered after this one.
+ */
+function checkForSuspension() {
+  const user = app.session.user;
+
+  if (!user) return;
+
+  const until = suspendedUntil(user);
+
+  if (!until) return;
+
+  // **AN EXPIRED SUSPENSION IS NOT A SUSPENSION.** The attribute is published
+  // on every account (the badge reads it), and it is not cleared when the date
+  // passes — so a date alone says "was suspended once". Showing the notice to
+  // somebody whose suspension ended is telling them they are banned when they
+  // are not.
+  const ends = new Date(until);
+
+  if (Number.isNaN(ends.getTime()) || ends.getTime() <= Date.now()) return;
+
+  const key = 'flarum-suspend.suspension-info.' + user.id();
+
+  try {
+    if (window.localStorage && window.localStorage.getItem(key) === String(until)) return;
+    window.localStorage.setItem(key, String(until));
+  } catch (e) {
+    // A storage-denied browser still gets the notice; it just is not
+    // remembered.
+  }
+
+  app.modal.show(SuspensionInfoModal, { user });
+}
+
+/**
  * Reinstate an account.
  */
 function unsuspend(user) {
@@ -154,6 +259,18 @@ export const extend = [
           30
         );
       });
+
+      // The notice for the suspended account itself. It runs on boot, so it
+      // is deferred a tick: `app.modal.show` redraws, and a redraw during the
+      // extender loop would render a page whose components are not all bound
+      // yet. Upstream defers for the same reason.
+      setTimeout(() => {
+        try {
+          checkForSuspension();
+        } catch (e) {
+          // A notice that fails must not take the forum down.
+        }
+      }, 0);
 
       extendMethod(UserControls, 'moderationControls', function (items, user) {
         if (!canSuspend(user)) return;

@@ -562,6 +562,116 @@ const flows = [
     },
   },
   {
+    // A POLL IS CREATED FROM THE POST CONTROL, AND ONLY FROM THERE.
+    //
+    // Creating a poll is a chain, not a control: a route, the permission that
+    // governs it, the flag that gates the button, the modal, and the model
+    // registration. Any one of them missing leaves the others looking correct
+    // — which is how it shipped (no route at all, so the only way to make a
+    // poll was a superuser inserting rows in `/_/`), and then how a `Modal`-based
+    // dialog would have looked: only `FormModal` wraps its content in a `<form>`
+    // and routes the submit event, so a plain `Modal` renders a complete-looking
+    // form whose button saves NOTHING, with no error anywhere.
+    //
+    // Nothing below can be checked from Go: the route answers without a click,
+    // and the bundle parses without opening. This is the layer that sees it.
+    name: 'member: a poll is created from the post control',
+    as: 'member',
+    async run({ page, auth }) {
+      const created = await api('/forum/api/discussions', {
+        method: 'POST',
+        token: auth.token,
+        body: {
+          data: {
+            type: 'discussions',
+            attributes: { title: unique('Poll discussion'), content: 'Created by the forum smoke.' },
+          },
+        },
+      });
+
+      const slug = created?.data?.attributes?.slug;
+      if (!slug) throw new Error(`the discussion was not created: ${JSON.stringify(created).slice(0, 300)}`);
+
+      await page.goto(`${baseUrl}/forum/d/${slug}`, { waitUntil: 'networkidle' });
+
+      // The control lives in the post's own "..." menu, which is the moderation
+      // item list — the author sees it because `canStartPoll` asks the
+      // OWNERSHIP question, not the moderator grant.
+      const toggle = page.locator('.Post-controls .Dropdown-toggle').first();
+      await toggle.waitFor({ timeout: TIMEOUT });
+      await toggle.click();
+
+      await page.waitForTimeout(500);
+      // The item's button is a `Button` with an icon and a label, and the
+      // component renders it with the `hasIcon` class rather than `Button` —
+      // so the item is matched by its TEXT inside the open menu, not by a class
+      // that the menu's own buttons do not carry.
+      const addPoll = page.locator('.Post-controls .Dropdown-menu li button', { hasText: 'Add Poll' }).first();
+      await addPoll.waitFor({ timeout: TIMEOUT }).catch(async () => {
+        const state = await page.evaluate(() => ({
+          open: document.querySelector('.Post-controls')?.classList.contains('open'),
+          items: [...document.querySelectorAll('.Post-controls .Dropdown-menu li')].map((li) => li.className),
+        }));
+        throw new Error(`the Add Poll control is not in the post menu: ${JSON.stringify(state)}`);
+      });
+      await addPoll.click();
+
+      const modal = page.locator('.CreatePollModal');
+      await modal.waitFor({ timeout: TIMEOUT });
+
+      const question = unique('Which smoke?');
+      await modal.locator('input.FormControl').first().fill(question);
+      await modal.locator('.CreatePollModal-answer input').nth(0).fill('First answer');
+      await modal.locator('.CreatePollModal-answer input').nth(1).fill('Second answer');
+
+      // The confirm control is enabled, and the FORM validates: the same two
+      // limits the server enforces (a question, two distinct answers) produce
+      // upstream's messages instead of a request the server refuses. A
+      // `disabled` gate would be derived state - only as fresh as the last
+      // redraw - which is how a completed form kept its button dead.
+      await modal.locator('.Button--primary').first().click();
+
+      // **THE SERVER IS THE PROOF.** Creating a poll is a chain — a route, the
+      // permission that governs it, the flag that gates the button, the modal,
+      // the model registration — and every link can fail while the others look
+      // right: no route at all (the state this shipped in), a `Modal` that
+      // renders a form and saves nothing, a click handler the form never
+      // reaches. So the flow drives the UI and then asks the API what actually
+      // landed.
+      await page.waitForTimeout(1000);
+
+      const postId = await page.evaluate(() => {
+        const post = window.app.store.all('posts')[0];
+        return post ? post.id() : null;
+      });
+
+      if (!postId) throw new Error('the discussion page has no post to read back');
+
+      const saved = await api(`/forum/api/posts/${postId}`, { token: auth.token });
+      const pollIdentifiers = saved?.data?.relationships?.polls?.data ?? [];
+
+      if (pollIdentifiers.length !== 1) {
+        const open = await page.evaluate(() => !!document.querySelector('.CreatePollModal'));
+        throw new Error(
+          `the poll was not created (the post carries ${pollIdentifiers.length} polls, and the dialog is ${open ? 'still open' : 'closed'})`
+        );
+      }
+
+      const poll = (saved.included ?? []).find((item) => item.type === 'polls' && item.id === pollIdentifiers[0].id);
+
+      if (!poll) throw new Error('the post names a poll that did not travel in `included`');
+      if (poll.attributes.question !== question) {
+        throw new Error(`the saved poll carries the question ${JSON.stringify(poll.attributes.question)}, not ${JSON.stringify(question)}`);
+      }
+
+      const options = (saved.included ?? []).filter((item) => item.type === 'poll_options' && item.relationships?.poll?.data?.id === poll.id);
+
+      if (options.length !== 2) {
+        throw new Error(`the saved poll carries ${options.length} options, not the 2 that were typed`);
+      }
+    },
+  },
+  {
     name: 'wiki: a renamed site reaches the served shell',
     async run({ auth }) {
       const before = await api('/wiki/api/branding');

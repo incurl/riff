@@ -78,8 +78,14 @@ export const extend = [
         items.add(
           'sticky',
           <Button icon="fas fa-thumbtack" onclick={() => toggleSticky(discussion)}>
+            {/* The two keys are written OUT rather than assembled from a
+                prefix: a concatenated key cannot be grepped for, and nothing
+                can check that its half is in the catalogue — which is how a
+                raw key reaches the screen unnoticed. */}
             {app.translator.trans(
-              'flarum-sticky.forum.discussion_controls.' + (isSticky(discussion) ? 'unsticky' : 'sticky') + '_button'
+              isSticky(discussion)
+                ? 'flarum-sticky.forum.discussion_controls.unsticky_button'
+                : 'flarum-sticky.forum.discussion_controls.sticky_button'
             )}
           </Button>
         );

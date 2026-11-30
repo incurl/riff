@@ -79,8 +79,14 @@ export const extend = [
         items.add(
           'lock',
           <Button icon="fas fa-lock" onclick={() => toggleLock(discussion)}>
+            {/* The two keys are written OUT rather than assembled from a
+                prefix: a concatenated key cannot be grepped for, and nothing
+                can check that its half is in the catalogue — which is how a
+                raw key reaches the screen unnoticed. */}
             {app.translator.trans(
-              'flarum-lock.forum.discussion_controls.' + (isLocked(discussion) ? 'unlock' : 'lock') + '_button'
+              isLocked(discussion)
+                ? 'flarum-lock.forum.discussion_controls.unlock_button'
+                : 'flarum-lock.forum.discussion_controls.lock_button'
             )}
           </Button>
         );

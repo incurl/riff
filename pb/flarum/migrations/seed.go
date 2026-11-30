@@ -136,10 +136,19 @@ var defaultPermissions = map[string][]string{
 		// voting on a post: upstream grants `polls.vote` to everybody
 		// who may take part in a discussion.
 		domain.PermissionVotePoll,
-		// The poll powers a member holds: voting in one, and changing a
+		// The poll powers a member holds: voting in one, changing a
 		// vote they already cast (which the poll's own setting can also
-		// grant to everybody).
+		// grant to everybody), and STARTING one.
+		//
+		// `polls.start` is a member power upstream: `fof/polls` seeds it
+		// for every group that may post, and its `PostPolicy::startPoll`
+		// then narrows the act to a post the caller may edit — so a
+		// member may add a poll to their own post, and nothing else.
+		// Without the seed here the create control could never appear on
+		// a fresh forum, because the operator has no checkbox for a key
+		// the grid does not offer.
 		domain.PermissionChangePollVote,
+		domain.PermissionStartPoll,
 		// Attaching a file is a participation power, exactly like
 		// replying: upstream's README tells the operator to grant
 		// `fof-upload.upload` on the permissions page, and this port

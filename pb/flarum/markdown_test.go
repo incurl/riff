@@ -181,7 +181,7 @@ func TestForum_EditRerendersTheBody(t *testing.T) {
 
 // TestForum_PostContentTypeIsHTML pins the content type the frontend
 // reads.
-func TestForum_PostContentTypeIsHTML(t *testing.T) {
+func TestForum_PostContentTypeIsThePostKind(t *testing.T) {
 	app, handler := newTestForum(t)
 	user := testUser(t, app, "writer")
 
@@ -198,5 +198,15 @@ func TestForum_PostContentTypeIsHTML(t *testing.T) {
 	require.Len(t, document.Included, 1)
 	attributes := document.Included[0].Attributes
 
-	require.Equal(t, "text/html", attributes["contentType"])
+	// **`contentType` IS THE POST'S KIND.** The frontend keys
+	// `app.postComponents` on it (`PostType.tsx`), and gates the like button,
+	// the poll control and the edit/hide/delete controls on
+	// `contentType() === 'comment'`. This attribute used to carry the SOURCE
+	// FORMAT (`text/html`), so `app.postComponents['text/html']` was undefined
+	// and every post rendered as an empty article. The source format now
+	// travels as `sourceFormat`.
+	require.Equal(t, "comment", attributes["contentType"],
+		"a post's contentType is its KIND, which is what the frontend looks up: %v", attributes)
+	require.Equal(t, "text/html", attributes["sourceFormat"],
+		"the source format travels under its own name")
 }

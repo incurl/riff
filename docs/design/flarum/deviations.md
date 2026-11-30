@@ -767,20 +767,22 @@ the alignment work closed the gaps that made even that core misbehave.
   (`maxOptions` and `enableDiscussionPolls` were declared but nothing read
   them, and a control that changes nothing is worse than no control — see
   §10a);
-- **the poll editor** — and the gap is THREE layers deep, not just the
-  modal: the frontend has no `AddPoll` modal, there is no create ROUTE
-  (`POST /api/polls` is absent; the plugin serves only `GET /api/polls`,
-  `GET /api/polls/{id}` and `PATCH`/`POST /api/polls/{id}/votes`), and the
-  `forum_polls` / `forum_poll_options` / `forum_poll_votes` collections all
-  carry `CreateRule = nil`. So a poll cannot be created through ANY surface
-  — the only way is a superuser inserting rows in PocketBase's own admin UI
-  (`/_/`). `canEdit` is therefore always false in the forum.
+- **the COMPOSER path to a poll.** Upstream has two ways to create one: an
+  "Add poll" button in `DiscussionComposer`/`ReplyComposer` (which stores the
+  poll on `composer.fields.poll` and threads it into the post's create request
+  as `data.poll`), and a post moderation control. THIS PORT HAS THE SECOND
+  ONLY: a poll is added to a post that already exists. The first needs a seam
+  the core does not have — the post-create handler would have to hand an
+  unknown `poll` attribute to the polls plugin, which is a new extension point
+  (`plugin.PostContributor`), not a control. A composer button that renders a
+  poll the create request then drops is the dead-affordance class §10a
+  describes, so it is absent rather than broken.
 
-  A poll-creation feature is a chain, not a control: a create route, the
-  permission that governs it, the modal (option rows, the attach-to-first-post
-  rule), and the model registration. Half of it is worse than none — a
-  composer that renders a poll nobody can save is the same dead-affordance
-  class as the disabled notification checkbox.
+  What IS here, end to end: `POST /api/polls` (`data.relationships.post`), the
+  `polls.start` permission (upstream's key, seeded for the member group), the
+  `canStartPoll` flag on a post (upstream's `PostPolicy::startPoll`: may start
+  polls in the discussion AND may edit the post), the `CreatePollModal`, the
+  post control, and the `hasPoll` badge on a discussion in the list.
 
 **A TAG-scoped `discussion.polls.vote` is not honoured.** Upstream's vote policy
 is `$actor->can('polls.vote', $discussion)`, and the tags extension's
@@ -1085,3 +1087,135 @@ kind), `connection` is always `backlite`, `failed_at` is the row's last executio
 in RFC 3339, and `exception` is Backlite's error text. A retry reads the payload
 back out of the retained row and re-queues the SAME task, so a task whose body
 was not retained answers 422 rather than being replayed empty.
+
+
+### 16d-bis. Three wire-contract faults that made the extension UIs unreachable
+
+While aligning the polls UI, three faults surfaced that had nothing to do with
+polls — and each one alone was enough to hide the like button, the poll and
+every post body.
+
+**`contentType` carried the SOURCE FORMAT, not the post's KIND.** The post
+resource published `contentType: text/html` (the `content_type` column) where
+upstream publishes `$post->type` (`comment`). The frontend uses it as a KEY:
+`app.postComponents[post.contentType()]` in `PostType.tsx`, and
+`contentType() === 'comment'` in `PostControls`, the discussion list's excerpt,
+`PostPreview` and `flarum/likes`. With `text/html` in it, the lookup missed and
+`PostType` rendered NOTHING: **every post rendered as an empty article** —
+avatar, header, and no body — and everything gated on the same string was
+silently off. The source format now travels as `sourceFormat`.
+
+**An absent date was the empty string rather than `null`.** `timestamp()`
+rendered a zero time as `""`, and the frontend transforms it with
+`Model.transformDate`, which is `value != null ? new Date(value) : value` — so
+`""` became `new Date("")`, an INVALID DATE OBJECT. Invalid Date is an object,
+and objects are truthy, so `isHidden()` (which is `!!hiddenAt`) was TRUE for
+every post and every discussion: the hide control never rendered (the
+delete/restore branch took over) and every content extension gated on
+`!post.isHidden()` drew nothing — the poll among them. `null` short-circuits the
+transform.
+
+**`PostPoll` destructured its ATTRS from a function component's argument.** A
+Mithril function component is called with the VNODE (`m(PostPoll, { poll })`
+becomes `PostPoll(vnode)`), so `function PostPoll({ poll, post })` bound
+`undefined` to both and the first `poll.hasEnded()` threw. A throw inside a
+component is not contained: the whole post subtree failed, so the page showed
+the post's header and nothing else. `PostPoll` now reads `vnode.attrs` and holds
+a boundary around the render, so a fault costs the POLL rather than the
+conversation.
+
+And in the create dialog itself, two wiring faults are worth naming because both
+render as "the form is broken":
+
+* a `disabled` confirm button is DERIVED state — only as fresh as the last
+  redraw — and a completed form kept its button dead. The form now validates ON
+  SUBMIT and shows upstream's `include_question` / `min` messages;
+* the values are read from the DOM at submit. A controlled input can lose a
+  keystroke to a re-render, and a dialog that refuses a poll the reader has
+  filled in is indistinguishable from one that is broken.
+
+Pinned by `TestForum_PostContentTypeIsThePostKind` (the wire contract) and by
+the browser flow `member: a poll is created from the post control`, which drives
+the control, the dialog and the save and then asks the API what landed.
+
+### 16e. An extension's own catalogue is not optional
+
+**A `trans()` call resolves against the translations the shell has ADDED**, and
+the shell adds two: the core's catalogue (`core.yml` + `validation.yml`) and the
+ACTIVE locale's. Neither carries an extension's namespace — upstream's
+`flarum-lock`, `flarum-sticky`, `flarum-suspend` and `flarum-likes` catalogues
+are separate files that each extension ships.
+
+This port vendored no extension catalogue, so:
+
+* the lock and sticky badges read their raw key as the button LABEL;
+* the suspend dialog's field labels were keys
+  (`flarum-suspend.forum.suspend_user.reason`);
+* the likes notification read its key, and its grid row worked around the gap by
+  carrying plain English in the JS (which meant the row stayed English in a
+  forum a language pack had translated);
+* `polls` was the one extension that DID ship one, which is why it was the only
+  one whose labels rendered.
+
+**The failure is invisible to every other layer.** The routes answered, the
+bundles loaded and ran, the markup was in the DOM. Only a human reading the
+screen saw keys — and a missing translation is not an error to `trans()`: it
+returns the key, so the console stays clean.
+
+The fix is the mechanism `polls` already had, applied to the four:
+
+1. `pb/flarum/plugins/<name>/locale/flarum-<name>.yml` — the keys the port's
+   bundle actually names (not upstream's full catalogue: a key for a surface
+   that does not exist is a key nothing reads);
+2. `pb/flarum/plugins/<name>/build-locale.cjs` — the core's shared
+   `locale-compile.cjs`, which flattens, resolves `=>` references and writes
+   `dist/forum-en.js`;
+3. `Locale: "plugins/<name>/forum-en.js"` in the Go plugin's `AssetBundle`, so
+   the shell loads it before the bundle that renders it;
+4. `scripts/build_flarum_spa.sh` compiles and stages it (the hook already
+   existed for `polls`).
+
+`TestFrontendBundles_EveryPluginWithLabelsShipsItsCatalogue` pins the embedding
+and the `<script>` tag, and
+`TestFrontendBundles_TheCatalogueCoversTheKeysTheBundleUses` reads every
+`flarum-<plugin>.forum.…` literal out of the bundle's SOURCE and requires it in
+the compiled catalogue — because a catalogue that is present but missing ONE key
+leaves that one label raw, and nothing else fails.
+
+**Two details a later change must not undo.** The `=>` references resolve
+against the plugin's OWN file (that is what makes the rule single and testable),
+so a cross-file reference such as upstream's `=> core.ref.save_changes` fails the
+build rather than rendering — write the core catalogue's text out instead
+(`submit_button: Save Changes`). And the keys are complete literals, never
+assembled from a prefix (`'flarum-lock.forum.discussion_controls.' + (…)`): a
+concatenated key cannot be grepped for and nothing can check its half, which is
+exactly how a raw key reaches the screen unnoticed. Both lock and sticky were
+written that way and are now literal.
+
+### 16f. The suspend notice, and what each of the four still lacks
+
+`flarum/suspend` gives a suspended account a `SuspensionInfoModal` on boot (its
+`checkForSuspension()`), and this port now does the same: the reason, the
+message and the end date are published on the account's OWN record (the user
+resource carries them only to its owner), so the notice needs no request. It is
+shown once per suspension, keyed on the end date — a NEW suspension ends at a
+different time, so it is a new notice, while a reload shows nothing.
+
+Not ported from the four, and each is a surface rather than a label:
+
+* `flarum/likes`' **"liked by" line**, its **likers modal**
+  (`Users Who Like This`) and its **profile tab**. The line reads
+  `post.likes()` and needs the user RESOURCES in the store, so it means a
+  default include of a relation whose size is unbounded per post — a query cost
+  on every listing for a line under every post. The button, the count and the
+  notification are here.
+* `flarum/lock`'s and `flarum/sticky`'s **`post_stream` event posts** ("X locked
+  the discussion") and their **notifications**: this port records no lock/sticky
+  event in the stream, so there is nothing to render.
+* `flarum/suspend`'s **suspension notifications** (`userSuspended` /
+  `userUnsuspended`): the server sends neither, and registering a component for
+  a notification that never arrives is the dead-tag problem in another form.
+* the **admin settings** each extension offers (sticky's pinning switches,
+  likes' `like_own_post`), which are server-side settings this port reads
+  directly; `sitemap` and `gamification` are the plugins that publish admin
+  settings, and they do it through the payload.

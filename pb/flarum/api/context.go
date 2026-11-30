@@ -269,6 +269,28 @@ func CanEditPost(e *core.RequestEvent, postID string) (bool, error) {
 	return server.canEditPostAsAuthor(e, postID)
 }
 
+// CanEditPostForActor reports whether an ACCOUNT may edit a post, by the
+// forum's OWNERSHIP rule.
+//
+// It exists for the module's plugin adapter, which builds a plugin's
+// `AttributeRequest` from the context and the actor's id — no request event —
+// and needs the same answer the edit endpoint gives. `api.CanEditPost` needs
+// the event, and core routes never put the server in the context (only plugin
+// routes do, through `mountPluginRoute`), so a plugin ATTRIBUTE cannot reach
+// `serverFromContext` at all.
+func (s *Server) CanEditPostForActor(ctx context.Context, actorID, postID string) (bool, error) {
+	if actorID == "" {
+		return false, nil
+	}
+
+	groupIDs, err := s.repo.UserGroupIDs(actorID)
+	if err != nil {
+		groupIDs = nil
+	}
+
+	return s.canActorEditPost(ctx, domain.ActorFor(actorID, false, groupIDs), postID, nil)
+}
+
 // CanDeletePost reports whether the caller may delete a post: the
 // account that wrote it, or a caller the permission service grants the
 // delete permission to.

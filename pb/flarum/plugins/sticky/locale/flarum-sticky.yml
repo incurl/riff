@@ -1,0 +1,30 @@
+# The Sticky extension's English catalogue.
+#
+# Upstream's namespace is `flarum-sticky:`, and this port keeps it: the
+# bundle's `trans()` calls name the same keys upstream's do, so a reader
+# comparing the two catalogues sees the same thing.
+#
+# **THE CATALOGUE IS LOAD-BEARING, NOT DECORATION.** The shell adds the core
+# catalogue plus the ACTIVE locale's, and neither carries an extension's
+# namespace — so without this file the badge tooltip and both moderation
+# labels were the raw keys. The Go side declares
+# `Locale: "plugins/sticky/forum-en.js"` and `scripts/build_flarum_spa.sh`
+# compiles this file with the core's shared `locale-compile.cjs`.
+#
+# Upstream writes the two `sticky` labels as `=> flarum-sticky.ref.sticky`,
+# so the word lives in ONE place (the `ref` section) and the compiler resolves
+# it. That is kept here: an unresolved reference renders literally, which is
+# the trap the compiler exists to close.
+#
+# Only the keys THIS PORT renders are carried: upstream also has the post
+# stream's "stickied the discussion" event posts, the gambit, the admin
+# settings and the excerpt section, and this port has no surface for them.
+flarum-sticky:
+  forum:
+    badge:
+      sticky_tooltip: => flarum-sticky.ref.sticky
+    discussion_controls:
+      sticky_button: => flarum-sticky.ref.sticky
+      unsticky_button: Unsticky
+  ref:
+    sticky: Sticky
