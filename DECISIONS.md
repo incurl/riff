@@ -5,6 +5,43 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A ROUTE IS NOT A DOOR: THE LEADERBOARD PAGE NOBODY COULD REACH (2026-11-30)
+
+Asked where the leaderboard UI was, the answer was `/rankings` \u2014 and nobody
+could find it. The page existed, the route was registered
+(`Extend.Routes().add('rankings', '/rankings', RankingsPage)`), the backend
+served `/api/leaderboard-entries`, and the forum document published
+`canViewRankingPage`. **Nothing linked to it.** The only way to reach the
+leaderboard was to type the URL.
+
+That is the dead-affordance failure running the other way round. The
+notification grid's dead checkbox was a control that could not act; this is a
+surface that exists and cannot be reached. Both are invisible to a test that
+asks "does it work" \u2014 the page answers 200 whether or not a human ever
+arrives \u2014 and both look like an instance that never had the feature, which
+is the worst possible reading for an operator who turned it on.
+
+The forum bundle now adds a "Rankings" item to the index sidebar's
+`navItems`, which is where upstream's `fof/gamification` puts it. The item is
+gated on the SAME `canViewRankingPage` attribute the page itself branches on:
+a link offered where the page answers 403 is an affordance the reader cannot
+use, and the gate is therefore the same question asked once.
+
+The smoke flow (`member: the leaderboard is reachable from the index
+sidebar`) is mutation-checked, and the mutation is worth recording because the
+FIRST attempt did not fail: the bundles are `//go:embed`-ed, so editing the
+staged bundle without re-running `go build` changes nothing the running
+binary serves. A test that "passes" against a stale binary is not evidence.
+
+**AND THE POLLS ANSWER IS "NOWHERE", AT THREE LAYERS.** A poll cannot be
+created through any surface: there is no composer modal, there is no create
+route (`POST /api/polls` is absent \u2014 the plugin serves reads and votes only),
+and the `forum_polls` collections all carry `CreateRule = nil`, so not even
+PocketBase's own collection REST can insert one. A superuser can insert rows
+in the admin UI at `/_/`, and that is the whole of it. Recorded in
+`docs/design/flarum/deviations.md` \u00a716c, because the useful answer to "where
+is it" is the list of layers that are missing rather than one of them.
+
 ## THE NOTIFICATION GRID'S CHECKBOXES COULD NOT BE ENABLED (2026-11-30)
 
 The settings page's notification grid renders one row per notification KIND

@@ -23,6 +23,7 @@ import Post from 'flarum/common/models/Post';
 import Discussion from 'flarum/common/models/Discussion';
 import User from 'flarum/common/models/User';
 import Button from 'flarum/common/components/Button';
+import LinkButton from 'flarum/common/components/LinkButton';
 import classList from 'flarum/common/utils/classList';
 
 import { Rank, LeaderboardEntry } from './models';
@@ -63,7 +64,40 @@ export const extend = [
   new Extend.Store().add('ranks', Rank).add('leaderboard-entries', LeaderboardEntry),
 
   // `/rankings` is upstream's route name and path.
+  // `/rankings` is upstream's route name and path.
   new Extend.Routes().add('rankings', '/rankings', RankingsPage),
+
+  // The LINK to the page.
+  //
+  // A ROUTE IS NOT A DOOR. The page existed and nothing pointed at it, so
+  // the only way to reach the leaderboard was to type `/rankings` — a page
+  // nobody can find is a page nobody uses, and the operator who enabled it
+  // sees no difference from an instance that never had it.
+  //
+  // The item is gated on `canViewRankingPage`, the SAME attribute the page
+  // itself branches on: a member without the permission must not be offered
+  // a link that answers 403.
+  //
+  // It goes into the index sidebar's `navItems`, which is where upstream
+  // puts it (`fof/gamification` adds a "Rankings" item under "All
+  // Discussions"). The component is named by PATH because the sidebar is
+  // loaded lazily, so a static import would resolve to `undefined` at
+  // bundle-evaluation time.
+  {
+    extend() {
+      extendMethod('flarum/forum/components/IndexSidebar', 'navItems', function (items) {
+        if (!app.forum.attribute('canViewRankingPage')) return;
+
+        items.add(
+          'rankings',
+          <LinkButton href={app.route('rankings')} icon="fas fa-trophy">
+            Rankings
+          </LinkButton>,
+          60
+        );
+      });
+    },
+  },
 
   // The post's vote attributes have to be registered as MODEL METHODS.
   //

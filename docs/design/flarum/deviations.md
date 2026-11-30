@@ -767,8 +767,20 @@ the alignment work closed the gaps that made even that core misbehave.
   (`maxOptions` and `enableDiscussionPolls` were declared but nothing read
   them, and a control that changes nothing is worse than no control — see
   §10a);
-- **the poll editor** — a poll can be created by the plugin's own tooling, but
-  the frontend has no `AddPoll` modal, so `canEdit` is always false.
+- **the poll editor** — and the gap is THREE layers deep, not just the
+  modal: the frontend has no `AddPoll` modal, there is no create ROUTE
+  (`POST /api/polls` is absent; the plugin serves only `GET /api/polls`,
+  `GET /api/polls/{id}` and `PATCH`/`POST /api/polls/{id}/votes`), and the
+  `forum_polls` / `forum_poll_options` / `forum_poll_votes` collections all
+  carry `CreateRule = nil`. So a poll cannot be created through ANY surface
+  — the only way is a superuser inserting rows in PocketBase's own admin UI
+  (`/_/`). `canEdit` is therefore always false in the forum.
+
+  A poll-creation feature is a chain, not a control: a create route, the
+  permission that governs it, the modal (option rows, the attach-to-first-post
+  rule), and the model registration. Half of it is worse than none — a
+  composer that renders a poll nobody can save is the same dead-affordance
+  class as the disabled notification checkbox.
 
 **A TAG-scoped `discussion.polls.vote` is not honoured.** Upstream's vote policy
 is `$actor->can('polls.vote', $discussion)`, and the tags extension's
@@ -795,6 +807,17 @@ This port implements the CORE of it and the visible surface around it: the
 votes and their two powers, the ranks as resources and as an API, the
 leaderboard in upstream's query shape, the `/rankings` page, the rank stack
 next to a name, and the discussion list's tally.
+
+**THE PAGE HAD NO DOOR.** `/rankings` existed and nothing linked to it, so
+the only way to reach the leaderboard was to type the URL — a page nobody
+can find is a page nobody uses, and an operator who turned gamification on
+saw no difference from one who never had. The forum bundle now adds a
+"Rankings" item to the index sidebar's `navItems`, gated on the SAME
+`canViewRankingPage` attribute the page itself branches on, so a member
+without the permission is not offered a link that answers 403. Pinned by
+the forum smoke's "the leaderboard is reachable from the index sidebar"
+flow, which is mutation-checked: remove the nav extension and the flow
+fails waiting for the link.
 
 **What the alignment pass changed**, each a disagreement that produced no error:
 

@@ -531,6 +531,37 @@ const flows = [
     },
   },
   {
+    // A ROUTE IS NOT A DOOR.
+    //
+    // The leaderboard page existed at `/rankings` and NOTHING pointed at it, so
+    // the only way to reach it was to type the URL. A page nobody can find is
+    // a page nobody uses, and the operator who enabled gamification sees no
+    // difference from an instance that never had it.
+    //
+    // The link is gated on `canViewRankingPage`, the same attribute the page
+    // branches on — so the test also pins that the gate is OPEN for a member.
+    name: 'member: the leaderboard is reachable from the index sidebar',
+    as: 'member',
+    async run({ page }) {
+      await page.goto(`${baseUrl}/forum/`, { waitUntil: 'networkidle' });
+
+      const link = page.locator('.IndexPage-nav a', { hasText: 'Rankings' });
+      await link.first().waitFor({ timeout: TIMEOUT });
+
+      const href = await link.first().getAttribute('href');
+      if (!href || !href.includes('/rankings')) {
+        throw new Error(`the Rankings link points nowhere useful: ${href}`);
+      }
+
+      // And it opens the page the link promises — not the SPA shell with a
+      // 200, which is how an unrouted path presents itself.
+      await link.first().click();
+      await page.waitForURL((url) => url.pathname.includes('/rankings'), { timeout: TIMEOUT });
+
+      await page.locator('.RankingsPage, .Leaderboard').first().waitFor({ timeout: TIMEOUT });
+    },
+  },
+  {
     name: 'wiki: a renamed site reaches the served shell',
     async run({ auth }) {
       const before = await api('/wiki/api/branding');
