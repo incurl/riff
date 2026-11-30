@@ -5,6 +5,283 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE POCKETBASE LEVERAGE AUDIT, PART 2: THE FRAMEWORK SERVICES RIFF STILL OWNS (2026-11-30)
+
+The first leverage audit (2026-10-26, below) asked whether riff *misuses*
+PocketBase and found four defects, all fixed. This one asks the other question:
+**which PocketBase subsystems still have no caller here at all?** It was done by
+reading the pinned framework (`pocketbase v0.40.6`) and then grepping this repo
+for each API, so every claim below is a path plus a grep result, not an
+impression.
+
+**The data layer is genuinely native; the framework services are not.** riff
+uses collections, indexes and rules as the authority (`CanAccessRecord` in the
+feed, the file surface, FTS, stats and attachments), `PublicExport` as the only
+projector, record *and* request hooks, `RunInTransaction`, the filesystem, cron,
+the mailer, the `auth.Providers` registry with `_externalAuths`, and
+`SubscriptionsBroker` as a bus. That is why the gaps below are all one layer up:
+scheduling, throttling, identity lifecycles, storage placement, batching, and
+the read pipeline's `expand`/`enrich` contract.
+
+**Status: recorded, not implemented.** Nothing in this entry was changed. It is
+here so the next reader can pick an item knowing the evidence and the
+constraint, or decline it with a reason, instead of rediscovering it.
+
+### 1. Backups: an entire subsystem with no caller (P0)
+
+`Settings.Backups` (`Cron`, `CronMaxKeep`, an S3 target), `CreateBackup`,
+`RestoreBackup`, `OnBackupCreate`, `OnBackupRestore` and the admin UI's Backups
+tab all exist. `grep -rn 'CreateBackup\|RestoreBackup\|Settings().Backups'`
+returns **nothing** in production code, and nothing in `scripts/` or `fly.toml`.
+
+This instance loses more than most from that gap, because some of its most
+valuable data is not in a table: the wiki's Markdown pages are files under
+`<DataDir>/leafwiki`, and every uploaded byte — memos' attachments, the forum's
+uploads and branding, the wiki's logo/favicon — is a record *file* in
+`pb_data/storage` rather than a column. A PocketBase backup zips the **data
+directory**, so one schedule covers the SQLite database (memos, spaces,
+attachments, devices, forum collections, PATs) and those files together — and the
+deployment is a single Fly volume with no offsite copy and no `release_command`
+(that would run on a machine without the volume).
+
+`CreateBackup` is also the only correct point to quiesce the wiki's
+`userdata.json` / `branding.json` writes (they are atomic already) and to log
+what the backup covers. Today the answer to "what is our restore story" is
+"the operator remembers the admin UI".
+
+### 2. The built-in rate limiter, and the trusted proxy that gates it (P0, security)
+
+PocketBase binds `rateLimit()` **globally** (`apis/base.go:30-36`) and supports
+per-label rules, per-collection tags and an IP/CIDR exclusion list. It ships
+disabled (`core/settings_model.go`: `RateLimits.Enabled: false`) and **riff never
+enables it**.
+
+riff's own limiter is wired into exactly two trees, `pb/connect` and `pb/api`
+(`grep -rn 'ratelimit\.' --include='*.go'`). Every other surface has no
+throttle at all: `POST /forum/login`, `POST /wiki/api/auth/login`, the wiki's
+write routes, and `/bark/*` (registration and push, the softest endpoints in the
+binary). PB's limiter would cover them by route label without touching those
+packages.
+
+It is disabled for a reason the repo already records as a caveat: `IPKey` uses
+`e.RealIP()` (`pb/connect/ratelimit.go:40-45`), and `RealIP` reads
+**`Settings.TrustedProxy.Headers`** (`core/event_request.go:40-70`). That setting
+is never configured, so behind caddy every caller resolves to the proxy's
+loopback address and shares one bucket — which is why `AGENTS.md` says
+`RIFF_RATE_LIMIT` stays unset behind caddy "until PocketBase's trusted-proxy
+setting lists the forwarded header". The `IPKey` doc comment ("already honours
+the operator-configured trusted-proxy headers, so an instance reached through a
+reverse proxy sees the real client and not the proxy") is true only once someone
+configures them; with none, "the real client" is the proxy.
+
+The same address is also used by the activity log and by
+`pb/api/file_access_log.go:204-206`, so those records show the proxy too.
+
+**And the alternative plumbing is dead.** `profile.TrustedProxies`
+(`internal/profile/profile.go:47`) is populated by nobody; `internal/clientip`
+(a complete resolver with tests) has no production caller — `ParseTrustedProxies`
+appears only in `clientip_test.go`, and `clientip.FromContext` is read once, at
+`server/mcp/adapter.go:129`, from a context that `WithClientIP` never populates
+in production. The design in `docs/design/api-abuse-controls.md` ("derive the
+client address in one place from a configurable set of trusted proxies") has two
+implementations and neither is wired.
+
+Related, and narrower: `Settings.SuperuserIPs` **is** enforced on every request
+by the global `superuserIPsWhitelist` middleware, but the whitelist is not
+checked when the token is MINTED — only `apis.RecordAuthResponse` does that
+(`apis/record_helpers.go:46-51`), and riff never calls it. A whitelisted-admin
+instance therefore hands out a token to any IP; the token is useless, but the
+sign-in "succeeds".
+
+### 3. S3: the framework already does it, and the bridge's output has no reader (P1)
+
+`app.NewFilesystem()` has been S3-aware for many releases
+(`core/base.go:750-780`): enabling `Settings.S3` moves **all record files**
+(attachments, avatars, forum uploads and branding, wiki logo/favicon, the
+thumbnail cache) into the bucket, canonically, with no local copy.
+
+Instead, `pb/hooks/storage_bridge.go` (October 2026) mirrors only `attachments`
+(`shouldMirrorCollection`, `storage_bridge_helpers.go:83`), uploads the bytes by
+hand and writes the URL into `remote_url` (`storage_bridge.go:108`). **Nothing
+reads `remote_url`** — there is no reader in `pb/connect`, `pb/api` or
+`web/src`; the only consumer is the bridge's own delete path, and
+`pb/api/file_serve.go:178` still serves from the local filesystem.
+
+So the configured backend duplicates bytes and changes nothing an operator can
+observe: avatars, forum uploads, wiki branding and thumbnails are not mirrored,
+and a file whose local copy disappeared would 404 despite the "remote" store.
+The two honest endings are to point `Settings.S3` at the bucket and delete the
+bridge and the column, or to serve `remote_url` and document it. Leaving it is
+the only option with no upside.
+
+### 4. The auth response pipeline: four logins, none of them PocketBase's (P1)
+
+`apis.RecordAuthResponse` (`apis/record_helpers.go:36-130`) is not one thing: it
+enforces `Settings.SuperuserIPs` at mint time, evaluates the collection's
+**`AuthRule`**, runs MFA (`_mfas`), sends the `_authOrigins` login alert,
+enriches/expands the returned record, applies `emailVisibility`, sets the auth
+cookie, and mints the token with the collection's `AuthToken.Duration`.
+
+Every login path here hand-mints with `record.NewAuthToken()` instead:
+
+- `pb/connect/auth.go` (`SignIn`, `RefreshToken`) and `pb/connect/auth_sso.go`
+- `pb/flarum/session/session.go:503`
+- `pb/leafwiki/auth.go:154` (the one that also reads the collection's duration,
+  at `:159`)
+
+Each skipped feature has a concrete consequence, and each is a control an
+operator can reach for:
+
+- **`users.AuthRule` is inert.** Setting `authRule = "verified = true"` in the
+  admin UI blocks PB's native `/api/collections/users/auth-with-password` and
+  changes nothing here; `loadAuthToken` does not re-check the rule either, so a
+  token minted by riff lives out its full lifetime. A switch that does nothing
+  is the same class as the dead forum controls recorded elsewhere in this file.
+- **No MFA, OTP, verification, password reset or email change.** The only
+  occurrences of `request-password-reset|request-otp|verification` under `pb/`
+  are comments (the mail doc, the users migration's "when the community
+  verification flow lands", the forum session's "stays with the host"); there is
+  no route in any package. A user who forgets a password has no in-app path at
+  all — the forum already removed its "Forgot password?" link for the same
+  reason.
+- **No login alerts.** `_authOrigins` is written only by `authAlert`
+  (`apis/record_helpers.go:589-620`), which only `recordAuthResponse` calls, so
+  it is never written here; the `OnMailerRecord*` hooks are never bound because
+  the flows do not exist.
+- **No "log out everywhere".** `record.RefreshTokenKey()` is used nowhere and
+  `SignOut` is a documented no-op (`pb/connect/auth.go:104-108`).
+- **The reported expiry is not the token's.** `auth.go:100`, `auth.go:124` and
+  `auth_sso.go:184` hardcode 14 days, while `NewAuthToken()`
+  (`core/record_tokens.go:47-72`) uses the collection's duration — PocketBase's
+  default is **5 days** (432000s) and no migration here changes it. The client
+  refreshes on a schedule the token does not have; an operator who sets 14 days
+  in the admin UI would make the constant right by accident.
+- **PB's own system mail would link to `http://localhost:8090`**, because
+  nothing writes `Settings.Meta.AppURL` (see §6).
+
+The minimal fix is not "add SSO"; it is to call `apis.RecordAuthResponse` (or at
+least evaluate `AuthRule`, send the alert, and read the duration) from the three
+handlers. The reset/verification routes are worth adding only when a frontend
+grows the screens — but the backend's answer to "is this control wired" should
+be yes or no, not "it depends which login you used".
+
+### 5. The record pipeline: synthesized events, no `expand`, per-id reads (P1/P2)
+
+**`pb/connect/records.go` builds a fake `*core.RequestEvent`** so PocketBase's
+`OnRecord*Request` hook chain fires, because Connect handlers run as superuser
+and the rules/hooks only run on the collection CRUD pipeline. It is correct and
+carefully commented, but it mirrors framework internals
+(`RequestEventKeyInfoContext`), and every rule now has to be reachable through
+two entry points.
+
+**`?expand` is not honoured.** `recordToJSON` always emits `"expand": {}`
+(`pb/api/upstream_memos_rest_records_crud.go:262-290`) and no handler reads the
+parameter. Upstream Memos' REST contract expands on request, so a client that
+asks gets a **200 with an empty object** — the silent-wrong-shape class this log
+keeps recording.
+
+**`ExpandRecords` / `FindRecordsByIds` / `EnrichRecord` have no caller.** The
+Memos feed does the opposite of an N+1 on purpose (`pb/connect/memo_prefetch.go`
+reads a whole page's children in four queries) — but the forum's `included`
+walk resolves **per distinct identifier** (`repo.FindPost`,
+`repo.FindDiscussion`, `relatedUser` in `pb/flarum/api/included.go:335-375`),
+which is one query per related account/post/discussion per page.
+`ExpandRecords` batches one query per relation for the whole slice
+(`core/record_query_expand.go:20-55`, via `FindRecordsByIds`), and
+`apis.EnrichRecord` is the framework's own "apply `?fields` + `?expand` to this
+record" helper.
+
+**`OnRecordEnrich` is unbound**, so the Memos REST shim, the admin UI and any
+external `/api/collections` reader see different shapes from the SPA's Connect
+responses — no computed avatar or attachment URL, no shared projections.
+
+**`e.RequestInfo()` / `e.Bind` are avoided**, so each surface re-parses
+`page/per_page/filter/sort` and `?fields` / `skipTotal` do not exist on the
+shim at all.
+
+### 6. The instance's identity has two homes (P2)
+
+| Fact | PocketBase's home | riff's home | Who reads which |
+| --- | --- | --- | --- |
+| Canonical URL | `Settings.Meta.AppURL` | `RIFF_INSTANCE_URL` | `GetInstanceProfile` → the SPA's copied/share links (`pb/connect/instance.go:112`, `MemoDetailSidebar.tsx:152`) reads Meta; notification mail, the sitemap origin and the MCP allow-list read the env var |
+| App name | `Settings.Meta.AppName` ("Acme") | `instance_settings.GENERAL` + `pb/umbrella` | the admin UI and the mailer's sender name vs the SPA, the forum and the wiki |
+
+`mail.Apply` deliberately writes only SMTP and `Meta.Sender*`
+(`pb/mail/mail.go:159-219`), so `Meta.AppURL` stays at PocketBase's default
+`http://localhost:8090` until an admin edits the admin UI. On a fresh container
+that means copied memo links point at `localhost` while emails point at the real
+host — the two halves of the same fact disagreeing.
+
+`OnSettingsUpdateRequest` / `OnSettingsReload` are unbound as well: nothing
+reacts when an operator changes a setting in the admin UI (turning on S3 or
+backups, editing Meta), so a boot-time mirror is the only place the two homes
+can be reconciled.
+
+### 7. What is deliberate, so it is not a finding
+
+Recorded here so the next audit does not re-open them:
+
+- **`/api/realtime` and the `OnRealtime*` hooks** are not used, on purpose
+  ("LIVE REFRESH IS A POLL, NOT A WEBSOCKET", 2026-11-25, and the "WHY NOT
+  POCKETBASE'S REALTIME PROTOCOL" paragraph in it). The broker *is* used:
+  `/api/v1/sse` registers clients into it (`pb/api/spa_sse.go:88`) and the forum
+  runs an embedded Centrifuge node. The wiki has no realtime at all, which is a
+  wiki decision rather than a PocketBase one.
+- **The custom `/file/...` surface** is required because PocketBase's native
+  file URL lives at the listener root, which caddy does not proxy. The price is
+  that `Record.NewFileToken()` and the framework's `?thumb=` machinery
+  (`fileField.Thumbs`, singleflight, `PB_THUMBS_MAX_WORKERS`) are structurally
+  unreachable, so `pb/api/file_thumbnail.go` and `internal/signedurl` stay. They
+  are duplicates of a framework feature, not omissions.
+- **`instance_settings` instead of `_params`**, and the forum's own permission
+  model and `forum_settings`, are deliberate: both need a proto/JSON:API shape
+  the framework settings do not carry.
+- **`pb/jobs` over Backlite** is not an under-used PocketBase feature;
+  PocketBase has no job queue. It uses PB's cron and its own SQLite correctly.
+
+### 8. Per-module summary
+
+| Module | Uses natively | Under-used / missing |
+| --- | --- | --- |
+| Memos core (`pb/connect`, `pb/api`, `pb/hooks`) | collections + indexes (52 migrations), `CanAccessRecord`, `PublicExport`, record + request hooks, transactions, filesystem, broker, cron, SMTP/`NewMailClient`, OAuth2 registry + `_externalAuths`, own FTS5 | backups, PB rate limits + trusted proxy, S3, batch, `RecordAuthResponse` family, `expand`/`fields`, `Enrich`, `RequestInfo`/`Bind`, Meta identity |
+| LeafWiki (`pb/leafwiki`) | the `users` collection + its avatar field, `NewFilesystem` for branding | backups (the pages exist only on disk), throttling on the write routes, realtime, search (in-memory; the FTS machinery serves memos only), user-lifecycle hooks (a rename/delete never touches the index) |
+| Bark (`pb/bark`) | one collection as a KV store, MCP tools, APNs client | throttling on `/bark/*`, device identity through an auth collection (alerts/revocation), backup coverage (free once §1 lands) |
+| Flarum (`pb/flarum`) | `users`, filesystem, mailer, **cron** (sitemap), transactions, `CascadeDelete` (7 relations), migrations | throttling (login), `RecordAuthResponse`, `ExpandRecords`/`FindRecordsByIds`, batch for admin/permission writes; realtime and settings are deliberate |
+| Plugins (tags, likes, polls, gamification, statistics, sitemap, uploads, markdown) | collections, `CascadeDelete`, cron (sitemap), filesystem, `RequireSuperuserAuth` (queue) | statistics and the leaderboard aggregate in Go over `FindAllRecords` (a documented portability trade-off; `dbx` `GroupBy` would do it in SQL) |
+| Jobs (`pb/jobs`) | Backlite on PocketBase's own SQLite, PB cron | outcomes go to `slog`, not the admin UI's Logs collection, so two audit trails exist |
+
+### 9. Order, if someone picks this up
+
+1. **Backups** — schedule + offsite; one boot hook or three settings. The only
+   item whose absence is unrecoverable.
+2. **`Settings.TrustedProxy`, then `Settings.RateLimits`** — fixes the shared-IP
+   bucket, makes `RIFF_RATE_LIMIT` safe to enable, and covers the forum, the
+   wiki and bark for the first time. Then wire or delete
+   `Profile.TrustedProxies` / `internal/clientip`.
+3. **Auth reality** — call `RecordAuthResponse` from the three logins (or
+   explicitly record that `AuthRule`/MFA/OTP are inert here); read the
+   collection's duration instead of writing 14; use `RefreshTokenKey` for a
+   real sign-out-everywhere.
+4. **S3** — retire the bridge and `remote_url`, or serve them.
+5. **`expand` + `ExpandRecords` + `EnrichRecord`** — the Memos shim's empty
+   `expand` object is the one that is already wrong on the wire; the forum's
+   per-id walk is the one that costs queries.
+6. **Meta identity** — mirror `RIFF_INSTANCE_URL` and the umbrella's name into
+   `Settings.Meta` at boot so links, mail, the sitemap and the admin UI agree.
+
+Verification, using the routes and commands the repo already has:
+`go test -count=1 ./pb/... ./server/mcp/...`;
+`go test -count=1 -run 'TestV0PatPath_MoeMemosBoot|TestV1SurfaceEveryClientOpAnswers' ./pb/api/`
+for the REST shape changes; `curl -i -X POST /api/batch` to confirm the 403 is
+still intentional if batch is declined; and `go test -count=1 -run
+'TestForum_TheAdmin|TestAdmin_TheMailPage' ./pb/flarum/` for anything touching
+the admin payload.
+
+The pattern behind almost every item is the one the dead forum controls already
+taught: **a capability that exists is not a capability that is wired** — a
+setting nothing reads, a backup nothing schedules, a rule nothing evaluates, and
+an `expand` object nothing fills all read as "implemented" from the outside.
+
 ## AN EMPTY STRING IS NOT AN ABSENT DATE, AND A POST'S `contentType` IS ITS KIND (2026-11-30)
 
 Two wire-contract faults, both invisible to every Go test, together made the
