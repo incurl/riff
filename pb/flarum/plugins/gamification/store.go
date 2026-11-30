@@ -111,6 +111,9 @@ func postVoteState(app core.App, physical, postID, actorID string) (voteState, e
 			state.upvoters = append(state.upvoters, identifier)
 		case VoteDown:
 			state.downvoters = append(state.downvoters, identifier)
+		default:
+			// A vote with any other value counts towards the tally and
+			// belongs to neither list.
 		}
 
 		if actorID == "" || record.GetString("user") != actorID {
@@ -122,6 +125,8 @@ func postVoteState(app core.App, physical, postID, actorID string) (voteState, e
 			state.up = true
 		case VoteDown:
 			state.down = true
+		default:
+			// Neither an upvote nor a downvote.
 		}
 	}
 
@@ -201,15 +206,6 @@ func userScore(app core.App, votesPhysical, postsPhysical, userID string) (int, 
 // The HIGHEST one is the singular answer. A lowest-first reading would
 // report "Rookie" for an account that has passed "Veteran", which is the
 // opposite of what the badge is for.
-func userRank(app core.App, ranksPhysical, votesPhysical, postsPhysical, userID string) (string, error) {
-	score, err := userScore(app, votesPhysical, postsPhysical, userID)
-	if err != nil {
-		return "", err
-	}
-
-	return rankForScore(app, ranksPhysical, score)
-}
-
 // rankForScore returns the name of the highest rank a score has earned.
 //
 // It is the half of `userRank` that does not need the score, so the caller
