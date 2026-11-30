@@ -143,6 +143,7 @@ export default class RealtimeClient {
     // lifetime; `close()` unregisters it.
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', this.onVisibilityChange);
+      document.addEventListener('pageshow', this.onPageShow);
     }
   }
 
@@ -264,6 +265,7 @@ export default class RealtimeClient {
     }
     if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
+      document.removeEventListener('pageshow', this.onPageShow);
     }
 
     const socket = this.socket;
@@ -500,6 +502,78 @@ export default class RealtimeClient {
 
     this.connect();
   };
+
+  /**
+   * Reconnects when the page is restored from the back/forward cache.
+   *
+   * A page restored from the BFCACHE comes back with its JavaScript state
+   * intact — including `this.connected`, which still says "connected"
+   * because nothing told the page that the socket died while it was in the
+   * cache. The browser does not fire `visibilitychange` for a bfcache
+   * restore, so the `visibilitychange` handler above never runs, and the
+   * page sits there with a socket that is gone: no events, no recovery, and
+   * no reconnect.
+   *
+   * Upstream's `flarum/realtime` handles this with a `pageshow` listener
+   * and a `persisted` check, and FORCES a reconnect — it does not ask
+   * whether the socket is still open, because the socket is a Pusher
+   * instance that may be alive but stale (its channels were bound to a
+   * connection the browser has since torn down).
+   *
+   * The forced reconnect is what makes this correct rather than merely
+   * defensive: the recovery position is re-sent on the new socket, so the
+   * channel's history replays what was missed.
+   */
+  protected onPageShow = (event: Event): void => {
+    // `persisted` is the bfcache flag. It is read off the event rather than
+    // typed as a `PageTransitionEvent`, because the DOM lib's
+    // `DocumentEventMap` does not carry `pageshow` — so the narrower type
+    // is not assignable to the listener signature the overload accepts.
+    const persisted = (event as Event & { persisted?: boolean }).persisted;
+    if (!persisted) return;
+    if (this.closed) return;
+
+    this.reconnect();
+  };
+
+  /**
+   * Replaces the socket with a fresh one.
+   *
+   * The old socket is closed and a new connection is opened, so the
+   * channels are re-subscribed on a live socket — and each channel's
+   * recovery position is re-sent with the subscribe, which is what makes the
+   * server replay what was missed.
+   */
+  protected reconnect(): void {
+    // The channels are marked not-live FIRST, so the next socket subscribes
+    // them again.
+    //
+    // The close handler does the same thing, but it runs when the socket
+    // closes — which is AFTER `connect()` has already opened the new one.
+    // Without this, the new socket's subscribe is skipped (the channel is
+    // still marked live from the old one), and the page ends up connected to
+    // a socket it is subscribed to nothing on.
+    for (const state of this.channels.values()) state.live = false;
+
+    const socket = this.socket;
+    this.socket = null;
+    this.connected = false;
+
+    // A pending reconnect timer would fire a second connection.
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    try {
+      socket?.close();
+    } catch {
+      // A socket that is already gone is the normal case here.
+    }
+
+    this.attempts = 0;
+    this.connect();
+  }
 }
 
 /** Projects a join/leave `ClientInfo` onto the forum's presence user. */

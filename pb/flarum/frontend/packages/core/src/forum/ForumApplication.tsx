@@ -130,6 +130,43 @@ export default class ForumApplication extends Application {
     this.unregisterNotifications = this.realtime.subscribe(userChannel(id), (event) => {
       if (event.type !== 'notification.created') return;
 
+      // The notification is PUSHED INTO THE STORE, so the inbox renders it
+      // without a refetch.
+      //
+      // Upstream's `flarum/realtime` publishes the notification as a JSON:API
+      // document and the client answers with `app.store.pushPayload(data)`:
+      // the resource lands in the store, and the inbox list — which reads
+      // the store — shows it at once.
+      //
+      // This port published a summary (`{id, kind, user}`), which
+      // `pushPayload` cannot consume: it wants a document with `data`, and
+      // the records the relationships point at under `included`. So the only
+      // thing the client could do was bump the badge counter, and the inbox
+      // stayed stale until the reader reloaded the page.
+      //
+      // The payload is the RESOURCE, so it is pushed with the same call the
+      // API response would use. A payload that is not a document (an older
+      // server, or the summary fallback) is ignored rather than pushed: a
+      // half-resource in the store is a row that renders blank.
+      const payload = event.data as any;
+      if (payload && payload.data && payload.data.type) {
+        try {
+          const model = this.store.pushPayload(payload);
+
+          // The store is where the RELATIONSHIPS are resolved; the LIST is
+          // where the ROWS come from. `NotificationList` maps
+          // `state.getPages()`, so a notification that is only in the store
+          // is not shown — the list has to be told about it as well.
+          if (model) {
+            this.notifications.prepend(model as any);
+          }
+        } catch {
+          // A store that rejects the resource leaves the badge bumped and
+          // the inbox stale — which is where this port already was, so a
+          // failure here is not worse than the old behaviour.
+        }
+      }
+
       user.pushAttributes({ newNotificationCount: (user.newNotificationCount() ?? 0) + 1 });
       m.redraw();
     });

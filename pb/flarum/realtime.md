@@ -234,7 +234,7 @@ while its posts streamed in.
 | `discussion.deleted` | `forum` + `discussion:{id}` | same | a discussion is deleted |
 | `post.liked` | `discussion:{id}` + `user:{postAuthorId}` | `postId`, `discussionId`, `userId` (the liker), `postAuthorId` | a `forum_likes` row is created |
 | `post.unliked` | `discussion:{id}` + `user:{postAuthorId}` | same | a like row is deleted |
-| `notification.created` | `user:{id}` | `id`, `kind` (the row's `type`), `user` | a `notifications` row is created |
+| `notification.created` | `user:{id}` | the notification's **JSON:API document** — `data` (the resource) and `included` (the records its relationships point at) | a `forum_notifications` row is created |
 
 Two consequences worth knowing before debugging:
 
@@ -246,6 +246,38 @@ Two consequences worth knowing before debugging:
   discussion page does not branch on it (it re-reads the stream either way), but
   the field is there for a client that wants to.
 
+### The notification is a RESOURCE, not a summary
+
+Every other event carries a small summary — the ids the page needs to fetch
+what changed. The notification is different: it carries the notification's
+**JSON:API document**, and the client pushes it into the store with
+`app.store.pushPayload(data)`.
+
+That is upstream's `flarum/realtime` contract, and it is what makes the inbox
+live: the resource lands in the store, so the row renders without a refetch.
+The summary form (`{id, kind, user}`) is **not** consumable by
+`pushPayload` — it wants a document with `data`, and the records the
+relationships point at under `included`. So a summary can only bump the badge
+counter, and the inbox stays stale until the reader reloads the page.
+
+The `included` half is not optional. The frontend resolves a relationship
+through the store (`Model.hasOne` is `store.getById(type, id)`), so a
+relationship whose target never arrived reads as **absent** — and a
+notification whose `fromUser` is missing renders a **blank row**. The
+notification therefore carries its author and its recipient.
+
+The document is built by `api.NotificationDocument`, from the SAME projection
+the API serves — so a notification that arrives over the socket is shaped
+exactly like one that was fetched.
+
+**THE HOOK IS BOUND TO `forum_notifications`, NOT `notifications`.** The host
+owns a `notifications` collection too — the memos side's inbox, whose `type`
+field allows only `SPACE_INVITATION`, `MEMO_COMMENT` and `MEMO_MENTION`. The
+forum's inbox is `forum_notifications`, and that is what the repository writes
+to and what carries the forum's kinds (`postLiked`, `commentOnPost`,
+`userMentioned`, …). A hook bound to the host's collection is a hook that
+never runs: the badge stayed frozen until the page was reloaded.
+
 ## Where publications come from
 
 Every write is announced by a **collection-level after-success hook**, never by
@@ -254,7 +286,7 @@ the handler that performed it:
 ```go
 app.OnRecordAfterCreateSuccess("forum_posts").BindFunc(…publishPost(EventPostCreated)…)
 app.OnRecordAfterCreateSuccess("forum_likes").BindFunc(…publishLike(EventPostLiked)…)
-app.OnRecordAfterCreateSuccess("notifications").BindFunc(…publish(ChannelUser(id), …)…)
+app.OnRecordAfterCreateSuccess("forum_notifications").BindFunc(…publish(ChannelUser(id), …)…)
 ```
 
 This is deliberate. A post is created by the core's reply handler, by the import
@@ -365,7 +397,7 @@ before reporting "the feed went quiet" as a bug:
 
 | Where | Subscribes to | On an event |
 | --- | --- | --- |
-| `ForumApplication` | `user:{id}` of the signed-in account | `notification.created` → increments `newNotificationCount` and redraws. The badge is a client-side counter that opening the list zeroes, so a refetch could never have done this. |
+| `ForumApplication` | `user:{id}` of the signed-in account | `notification.created` → **pushes the resource into the store** (`app.store.pushPayload`), **prepends it to the notification list**, increments `newNotificationCount` and redraws. The badge is a client-side counter that opening the list zeroes, so a refetch could never have done this — and the list has to be told separately, because `NotificationList` renders the paginated state's OWN pages, not the store. |
 | `IndexPage` | `forum` | `discussion.created/updated/deleted` and `post.created` → `app.discussions.revalidate()`, which re-requests page 1 **without clearing first** — the list stays rendered, and the reader keeps their scroll position and the active filter (a `clear()` would blank it behind a spinner for a request they never made). |
 | `DiscussionPage` | `discussion:{id}` | `post.created`/`post.deleted` → `catchUp()`; `post.updated` → re-read the discussion, then `catchUp()`; `discussion.updated` → re-read the discussion (the hero and the controls read the model). |
 | `ViewersBadge` | — (renders presence) | Re-renders from `app.realtime.viewers(channel)`. |
@@ -436,7 +468,7 @@ client needs is small. Its whole public surface is five methods:
 | `onPresence(channel, handler)` → unsubscribe | Called immediately with the current viewers, then on every join/leave. |
 | `viewers(channel)` | The current viewers, for a component that renders on redraw (the badge). |
 | `connect()` | Idempotent; called by `subscribe`, so a page never coordinates with boot. |
-| `close()` | Stops reconnecting and unregisters the visibility listener. |
+| `close()` | Stops reconnecting and unregisters the visibility and page-show listeners. |
 
 It is created lazily on `ForumApplication` (`app.realtime`), because the URL
 depends on the forum document's `basePath`, which is only known after the boot
@@ -453,6 +485,16 @@ Behaviour that is easy to get wrong a second time:
 - **`{type, data}` is unwrapped here**, not in the pages: a publication that
   does not carry a string `type` is dropped, so a page's switch never sees a
   malformed event.
+- **A page restored from the BACK/FORWARD CACHE reconnects.** The browser fires
+  no `visibilitychange` for a bfcache restore, and the page's own state
+  still says "connected" — the socket died while the page was in the cache
+  and nothing said so. So the client listens for `pageshow` with `persisted`
+  set and forces a reconnect. The reconnect marks the channels not-live
+  FIRST, so the new socket subscribes them again (otherwise the subscribe is
+  skipped and the page is connected to a socket it is subscribed to nothing
+  on), and each channel re-sends its recovery position — which is what makes
+  the server replay what was missed. Upstream's `flarum/realtime` does the
+  same thing.
 
 ## What it deliberately does not do
 

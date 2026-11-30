@@ -65,7 +65,7 @@ func (r *Repository) ListNotifications(userID string, limit, offset int) ([]*dom
 
 	notifications := make([]*domain.Notification, 0, len(records))
 	for _, record := range records {
-		notifications = append(notifications, notificationFromRecord(record))
+		notifications = append(notifications, NotificationFromRecord(record))
 	}
 	return notifications, total, nil
 }
@@ -140,8 +140,24 @@ func (r *Repository) DeleteAllNotifications(userID string) error {
 	return nil
 }
 
-// notificationFromRecord projects a notifications record.
-func notificationFromRecord(record *core.Record) *domain.Notification {
+// NotificationFromRecord projects a notifications record as a method, so a
+// caller that has the repository can reach it.
+//
+// It is a method and not only a function because the realtime hub holds a
+// repository, and the hub publishes the notification as a JSON:API document
+// built from this projection — so a notification that arrives over the
+// socket is shaped exactly like one that was fetched.
+func (Repository) NotificationFromRecord(record *core.Record) *domain.Notification {
+	return NotificationFromRecord(record)
+}
+
+// NotificationFromRecord projects a notifications record.
+//
+// It is exported because the realtime hub publishes the notification as a
+// JSON:API document, and that document is built from the same projection
+// the API serves — so a notification that arrives over the socket is
+// shaped exactly like one that was fetched.
+func NotificationFromRecord(record *core.Record) *domain.Notification {
 	notification := &domain.Notification{
 		ID:           record.Id,
 		UserID:       record.GetString("user"),

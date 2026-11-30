@@ -402,6 +402,78 @@ func notificationResource(notification *domain.Notification) Resource {
 	}
 }
 
+// NotificationDocument builds the JSON:API document a notification is
+// published as over the realtime channel.
+//
+// It is the document the frontend's `app.store.pushPayload` consumes: the
+// resource under `data`, and the records its relationships point at under
+// `included`.
+//
+// The `included` half is not optional. The frontend resolves a relationship
+// through the STORE (`Model.hasOne` is `store.getById(type, id)`), so a
+// relationship whose target never arrived reads as ABSENT — and a
+// notification whose `fromUser` is missing renders a BLANK ROW in the inbox.
+// The upstream generator has the same requirement, and the same reason.
+//
+// The notification is serialized for its RECIPIENT: the fields it may see
+// are the ones it would see by fetching it. The upstream generator makes the
+// same request with the recipient as the actor.
+//
+// The `included` records are the notification's `fromUser` and its recipient.
+// The reader needs the author (it is what the inbox row shows) and the
+// account itself (the row links to it).
+func NotificationDocument(notification *domain.Notification, users []*domain.User) map[string]any {
+	if notification == nil {
+		return nil
+	}
+
+	resource := notificationResource(notification)
+
+	document := map[string]any{
+		"data": map[string]any{
+			"type":          resource.Type,
+			"id":            resource.ID,
+			"attributes":    resource.Attributes,
+			"relationships": resource.Relationships,
+		},
+	}
+
+	included := make([]map[string]any, 0, len(users))
+	for _, user := range users {
+		if user == nil {
+			continue
+		}
+		included = append(included, map[string]any{
+			"type":          TypeUser,
+			"id":            user.ID,
+			"attributes":    userResourceAttributes(user),
+			"relationships": map[string]any{},
+		})
+	}
+	if len(included) > 0 {
+		document["included"] = included
+	}
+
+	return document
+}
+
+// userResourceAttributes builds an account's attributes.
+//
+// It is the half of the user resource that does not depend on the CALLER, so
+// the realtime payload can carry an account without asking who is reading.
+func userResourceAttributes(user *domain.User) map[string]any {
+	return map[string]any{
+		"username":          user.Username,
+		"displayName":       user.DisplayName,
+		"slug":              user.Username,
+		"avatarUrl":         "",
+		"hasUploadedAvatar": user.AvatarURL != "",
+		"isAdmin":           user.IsAdmin,
+		"joinTime":          timestamp(user.JoinedAt),
+		"lastSeenAt":        timestamp(user.LastSeenAt),
+	}
+}
+
 // identifier builds a resource identifier.
 func identifier(resourceType, id string) any {
 	if id == "" {

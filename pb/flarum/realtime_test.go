@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/websocket"
+
+	"github.com/incurl/riff/pb/flarum/domain"
 )
 
 // realtimeClient is a minimal Centrifuge JSON-protocol client.
@@ -296,6 +298,86 @@ func TestRealtime_APostIsPushedToItsDiscussion(t *testing.T) {
 	require.True(t, ok, "the event must carry a data object: %v", envelope)
 	assert.Equal(t, postID, data["postId"])
 	assert.Equal(t, discussionID, data["discussionId"])
+}
+
+// TestRealtime_ANotificationArrivesAsAResource pins the payload shape of a
+// notification.
+//
+// Upstream's `flarum/realtime` publishes the notification as a JSON:API
+// DOCUMENT and the client answers with `app.store.pushPayload(data)`: the
+// resource lands in the store, so the inbox renders it without a refetch.
+//
+// This port published a summary (`{id, kind, user}`), which `pushPayload`
+// cannot consume — it wants a document with `data`, and the records the
+// relationships point at under `included`. So the client could only bump the
+// badge counter, and the inbox stayed stale until the reader reloaded.
+//
+// The document is what the test pins: `data` carries the resource, and
+// `included` carries the `fromUser` — WITHOUT it the inbox row renders
+// BLANK, because the frontend resolves a relationship through the store.
+func TestRealtime_ANotificationArrivesAsAResource(t *testing.T) {
+	app, _, module := newTestForumModule(t)
+	server := realtimeServer(t, module)
+
+	recipient := testUser(t, app, "realtime_recipient")
+	author := testUser(t, app, "realtime_author")
+
+	token, err := recipient.NewAuthToken()
+	require.NoError(t, err)
+
+	client := dialRealtime(t, server, nil, "access_token="+token)
+	client.connect()
+	require.Contains(t, client.subscribe(ChannelUser(recipient.Id)), "subscribe")
+
+	require.NoError(t, module.repo.CreateNotification(&domain.Notification{
+		UserID:     recipient.Id,
+		Type:       "postLiked",
+		Subject:    "Someone liked your post",
+		Excerpt:    "a post",
+		FromUserID: author.Id,
+	}))
+
+	envelope := client.nextPush()
+	require.Equal(t, EventNotificationCreated, envelope["type"])
+
+	data, ok := envelope["data"].(map[string]any)
+	require.True(t, ok, "the event must carry a data object: %v", envelope)
+
+	// The resource, not a summary.
+	resource, ok := data["data"].(map[string]any)
+	require.True(t, ok, "the payload must carry a `data` resource: %v", data)
+	assert.Equal(t, "notifications", resource["type"])
+	assert.NotEmpty(t, resource["id"], "the resource must carry an id: %v", resource)
+
+	attributes, ok := resource["attributes"].(map[string]any)
+	require.True(t, ok, "the resource must carry attributes: %v", resource)
+	assert.Equal(t, "postLiked", attributes["contentType"])
+
+	// The `fromUser` MUST be in `included`: the frontend resolves a
+	// relationship through the store, so a relationship whose target never
+	// arrived reads as absent — and the inbox row draws blank.
+	included, ok := data["included"].([]any)
+	require.True(t, ok, "the payload must carry the records its relationships point at: %v", data)
+
+	var fromUser map[string]any
+	for _, entry := range included {
+		resource, ok := entry.(map[string]any)
+		require.True(t, ok, "an included entry must be a resource: %v", entry)
+		if resource["id"] == author.Id {
+			fromUser = resource
+		}
+	}
+	require.NotNil(t, fromUser, "the author must be included: %v", included)
+	assert.Equal(t, "users", fromUser["type"])
+
+	// And the relationship must POINT at it.
+	relationships, ok := resource["relationships"].(map[string]any)
+	require.True(t, ok, "the resource must carry relationships: %v", resource)
+	fromUserRelation, ok := relationships["fromUser"].(map[string]any)
+	require.True(t, ok, "the fromUser relationship must be present: %v", relationships)
+	relationData, ok := fromUserRelation["data"].(map[string]any)
+	require.True(t, ok, "the relationship must carry its identifier: %v", fromUserRelation)
+	assert.Equal(t, author.Id, relationData["id"])
 }
 
 // TestRealtime_AHiddenDiscussionIsNotSubscribable pins the permission check

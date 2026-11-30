@@ -5,6 +5,67 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE FORUM'S INBOX NEVER LIVED, AND THE HOOK WAS BOUND TO A COLLECTION NOBODY WRITES TO (2026-11-30)
+
+Comparing the forum's realtime against upstream's `flarum/realtime` found two
+gaps, and one of them was a bug that had been there since the port.
+
+**THE NOTIFICATION HOOK WAS BOUND TO THE HOST'S `notifications`
+COLLECTION.** The forum has TWO collections of that name's shape: the
+host's `notifications` (the memos side's inbox, whose `type` field allows
+only `SPACE_INVITATION`, `MEMO_COMMENT` and `MEMO_MENTION`) and the
+forum's `forum_notifications` (which carries the forum's kinds \u2014
+`postLiked`, `commentOnPost`, `userMentioned`). The repository writes to
+the forum's one \u2014 `Physical("notifications")` resolves through the
+registry, which prepends the `forum_` prefix. The hook said
+`OnRecordAfterCreateSuccess("notifications")`.
+
+**A hook bound to a collection nobody writes to is a hook that never
+runs.** So the notification push never fired: a reader's inbox badge
+stayed frozen until the page was reloaded. The other hooks in the same
+file were right (`forum_posts`, `forum_discussions`, `forum_likes`), so
+the odd one out was the bug rather than the convention.
+
+**THE PAYLOAD WAS A SUMMARY, AND `pushPayload` CANNOT CONSUME ONE.**
+Upstream publishes the notification as a **JSON:API document** and the
+client answers with `app.store.pushPayload(data)`: the resource lands in
+the store, so the inbox renders it without a refetch. This port
+published `{id, kind, user}`, which `pushPayload` cannot use \u2014 it wants
+a document with `data`, and the records the relationships point at under
+`included`. So the only thing the client could do with the summary was
+bump the badge counter.
+
+**THE `included` HALF IS NOT OPTIONAL.** The frontend resolves a
+relationship through the STORE (`Model.hasOne` is `store.getById(type,
+id)`), so a relationship whose target never arrived reads as ABSENT \u2014
+and a notification whose `fromUser` is missing renders a BLANK ROW. The
+notification therefore carries its author and its recipient.
+
+**THE STORE IS NOT THE LIST.** `NotificationList` maps the paginated
+state's OWN pages, so a notification that is only in the store is not
+shown. The client pushes it into the store AND prepends it to the list;
+both halves are needed, and the second is easy to miss.
+
+**A PAGE RESTORED FROM THE BACK/FORWARD CACHE NEVER RECONNECTED.** The
+browser fires no `visibilitychange` for a bfcache restore, and the page's
+own state still says "connected" \u2014 the socket died while the page was in
+the cache and nothing said so. The page sat there receiving nothing.
+The client now listens for `pageshow` with `persisted` set and forces a
+reconnect, as upstream does. The reconnect marks the channels not-live
+FIRST, so the new socket subscribes them again \u2014 otherwise the subscribe
+is skipped and the page is connected to a socket it is subscribed to
+nothing on.
+
+**WHAT WAS DELIBERATELY NOT PORTED.** Upstream's notification TOAST (a
+stack of notifications in the corner, its own component and state) and
+the `assetsRevision` push are upstream FEATURES rather than contracts:
+the toast needs a component and a stylesheet this port does not have,
+and the asset revision is a core mechanism this port answers with a
+header instead. Upstream's typing indicator needs a second channel and
+a presence protocol the forum does not publish. The extension-facing
+`onDiscussionStreamEvent` API is an upstream extension point, not a
+defect.
+
 ## THE N+1s ARE GONE, AND THE MEASURING INSTRUMENT CAME FIRST (2026-11-30)
 
 The audit found four N+1s. Fixing them without a way to COUNT the queries

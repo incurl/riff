@@ -2,6 +2,9 @@ package flarum
 
 import (
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/incurl/riff/pb/flarum/api"
+	"github.com/incurl/riff/pb/flarum/domain"
 )
 
 // registerHooks binds the publication hooks.
@@ -72,19 +75,96 @@ func (h *realtimeHub) registerHooks() {
 
 	// The inbox is the host's collection, shared with the memos side; a new
 	// row is what makes the forum's notification badge live.
-	h.app.OnRecordAfterCreateSuccess("notifications").BindFunc(func(e *core.RecordEvent) error {
+	//
+	// The payload is the notification's JSON:API RESOURCE DOCUMENT, not a
+	// summary of it.
+	//
+	// Upstream's `flarum/realtime` publishes the resource itself and the
+	// client answers with `app.store.pushPayload(data)`: the notification
+	// lands in the store, so the inbox renders it without a refetch. The
+	// payload is built by the API's own `Generator`, which fetches the
+	// resource with the RECIPIENT as the actor — so the notification is
+	// serialized exactly as that reader would have fetched it.
+	//
+	// This port published `{id, kind, user}` instead, which the client
+	// cannot consume: `pushPayload` wants a document with `data` (and
+	// `included` for the records its relationships point at), so the only
+	// thing the client could do with it was bump the badge counter. The
+	// inbox therefore stayed stale until the reader reloaded the page.
+	//
+	// The PHYSICAL collection name, like every other hook in this file
+	// (`forum_posts`, `forum_discussions`, `forum_likes`).
+	//
+	// The hook said `"notifications"` — the LOGICAL name — and that is the
+	// HOST's collection (the memos side's inbox, whose `type` field allows
+	// only SPACE_INVITATION, MEMO_COMMENT and MEMO_MENTION). The forum's
+	// inbox is `forum_notifications`, which is what the repository writes
+	// to and what carries the forum's kinds (postLiked, commentOnPost,
+	// userMentioned, …).
+	//
+	// So the hook was bound to a collection the forum never writes to, and
+	// the notification push NEVER FIRED: a reader's inbox badge stayed
+	// frozen until the page was reloaded. The name is the whole bug — a
+	// hook bound to a collection nobody writes is a hook that never runs.
+	h.app.OnRecordAfterCreateSuccess("forum_notifications").BindFunc(func(e *core.RecordEvent) error {
 		defer func() { _ = e.Next() }()
 		userID := e.Record.GetString("user")
 		if userID == "" {
 			return nil
 		}
-		h.publish(ChannelUser(userID), EventNotificationCreated, map[string]any{
-			"id":   e.Record.Id,
-			"kind": e.Record.GetString("type"),
-			"user": userID,
-		})
+
+		payload := h.notificationPayload(e.Record)
+		if payload == nil {
+			// The notification could not be serialized. The badge is
+			// still worth having, so the summary is published instead —
+			// a badge without an inbox row beats no badge at all.
+			h.publish(ChannelUser(userID), EventNotificationCreated, map[string]any{
+				"id":   e.Record.Id,
+				"kind": e.Record.GetString("type"),
+				"user": userID,
+			})
+			return nil
+		}
+
+		h.publish(ChannelUser(userID), EventNotificationCreated, payload)
 		return nil
 	})
+}
+
+// notificationPayload builds the JSON:API document a notification is
+// published as.
+//
+// The document is the resource plus the records its relationships point at
+// — the `fromUser` above all, because the frontend resolves a relation
+// through the STORE (`Model.hasOne` is `store.getById(type, id)`), so a
+// relationship whose target never arrived reads as ABSENT. A notification
+// whose author is missing renders a blank row.
+//
+// The serialization is the RECIPIENT's: the notification belongs to that
+// account, so the fields it may see are the ones it would see by fetching
+// it. The upstream generator makes the same request with the recipient as
+// the actor.
+func (h *realtimeHub) notificationPayload(record *core.Record) map[string]any {
+	notification := h.repo.NotificationFromRecord(record)
+	if notification == nil {
+		return nil
+	}
+
+	// The `fromUser` is the account that caused the notification, and it is
+	// what the inbox row shows. Without it the row is blank.
+	users := make([]*domain.User, 0, 2)
+	for _, id := range []string{notification.FromUserID, notification.UserID} {
+		if id == "" {
+			continue
+		}
+		user, err := h.repo.UserByID(id)
+		if err != nil || user == nil {
+			continue
+		}
+		users = append(users, user)
+	}
+
+	return api.NotificationDocument(notification, users)
 }
 
 // publishPost announces a post's change.

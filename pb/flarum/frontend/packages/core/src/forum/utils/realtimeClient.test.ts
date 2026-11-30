@@ -218,4 +218,58 @@ describe('RealtimeClient', () => {
     expect(realtimeUrl('/forum', { protocol: 'https:', host: 'example.com' } as Location)).toBe('wss://example.com/forum/realtime/websocket');
     expect(realtimeUrl('/memos/', { protocol: 'http:', host: 'localhost:8090' } as Location)).toBe('ws://localhost:8090/memos/realtime/websocket');
   });
+
+  // The bfcache restore.
+  //
+  // A page restored from the back/forward cache comes back with its
+  // JavaScript state intact — including `connected`, which still says
+  // "connected" because nothing told the page the socket died while it was
+  // in the cache. The browser fires NO `visibilitychange` for a bfcache
+  // restore, so the visibility handler never runs: the page sits there with
+  // a socket that is gone, receiving nothing and reconnecting never.
+  //
+  // Upstream's `flarum/realtime` handles it with a `pageshow` listener and
+  // a `persisted` check, and forces a reconnect.
+  it('reconnects when the page is restored from the back/forward cache', () => {
+    const client = new RealtimeClient(options());
+    client.subscribe(FORUM_CHANNEL, jest.fn());
+
+    const first = FakeSocket.last;
+    first.open();
+    expect(client.isConnected).toBe(true);
+
+    // The restore: the event says `persisted`, and the client's own state
+    // still claims the socket is alive — which is the whole point.
+    document.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+
+    // A NEW socket, because the old one is gone.
+    expect(FakeSocket.instances.length).toBe(2);
+    expect(first.closed).toBe(true);
+    expect(FakeSocket.last).not.toBe(first);
+
+    // And the channels are re-subscribed on it, so the recovery position is
+    // re-sent and the server can replay what was missed.
+    //
+    // The subscribe goes out when the socket OPENS (the handshake and the
+    // subscriptions follow it), so the socket is opened first.
+    FakeSocket.last.open();
+    expect(FakeSocket.last.frames().some((frame) => frame.subscribe?.channel === FORUM_CHANNEL)).toBe(true);
+
+    client.close();
+  });
+
+  it('does not reconnect on a pageshow that is not a cache restore', () => {
+    const client = new RealtimeClient(options());
+    client.subscribe(FORUM_CHANNEL, jest.fn());
+
+    FakeSocket.last.open();
+    const sockets = FakeSocket.instances.length;
+
+    // A plain pageshow (the first load of the page) is not a restore.
+    document.dispatchEvent(new Event('pageshow'));
+
+    expect(FakeSocket.instances.length).toBe(sockets);
+
+    client.close();
+  });
 });
