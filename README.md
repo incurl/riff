@@ -143,10 +143,12 @@ tags, likes, uploads, polls, gamification, moderation, statistics and sitemap
 plugins. The wiki is a port of LeafWiki: Markdown files on disk in upstream's
 layout, served at `/wiki`, with its own SPA.
 
-`DECISIONS.md` is the audit log: 12 entries covering the PocketBase refactor, the
-MCP port erratum, Phases 1–3 of the linkmeta work (ExtractedData.LinkDestinations,
-the `memo_links` collection, after-save fan-out, the `MemoPayload` proto field),
-and Phase 4 Waves 1–4.1. `docs/design/` carries frozen designs for
+`DECISIONS.md` is the audit log: 157 entries, newest at the top. It opens with
+the PocketBase refactor and the MCP port, and covers the linkmeta work
+(ExtractedData.LinkDestinations, the `memo_links` collection, the after-save
+fan-out, the `MemoPayload` proto field), the forum and wiki modules, the N+1
+remediation, and the drift audit that found the CI matrix and the dependency
+rules were not checking anything. `docs/design/` carries frozen designs for
 [multi-spaces](docs/design/multi-spaces.md),
 [API abuse controls](docs/design/api-abuse-controls.md),
 [configuration provisioning](docs/design/configuration-provisioning.md), the
