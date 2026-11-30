@@ -15,9 +15,7 @@
 import app from 'flarum/forum/app';
 import FormModal from 'flarum/common/components/FormModal';
 import Button from 'flarum/common/components/Button';
-
-/** The minimum number of options a poll needs. */
-const MIN_OPTIONS = 2;
+import { MIN_OPTIONS, answersFromPoll, pollAttributes } from '../utils/pollForm';
 
 //
 // **IT EXTENDS `FormModal`, NOT `Modal`.** Only `FormModal` wraps its content in
@@ -29,17 +27,28 @@ export default class CreatePollModal extends FormModal {
   oninit(vnode) {
     super.oninit(vnode);
 
-    this.post = this.attrs.post;
+    // TWO MODES, upstream's two modes. The post control opens the modal with
+    // a POST and no `onsubmit`: the poll is created immediately against that
+    // post. The composer opens it with neither and an `onsubmit`: the poll is
+    // handed back and travels with the post the composer creates.
+    this.post = this.attrs.post || null;
+
     this.saving = false;
     this.error = null;
 
+    // The poll being EDITED, in composer mode. Upstream seeds the form from it
+    // so "Edit poll" reopens what the reader already chose instead of a blank
+    // form that would silently replace it.
+    const existing = this.attrs.poll || {};
+
     // The answers are plain strings while the modal is open.
-    this.question = '';
-    this.answers = this.attrs.answers || ['', ''];
-    this.allowMultipleVotes = false;
-    this.maxVotes = 0;
-    this.publicPoll = false;
-    this.hideVotes = false;
+    this.question = existing.question || '';
+    this.answers = answersFromPoll(existing, this.attrs.answers);
+
+    this.allowMultipleVotes = !!existing.allowMultipleVotes;
+    this.maxVotes = existing.maxVotes || 0;
+    this.publicPoll = !!existing.publicPoll;
+    this.hideVotes = !!existing.hideVotes;
   }
 
   className() {
@@ -246,6 +255,25 @@ export default class CreatePollModal extends FormModal {
     this.error = null;
     m.redraw();
 
+    const attributes = pollAttributes({
+      question: this.question,
+      answers: this.answers,
+      allowMultipleVotes: this.allowMultipleVotes,
+      maxVotes: this.maxVotes,
+      publicPoll: this.publicPoll,
+      hideVotes: this.hideVotes,
+    });
+
+    // **THE COMPOSER MODE SENDS NOTHING.** The poll travels with the post the
+    // composer is about to create (`data.poll`), and the server stores it
+    // inside that post's transaction. Posting it here would create a poll with
+    // no post to hang it on.
+    if (this.attrs.onsubmit) {
+      this.attrs.onsubmit(attributes);
+      app.modal.close();
+      return;
+    }
+
     app
       .request({
         method: 'POST',
@@ -253,14 +281,7 @@ export default class CreatePollModal extends FormModal {
         body: {
           data: {
             type: 'polls',
-            attributes: {
-              question: this.question.trim(),
-              answers: this.answers.map((answer) => answer.trim()).filter((answer) => answer !== ''),
-              allowMultipleVotes: this.allowMultipleVotes,
-              maxVotes: this.allowMultipleVotes ? this.maxVotes : 0,
-              publicPoll: this.publicPoll,
-              hideVotes: this.hideVotes,
-            },
+            attributes,
             relationships: {
               post: { data: { type: 'posts', id: this.post.id() } },
             },

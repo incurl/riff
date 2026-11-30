@@ -767,22 +767,31 @@ the alignment work closed the gaps that made even that core misbehave.
   (`maxOptions` and `enableDiscussionPolls` were declared but nothing read
   them, and a control that changes nothing is worse than no control — see
   §10a);
-- **the COMPOSER path to a poll.** Upstream has two ways to create one: an
-  "Add poll" button in `DiscussionComposer`/`ReplyComposer` (which stores the
-  poll on `composer.fields.poll` and threads it into the post's create request
-  as `data.poll`), and a post moderation control. THIS PORT HAS THE SECOND
-  ONLY: a poll is added to a post that already exists. The first needs a seam
-  the core does not have — the post-create handler would have to hand an
-  unknown `poll` attribute to the polls plugin, which is a new extension point
-  (`plugin.PostContributor`), not a control. A composer button that renders a
-  poll the create request then drops is the dead-affordance class §10a
-  describes, so it is absent rather than broken.
+- **the COMPOSER path — ported, through a seam rather than a control.**
+  Upstream has two ways to create a poll: an "Add poll" button in
+  `DiscussionComposer`/`ReplyComposer` (which stores the poll on
+  `composer.fields.poll` and threads it into the post's create request as
+  `data.poll`), and a post moderation control. BOTH are here now. The composer
+  needed an extension point, and it is `plugin.PostContributor`
+  (`pb/flarum/plugin/extenders.go`): the module adapts it onto
+  `api.PostContributor`, the create handlers run it INSIDE the post's
+  transaction, and the repository takes the hook as `PostAfterCreate`. That is
+  upstream's `SavePollsToDatabase` — the poll is created with `afterSave`
+  semantics, so an invalid payload rolls the post back instead of the composer
+  answering 201 for a post whose poll was dropped. The gate is upstream's too:
+  `discussion.canStartPoll` for a reply, `forum.canStartPolls` for a new
+  discussion, and the contributor asks the discussion-scoped question again
+  (`PostPolicy::startPoll` for a post that does not exist yet). The options
+  travel as upstream's `[{answer}]` objects; the create route still accepts the
+  older flat `answers` spelling, and one parser serves both.
 
   What IS here, end to end: `POST /api/polls` (`data.relationships.post`), the
   `polls.start` permission (upstream's key, seeded for the member group), the
   `canStartPoll` flag on a post (upstream's `PostPolicy::startPoll`: may start
-  polls in the discussion AND may edit the post), the `CreatePollModal`, the
-  post control, and the `hasPoll` badge on a discussion in the list.
+  polls in the discussion AND may edit the post), the `CreatePollModal` in its
+  two modes, the post control, the composer control, the `hasPoll` badge on a
+  discussion in the list, and the `canStartPoll` / `canStartPolls` flags on the
+  discussion and the forum document that the composer branches on.
 
 **A TAG-scoped `discussion.polls.vote` is not honoured.** Upstream's vote policy
 is `$actor->can('polls.vote', $discussion)`, and the tags extension's

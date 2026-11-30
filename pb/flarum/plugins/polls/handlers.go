@@ -1,6 +1,7 @@
 package polls
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -348,35 +349,127 @@ func (p *Plugin) createPollHandler(e *core.RequestEvent) error {
 		return api.WriteError(e, http.StatusForbidden, api.CodePermissionDenied, "You are not allowed to start a poll here.")
 	}
 
-	question := strings.TrimSpace(stringAttribute(attributes, "question"))
-	if question == "" {
-		return api.WriteError(e, http.StatusUnprocessableEntity, api.CodeValidationFailed, "A poll needs a question.")
-	}
-
-	options := normaliseAnswers(stringListAttribute(attributes, "answers"))
-	if len(options) < 2 {
-		return api.WriteError(e, http.StatusUnprocessableEntity, api.CodeValidationFailed, "A poll needs at least two options.")
-	}
-
-	settings := pollSettings{
-		AllowChangeVote:    true,
-		PublicPoll:         boolAttribute(attributes, "publicPoll"),
-		AllowMultipleVotes: boolAttribute(attributes, "allowMultipleVotes"),
-		MaxVotes:           intAttribute(attributes, "maxVotes"),
-		HideVotes:          boolAttribute(attributes, "hideVotes"),
+	payload, err := parsePollPayload(attributes)
+	if err != nil {
+		return api.WriteError(e, http.StatusUnprocessableEntity, api.CodeValidationFailed, err.Error())
 	}
 
 	pollID, err := createPoll(e.App, p.physical[pollsCollection], p.physical[optionsCollection], pollRecord{
 		PostID:   postID,
 		UserID:   actor.User.ID,
-		Question: question,
-		Settings: settings,
-	}, options)
+		Question: payload.Question,
+		Settings: payload.Settings,
+	}, payload.Options)
 	if err != nil {
 		return api.WriteError(e, http.StatusInternalServerError, api.CodeInternal, "The poll could not be created.")
 	}
 
 	return p.writePoll(e, http.StatusCreated, pollID)
+}
+
+// pollPayload is a parsed poll request: the question, its options and the
+// settings, whichever surface sent it.
+type pollPayload struct {
+	// Question is the poll's question.
+	Question string
+	// Options are the answers, normalised.
+	Options []string
+	// Settings are the poll's switches.
+	Settings pollSettings
+}
+
+// parsePollPayload reads a poll's attributes.
+//
+// It is shared by the create ROUTE and by the post CONTRIBUTOR, because the
+// two must accept the same document: the post control posts it to
+// `/api/polls`, and the composer carries the same attributes in
+// `data.attributes.poll`. Two parsers would drift, and the drift would show
+// as a form one surface accepts and the other refuses.
+//
+// **THE OPTIONS COME IN TWO SPELLINGS.** Upstream's `CreatePollHandler` reads
+// `options: [{answer: "..."}]`; this port's older create body sends
+// `answers: ["..."]`. Both are accepted, and both are normalised the same way
+// (trimmed, blanks dropped, duplicates dropped).
+func parsePollPayload(attributes map[string]any) (pollPayload, error) {
+	question := strings.TrimSpace(stringAttribute(attributes, "question"))
+	if question == "" {
+		return pollPayload{}, api.NewValidationError("A poll needs a question.")
+	}
+
+	answers := append(stringListAttribute(attributes, "answers"), stringListAttribute(attributes, "options")...)
+	options := normaliseAnswers(answers)
+	if len(options) < 2 {
+		return pollPayload{}, api.NewValidationError("A poll needs at least two options.")
+	}
+
+	// `allowChangeVote` is upstream's attribute and defaults to ON, which is
+	// what this port has always done: a poll that cannot change a vote is
+	// the exception, and a client that does not name it gets the common case.
+	allowChangeVote := true
+	if raw, ok := attributes["allowChangeVote"].(bool); ok {
+		allowChangeVote = raw
+	}
+
+	return pollPayload{
+		Question: question,
+		Options:  options,
+		Settings: pollSettings{
+			AllowChangeVote:    allowChangeVote,
+			PublicPoll:         boolAttribute(attributes, "publicPoll"),
+			AllowMultipleVotes: boolAttribute(attributes, "allowMultipleVotes"),
+			MaxVotes:           intAttribute(attributes, "maxVotes"),
+			HideVotes:          boolAttribute(attributes, "hideVotes"),
+		},
+	}, nil
+}
+
+// contributePost stores the poll a composer sent with the post.
+//
+// It is upstream's `SavePollsToDatabase`: the payload rides in
+// `attributes.poll` on the post create request, and the poll is written in
+// the post's TRANSACTION (`req.App` is the transaction-bound app, so a
+// failure rolls the post back). Without it the composer's poll would be a
+// payload the server reads nowhere.
+//
+// **THE PERMISSION IS THE DISCUSSION'S.** Upstream's `PostPolicy::startPoll`
+// asks `polls.start` scoped to the discussion for a post that does not exist
+// yet, and adds the edit gate only for an existing one. The post here has
+// just been written, but it is the post being CREATED in this request, so
+// asking the discussion question is the same answer — and the same scope the
+// `canStartPoll` flags publish.
+func (p *Plugin) contributePost(_ context.Context, req *plugin.PostContribution) error {
+	raw, present := req.Attributes["poll"]
+	if !present || raw == nil {
+		return nil
+	}
+
+	attributes, ok := raw.(map[string]any)
+	if !ok {
+		return api.NewValidationError("The poll could not be read.")
+	}
+
+	if req.Can == nil || !req.Can(domain.PermissionStartPoll, api.TypeDiscussion, req.DiscussionID) {
+		return api.NewValidationError("You are not allowed to start a poll here.")
+	}
+
+	payload, err := parsePollPayload(attributes)
+	if err != nil {
+		// parsePollPayload already answers with the validation failure the
+		// API renders, so it travels unchanged.
+		return err
+	}
+
+	_, err = createPoll(req.App, p.physical[pollsCollection], p.physical[optionsCollection], pollRecord{
+		PostID:   req.PostID,
+		UserID:   req.ActorID,
+		Question: payload.Question,
+		Settings: payload.Settings,
+	}, payload.Options)
+	if err != nil {
+		return errors.Wrap(err, "polls: the poll could not be created")
+	}
+
+	return nil
 }
 
 // jsonAPIEnvelope splits a JSON:API body into its attributes and its

@@ -56,6 +56,8 @@ type Server struct {
 	// relationshipWriters holds the plugin-contributed WRITE sides of
 	// the relationships.
 	relationshipWriters map[string][]RelationshipWriterSource
+	// postContributors holds the plugins' post-creation contributions.
+	postContributors []PostContributor
 	// resourceSerializers holds the plugin-contributed resource
 	// serializers, keyed by their JSON:API type.
 	//
@@ -354,6 +356,48 @@ func (s *Server) AddRelationshipWriter(resourceType, name string, write func(ctx
 	})
 }
 
+// AddPostContributor registers a plugin's post-creation contribution.
+//
+// It is called by the plugin manager when a plugin declares one, and the
+// contributors run inside the transaction that creates a post — see
+// [PostContributor].
+func (s *Server) AddPostContributor(contributor PostContributor) {
+	if contributor.Contribute == nil {
+		return
+	}
+	s.postContributors = append(s.postContributors, contributor)
+}
+
+// contributePost runs every registered contributor for a post that was
+// just created inside txApp.
+//
+// The FIRST error stops the chain and is returned to the caller, which
+// rolls the transaction back: a post whose plugin data could not be
+// written is not a post the composer should report as created.
+//
+// **`can` IS BUILT BY THE CALLER, BEFORE THE TRANSACTION.** Resolving the
+// caller here would re-run the session resolver — and its PAT branch writes
+// `last_used_at` through the outer app, which deadlocks against the write
+// lock this transaction holds. See [Server.permissionCheckerForActor].
+func (s *Server) contributePost(ctx context.Context, e *core.RequestEvent, txApp core.App, actorID, discussionID, postID string, attributes map[string]any, can func(action, subjectType, subjectID string) bool) error {
+	for _, contributor := range s.postContributors {
+		err := contributor.Contribute(ctx, PostContribution{
+			Event:        e,
+			App:          txApp,
+			ActorID:      actorID,
+			DiscussionID: discussionID,
+			PostID:       postID,
+			Attributes:   attributes,
+			Can:          can,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // AddResourceSerializer registers a plugin-owned JSON:API resource type.
 //
 // It is called by the plugin manager when a plugin declares a resource
@@ -458,6 +502,53 @@ type RelationshipWriterSource struct {
 	Name string
 	// Write applies the relationship's identifiers to the record.
 	Write func(ctx context.Context, req RelationshipWriteRequest) error
+}
+
+// PostContributor contributes to a post as it is CREATED.
+//
+// It is upstream's `Post\Event\Saving` listener, adapted to a seam: a
+// plugin that owns data hanging off a new post but not a column on it
+// (the polls extension's poll) reads the request's attributes and writes
+// its own rows. The contribution runs INSIDE the post's transaction, so
+// a payload that cannot be honoured rolls the post back rather than
+// leaving a 201 for a post whose data was lost.
+//
+// The API package declares its OWN narrow type rather than importing
+// the plugin package's: the two are siblings, and the dependency would
+// point the wrong way. The module adapts one onto the other.
+type PostContributor struct {
+	// PluginID is the owning plugin.
+	PluginID string
+	// Contribute applies the plugin's part of the creation.
+	Contribute func(ctx context.Context, req PostContribution) error
+}
+
+// PostContribution is what a [PostContributor] receives.
+type PostContribution struct {
+	// Event is the request being served.
+	Event *core.RequestEvent
+	// App is the TRANSACTION-BOUND app: every write goes through it.
+	App core.App
+	// ActorID is the id of the account creating the post.
+	ActorID string
+	// DiscussionID is the discussion the post belongs to.
+	DiscussionID string
+	// PostID is the post that was just written, inside [App].
+	PostID string
+	// Attributes is the request's `data.attributes`, verbatim.
+	//
+	// Upstream carries the poll there (`attributes.poll`): the seam is
+	// generic, and a plugin reads its own key.
+	Attributes map[string]any
+	// Can reports whether the actor may perform an action on a subject.
+	//
+	// A contributor runs from a CORE route, and a core route never puts
+	// the API server in the request context — `api.Can` would answer
+	// "the forum is not available". The handler supplies this, built from
+	// the caller it already resolved and BEFORE the transaction opens;
+	// resolving inside would deadlock a PAT's `last_used_at` write
+	// against the transaction's lock.
+	Can func(action, subjectType, subjectID string) bool
 }
 
 // RelationshipWriteRequest is what a relationship writer receives.
@@ -679,8 +770,24 @@ func (s *Server) can(e *core.RequestEvent, action, subjectType, subjectID string
 // `can*` attributes does not read the account and its groups once per
 // attribute.
 func (s *Server) permissionChecker(e *core.RequestEvent) func(action, subjectType, subjectID string) bool {
-	actor := s.domainActor(e)
-	ctx := e.Request.Context()
+	return s.permissionCheckerForActor(e.Request.Context(), s.actor(e))
+}
+
+// permissionCheckerForActor is [Server.permissionChecker] for a caller that
+// has ALREADY been resolved.
+//
+// It exists because of a deadlock, not for tidiness: the post-creation
+// contributor runs INSIDE the post's transaction, and resolving the caller
+// there re-runs the session resolver — whose PAT branch writes
+// `last_used_at` through the OUTER app. That write waits for the write lock
+// the transaction holds, and the transaction waits for the write: the request
+// hangs until the client gives up. `TestForum_APersonalAccessTokenWrites`
+// caught it, 8 minutes into a run.
+//
+// So the handler resolves the caller ONCE, before the transaction, and passes
+// this closure down.
+func (s *Server) permissionCheckerForActor(ctx context.Context, actor session.Actor) func(action, subjectType, subjectID string) bool {
+	domainActor := s.domainActorOf(actor)
 
 	return func(action, subjectType, subjectID string) bool {
 		// No guest short-circuit: the permission service resolves an
@@ -688,7 +795,7 @@ func (s *Server) permissionChecker(e *core.RequestEvent) func(action, subjectTyp
 		// guest holds `viewForum` at all. Returning false for an empty id
 		// made every guest-facing `can*` attribute disagree with the route
 		// that serves the same permission.
-		allowed, err := s.permissions.Can(ctx, actor, action, subjectType, subjectID)
+		allowed, err := s.permissions.Can(ctx, domainActor, action, subjectType, subjectID)
 		if err != nil {
 			s.logger.Error("forum: permission check failed",
 				slog.String("action", action),

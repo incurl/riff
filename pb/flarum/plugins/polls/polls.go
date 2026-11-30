@@ -202,6 +202,59 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		},
 	})
 
+	// Whether the caller may start a poll in this DISCUSSION.
+	//
+	// It is the COMPOSER's gate, and a different question from the post's
+	// `canStartPoll`: a reply does not exist yet, so the "may edit the
+	// post" half cannot be asked — upstream's `PostPolicy::startPoll`
+	// asks it only for a post that already EXISTS. The composer reads
+	// `discussion.canStartPoll()` for a reply and falls back to
+	// `forum.canStartPolls` for a new discussion, which is upstream's
+	// `addComposerItems` exactly.
+	ext.AddAttribute(plugin.AttributeContributor{
+		Resource: api.TypeDiscussion,
+		Name:     "canStartPoll",
+		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
+			if req.Can == nil {
+				return false, nil
+			}
+
+			return req.Can(domain.PermissionStartPoll, api.TypeDiscussion, req.RecordID), nil
+		},
+	})
+
+	// Whether the caller may start a poll AT ALL.
+	//
+	// It is upstream's `ForumResource::canStartPolls`
+	// (`$actor->can('discussion.polls.start')`), and the composer's gate
+	// for a NEW discussion, where there is no discussion to scope the
+	// question to. An empty subject id asks the GLOBAL grant — the
+	// question a discussion-wide check degrades to before a discussion
+	// exists.
+	ext.AddAttribute(plugin.AttributeContributor{
+		Resource: api.TypeForum,
+		Name:     "canStartPolls",
+		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
+			if req.Can == nil {
+				return false, nil
+			}
+
+			return req.Can(domain.PermissionStartPoll, api.TypeDiscussion, ""), nil
+		},
+	})
+
+	// The COMPOSER's poll.
+	//
+	// It is the seam upstream's `SavePollsToDatabase` listener occupies:
+	// `attributes.poll` on a post create request, stored inside the
+	// post's transaction. Without it the composer's poll would be a
+	// payload the server reads nowhere — a 201 for a discussion that has
+	// no poll, which is the dead-affordance class this port refuses.
+	ext.AddPostContributor(plugin.PostContributor{
+		PluginID:   PluginID,
+		Contribute: p.contributePost,
+	})
+
 	// Whether the DISCUSSION carries a poll, for the index page's badge.
 	//
 	// It is upstream's `Discussion::hasPoll()`. The badge is what tells a

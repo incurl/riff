@@ -41,6 +41,10 @@ fof-polls:
       min: You must include a minimum of 2 answers
     moderation:
       add: Add Poll
+    composer_discussion:
+      add_poll: Add poll
+      edit_poll: Edit poll
+      no_permission_alert: You do not have permission to start a poll in this discussion.
     tooltip:
       badge: Poll
       votes: '{count, plural, one {# vote} other {# votes}}'

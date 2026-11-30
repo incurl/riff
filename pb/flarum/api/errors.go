@@ -1,6 +1,7 @@
 package api
 
 import (
+	stderrors "errors"
 	"net/http"
 	"strconv"
 
@@ -159,8 +160,12 @@ func newAPIError(status int, code, detail string, err error) *apiError {
 // An error that is not an apiError is a bug in the service layer, so it
 // is reported as an internal error rather than leaking its text.
 func fail(e *core.RequestEvent, err error) error {
-	apiErr, ok := err.(*apiError)
-	if !ok {
+	// The error may be WRAPPED. A plugin contributor's refusal travels
+	// through the repository's transaction wrapper, which adds context
+	// with `errors.Wrap` — and the TYPE is still what decides the
+	// response, so the assertion unwraps.
+	var apiErr *apiError
+	if !stderrors.As(err, &apiErr) {
 		return writeInternal(e, "The request could not be completed.")
 	}
 	switch apiErr.status {
@@ -198,6 +203,16 @@ func errUnauthenticated(detail string) *apiError {
 func errValidation(detail string) *apiError {
 	return newAPIError(http.StatusUnprocessableEntity, CodeValidationFailed, detail, nil)
 }
+
+// NewValidationError returns a validation failure, which the API renders as
+// the 422 JSON:API document.
+//
+// It is exported for a plugin CONTRIBUTOR — the polls extension's post
+// contributor — which runs inside a handler and must refuse the request with
+// the same shape the API's own validation produces. A contributor's error is
+// wrapped by the repository's transaction before it reaches [fail], which
+// unwraps it.
+func NewValidationError(detail string) error { return errValidation(detail) }
 
 // errMethodNotAllowed builds a method-not-allowed apiError.
 //

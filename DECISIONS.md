@@ -5,6 +5,120 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE COMPOSER'S POLL IS THE POST'S, SO THE SEAM IS THE TRANSACTION (2026-12-01)
+
+`fof/polls` offers TWO ways to create a poll: a moderation control on an
+existing post (which this port had), and an "Add poll" button in
+`DiscussionComposer`/`ReplyComposer` (which it did not). The deviation was
+recorded as "absent rather than broken" because the composer sends the poll
+WITH the post it is creating, and a core create handler has no way to hand an
+unknown `attributes.poll` to a plugin — a button that collects a poll the
+request then drops is the dead-affordance class the forum keeps finding.
+
+Upstream's shape, read from `fof/polls` 2.x rather than guessed:
+
+- `js/src/forum/addComposerItems.tsx` extends `headerItems` (a button gated on
+  `discussion?.canStartPoll() ?? app.forum.attribute('canStartPolls')`) and
+  `data` (`if (this.composer.fields.poll) data.poll = this.composer.fields.poll`).
+  The modal hands back the poll's ATTRIBUTES, not a saved poll.
+- `src/Listeners/SavePollsToDatabase.php` listens to `Post\Event\Saving`, reads
+  `$event->data['attributes']['poll']`, asserts `startPoll`, and dispatches
+  `CreatePoll` with `$event->post->afterSave(...)` — the poll is written
+  **inside the post's transaction**.
+- `src/Access/PostPolicy.php::startPoll` asks `polls.start` scoped to the
+  discussion, and adds "may edit the post" only when the post **exists**.
+- `src/Commands/CreatePollHandler.php` reads `options: [{answer}]` (plus the
+  flags), not a flat answer list.
+
+**THE SEAM IS `plugin.PostContributor`.** `pb/flarum/plugin/extenders.go`
+declares it, `register.go` adapts it onto `api.PostContributor`, and the create
+handlers run it from a `repository.PostAfterCreate` hook — variadic on
+`CreateDiscussionWithPost`/`CreatePost` so the tests that seed through the
+repository pass nothing. The hook runs at the END of the transaction's body,
+against the TRANSACTION-BOUND app (`txApp`), which is upstream's `afterSave`:
+
+- a payload that cannot be honoured rolls the **post/discussion** back, so the
+  composer never gets a 201 for a post whose poll was dropped;
+- writing after commit would be the opposite failure — a created post, a lost
+  poll, and no way to undo it.
+
+Nested `RunInTransaction` is safe here because PocketBase detects the `*dbx.Tx`
+and runs the inner call inline (`core/db_tx.go:25-30`), which is why
+`createPoll` can keep its own transaction and still be part of the post's.
+
+**A CONTRIBUTOR GETS A `Can` CLOSURE, BUILT BEFORE THE TRANSACTION.** Two
+reasons, and the second one cost a hung test run. (1) A contributor is reached
+from a CORE route, and a core route never puts the API server in the request
+context (only `mountPluginRoute` does), so the plugin-facing `api.Can(e, …)`
+answers "the forum is not available". (2) **Resolving the caller inside the
+transaction DEADLOCKS**: `Server.actor(e)` has no cache, and its PAT branch
+writes `last_used_at` through the OUTER app (`internal/pattoken.Verify` →
+`app.Save`) — that write waits for the write lock the transaction holds, and
+the transaction waits for the write. `TestForum_APersonalAccessTokenWrites`
+hung for eight minutes before the suite's ten-minute timeout dumped the stack
+(`contributePost` → `domainActor` → `pattoken.Verify` → `Save`, inside
+`RunInTransaction`). So the handler builds `permissionCheckerForActor` from the
+actor it already resolved, BEFORE `CreateDiscussionWithPost` opens the
+transaction, and the closure travels on `api.PostContribution.Can` — the shape
+`AttributeRequest` already uses. The polls plugin asks `startPoll` scoped to
+the discussion, which is upstream's question for a post that does not exist
+yet.
+
+**THE PAYLOAD IS UPSTREAM'S, AND ONE PARSER SERVES BOTH SURFACES.**
+`attributes.poll` carries `question`, `options: [{answer}]` and the flags
+(`allowMultipleVotes`, `maxVotes`, `publicPoll`, `hideVotes`,
+`allowChangeVote` — default ON). The create route still accepts the port's
+older flat `answers` spelling, and both go through `parsePollPayload` in the
+plugin: two parsers would drift, and the drift shows up as a form one surface
+accepts and the other refuses. `allowChangeVote` is read rather than
+hardcoded, which is the one new flag the composer exposes.
+
+**THE FLAGS ARE THE COMPOSER'S GATE, AND THEY ANSWER THE WRITE'S QUESTION.**
+The plugin publishes `canStartPoll` on the DISCUSSION (upstream's composer
+reads it for a reply) and `canStartPolls` on the FORUM DOCUMENT (its fallback
+for a new discussion, which has no discussion yet — the empty subject id asks
+the GLOBAL grant, because a scoped row cannot match `""`). The contributor
+asks the same discussion-scoped question, so a control that is offered is a
+control the save accepts. Without the Discussion attribute registration in the
+bundle the method is `undefined` and the composer falls back to the forum
+document, which would offer the control in discussions the member may not poll
+in.
+
+**THE MODAL HAS TWO MODES, AND THE COMPOSER MODE SENDS NOTHING.** With
+`attrs.post` it POSTs to `/api/polls` (the post control, unchanged); with
+`attrs.onsubmit` it hands the attributes back and closes — posting there would
+create a poll with no post to hang it on. `attrs.poll` seeds the form so "Edit
+poll" reopens the reader's choice instead of a blank form that replaces it.
+
+**THE COMPOSER IS EXTENDED BY PATH.** `DiscussionComposer` and
+`ReplyComposer` are core modules, and `extend('flarum/forum/components/…', …)`
+defers through `flarum.reg.onLoad`, which applies the callback immediately when
+the module is already registered — the same rule the lazy-chunk notes in
+`AGENTS.md` record. The control is a header item (`items.add('polls', …)`, the
+composer's own ItemList) and the label keys are complete literals
+(`fof-polls.forum.composer_discussion.add_poll` / `.edit_poll`), because a key
+assembled from a prefix cannot be grepped for.
+
+**A CONTRIBUTOR'S VALIDATION ERROR STILL ARRIVES AS 422.** It travels through
+the repository's transaction wrapper, which adds context with
+`errors.Wrap`, so `api.fail` now unwraps before asserting on `*apiError`
+(`stderrors.As`). Without that a bad poll was a 500 with "The request could not
+be completed", which tells the composer nothing. `api.NewValidationError` is
+the exported constructor the contributor returns.
+
+Pinned by `go test -count=1 -run
+'TestPolls_TheComposer|TestPolls_AnInvalidComposerPoll|TestPolls_TheRouteAcceptsTheComposerOptionShape' ./pb/flarum/`:
+the discussion path, the reply path, the rollback, the flag/endpoint agreement
+(with `polls.start` removed), and the shared parser — plus
+`TestForum_APersonalAccessTokenWrites`, which is the deadlock's pin (it hung,
+it now passes in a second). The bundle and the catalogue are build output —
+`ui/dist` is gitignored — so a checkout that does not rebuild serves the
+previous bundle, which is a control that simply is not there.
+
+Still not ported (see `docs/design/flarum/deviations.md` §16c): global polls,
+poll groups, image uploads, scheduled publishing, the drafts workflow, the
+polls directory page and the ranking board.
+
 ## THE POCKETBASE LEVERAGE AUDIT, PART 2: THE FRAMEWORK SERVICES RIFF STILL OWNS (2026-11-30)
 
 The first leverage audit (2026-10-26, below) asked whether riff *misuses*

@@ -102,6 +102,77 @@ function toggleOption(poll, optionId, selected) {
 }
 
 /**
+ * Whether the caller may add a poll to the composer being shown.
+ *
+ * It is upstream's `addComposerItems` gate: a reply reads the DISCUSSION's
+ * `canStartPoll`, and a new discussion — which has no discussion yet — falls
+ * back to the forum document's `canStartPolls`. Both are the server's own
+ * answers, so the composer never offers a poll the create request refuses.
+ */
+function composerCanStartPoll(composer) {
+  const discussion = composer.body && composer.body.attrs ? composer.body.attrs.discussion : null;
+
+  if (discussion && typeof discussion.canStartPoll === 'function') {
+    return discussion.canStartPoll();
+  }
+
+  return app.forum.attribute('canStartPolls') === true;
+}
+
+/**
+ * Open the poll editor for the composer, seeded with the poll it holds.
+ *
+ * The modal hands back the poll's ATTRIBUTES, which live on
+ * `composer.fields.poll` until the composer submits — `data()` puts them in
+ * `data.poll`, which is where the server reads them (upstream's
+ * `SavePollsToDatabase`). Nothing is sent here: the poll travels WITH the
+ * post.
+ */
+function editComposerPoll(body) {
+  app.modal.show(CreatePollModal, {
+    poll: body.composer.fields.poll || null,
+    onsubmit: (poll) => {
+      body.composer.fields.poll = poll;
+      m.redraw();
+    },
+  });
+}
+
+/**
+ * Add the poll control to a composer — upstream's `addToComposer`.
+ *
+ * **THE COMPOSER IS EXTENDED BY PATH.** `DiscussionComposer` and
+ * `ReplyComposer` are core modules, and `flarum.reg.onLoad` defers the
+ * extension until the module is present (and applies it immediately when it
+ * already is), so the control is attached before the composer is ever opened.
+ */
+function addPollToComposer(composerPath) {
+  extendMethod(composerPath, 'headerItems', function (items) {
+    if (!composerCanStartPoll(this.composer)) return;
+
+    const hasPoll = !!this.composer.fields.poll;
+
+    items.add(
+      'polls',
+      <Button className="ComposerBody-poll Button Button--ua-reset" onclick={() => editComposerPoll(this)}>
+        <span className={hasPoll ? 'PollLabel' : 'PollLabel none'}>
+          {app.translator.trans(
+            hasPoll ? 'fof-polls.forum.composer_discussion.edit_poll' : 'fof-polls.forum.composer_discussion.add_poll'
+          )}
+        </span>
+      </Button>,
+      1
+    );
+  });
+
+  extendMethod(composerPath, 'data', function (data) {
+    if (this.composer.fields.poll) {
+      data.poll = this.composer.fields.poll;
+    }
+  });
+}
+
+/**
  * The poll under a post.
  *
  * It renders the question, the options and the total.
@@ -278,9 +349,12 @@ export const extend = [
   // swallows it, so the control never renders at all.
   new Extend.Model(Post).hasMany('polls').attribute('canStartPoll'),
 
-  // The DISCUSSION says whether any of its posts carries a poll, for the
-  // index page's badge.
-  new Extend.Model(Discussion).attribute('hasPoll'),
+  // The DISCUSSION says whether any of its posts carries a poll — the index
+  // page's badge — and whether the reader may start one, which is the
+  // composer's gate for a REPLY. Without the second registration the method is
+  // `undefined`, `composerCanStartPoll` falls back to the forum document, and
+  // a member allowed in one discussion only would see the control everywhere.
+  new Extend.Model(Discussion).attribute('hasPoll').attribute('canStartPoll'),
 
   {
     extend() {
@@ -330,6 +404,21 @@ export const extend = [
           content.push(<PostPoll poll={poll} post={post} />);
         }
       });
+    },
+  },
+
+  // The composer's "Add poll" control.
+  //
+  // It is upstream's `addComposerItems`: the composer holds the poll on
+  // `fields.poll`, the header shows a button that opens the modal, and
+  // `data()` puts the poll into the create request — which is where the
+  // server reads it (`attributes.poll`, in the post's transaction). A
+  // control that only collected the poll and never sent it would be the
+  // dead-affordance class this extension already shipped once.
+  {
+    extend() {
+      addPollToComposer('flarum/forum/components/DiscussionComposer');
+      addPollToComposer('flarum/forum/components/ReplyComposer');
     },
   },
 ];

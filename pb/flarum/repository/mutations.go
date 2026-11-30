@@ -21,6 +21,28 @@ func lower(text string) string { return strings.ToLower(text) }
 // trim trims the cutset from both ends of a string.
 func trim(text, cutset string) string { return strings.Trim(text, cutset) }
 
+// PostAfterCreate runs inside the transaction that created a post.
+//
+// It is the repository's half of the post-contribution seam: the API
+// layer builds the callback from the plugins' declarations, and the
+// repository stays ignorant of what they are. The app it receives is the
+// TRANSACTION-BOUND one, so a write through it commits or rolls back
+// with the post.
+//
+// A nil hook is a plain creation.
+type PostAfterCreate func(txApp core.App, discussionID, postID string) error
+
+// firstAfterCreate returns the hook to run, or nil.
+//
+// The parameter is variadic so the existing callers — the tests seed
+// discussions through the repository — do not have to pass a no-op.
+func firstAfterCreate(hooks []PostAfterCreate) PostAfterCreate {
+	if len(hooks) == 0 {
+		return nil
+	}
+	return hooks[0]
+}
+
 // CreateDiscussionWithPost creates a discussion and its first post.
 //
 // The two rows are written in one transaction: a discussion whose first
@@ -28,7 +50,7 @@ func trim(text, cutset string) string { return strings.Trim(text, cutset) }
 // pair must appear together or not at all.
 //
 // It returns the discussion's id and the post's id.
-func (r *Repository) CreateDiscussionWithPost(userID, title, slug, content, contentHTML string) (string, string, error) {
+func (r *Repository) CreateDiscussionWithPost(userID, title, slug, content, contentHTML string, afterCreate ...PostAfterCreate) (string, string, error) {
 	discussions, err := r.collection("discussions")
 	if err != nil {
 		return "", "", err
@@ -37,6 +59,8 @@ func (r *Repository) CreateDiscussionWithPost(userID, title, slug, content, cont
 	if err != nil {
 		return "", "", err
 	}
+
+	hook := firstAfterCreate(afterCreate)
 
 	var discussionID, postID string
 
@@ -76,7 +100,18 @@ func (r *Repository) CreateDiscussionWithPost(userID, title, slug, content, cont
 		// The discussion points at its first and last post.
 		discussion.Set("first_post", post.Id)
 		discussion.Set("last_post", post.Id)
-		return txApp.Save(discussion)
+		if err := txApp.Save(discussion); err != nil {
+			return err
+		}
+
+		// The plugins' own part of the creation — the polls extension's
+		// `attributes.poll`. It runs LAST, inside this transaction, so a
+		// payload that cannot be honoured leaves no discussion behind.
+		if hook != nil {
+			return hook(txApp, discussion.Id, post.Id)
+		}
+
+		return nil
 	})
 	if err != nil {
 		return "", "", errors.Wrap(err, "forum: could not create the discussion")
@@ -89,7 +124,7 @@ func (r *Repository) CreateDiscussionWithPost(userID, title, slug, content, cont
 //
 // The post number, the discussion's counters and its last-post pointer
 // are updated in one transaction.
-func (r *Repository) CreatePost(userID, discussionID, content, contentHTML string) (string, error) {
+func (r *Repository) CreatePost(userID, discussionID, content, contentHTML string, afterCreate ...PostAfterCreate) (string, error) {
 	posts, err := r.collection("posts")
 	if err != nil {
 		return "", err
@@ -98,6 +133,8 @@ func (r *Repository) CreatePost(userID, discussionID, content, contentHTML strin
 	if err != nil {
 		return "", err
 	}
+
+	hook := firstAfterCreate(afterCreate)
 
 	var postID string
 
@@ -130,7 +167,17 @@ func (r *Repository) CreatePost(userID, discussionID, content, contentHTML strin
 		discussion.Set("last_posted_user", userID)
 		discussion.Set("last_posted_at", now)
 		discussion.Set("comment_count", discussion.GetInt("comment_count")+1)
-		return txApp.Save(discussion)
+		if err := txApp.Save(discussion); err != nil {
+			return err
+		}
+
+		// The plugins' own part of the creation, inside this transaction:
+		// a reply whose poll cannot be written is not a reply.
+		if hook != nil {
+			return hook(txApp, discussionID, post.Id)
+		}
+
+		return nil
 	})
 	if err != nil {
 		return "", errors.Wrap(err, "forum: could not create the post")

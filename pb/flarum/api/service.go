@@ -87,12 +87,19 @@ func DiscussionIDFromSlug(slug string) string {
 //
 // The two are written together: a discussion without a first post would
 // be invisible in the frontend, which renders the first post inline.
-func (s *Server) createDiscussion(userID, title, content string) (*domain.Discussion, *domain.Post, error) {
-	ctx := context.Background()
-
+//
+// `attributes` is the request's `data.attributes`, and it travels for the
+// plugins' sake: the composer carries a poll there (`attributes.poll`),
+// and the contributor that stores it runs inside the same transaction —
+// so a poll that cannot be written takes the discussion with it.
+func (s *Server) createDiscussion(ctx context.Context, e *core.RequestEvent, userID, title, content string, attributes map[string]any, can func(action, subjectType, subjectID string) bool) (*domain.Discussion, *domain.Post, error) {
 	contentHTML := s.renderContent(content)
 
-	discussionID, postID, err := s.repo.CreateDiscussionWithPost(userID, title, slugify(title), content, contentHTML)
+	afterCreate := func(txApp core.App, discussionID, postID string) error {
+		return s.contributePost(ctx, e, txApp, userID, discussionID, postID, attributes, can)
+	}
+
+	discussionID, postID, err := s.repo.CreateDiscussionWithPost(userID, title, slugify(title), content, contentHTML, afterCreate)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -121,12 +128,17 @@ func (s *Server) createDiscussion(userID, title, content string) (*domain.Discus
 // The discussion's counters and its last-post pointer are updated in the
 // same transaction, so a reader never sees a discussion whose last post
 // is missing.
-func (s *Server) createPost(userID, discussionID, content string) (*domain.Post, error) {
-	ctx := context.Background()
-
+//
+// `attributes` is the request's `data.attributes`: the composer's poll
+// rides there, and the plugin that stores it runs inside the transaction.
+func (s *Server) createPost(ctx context.Context, e *core.RequestEvent, userID, discussionID, content string, attributes map[string]any, can func(action, subjectType, subjectID string) bool) (*domain.Post, error) {
 	contentHTML := s.renderContent(content)
 
-	postID, err := s.repo.CreatePost(userID, discussionID, content, contentHTML)
+	afterCreate := func(txApp core.App, createdDiscussionID, postID string) error {
+		return s.contributePost(ctx, e, txApp, userID, createdDiscussionID, postID, attributes, can)
+	}
+
+	postID, err := s.repo.CreatePost(userID, discussionID, content, contentHTML, afterCreate)
 	if err != nil {
 		return nil, err
 	}

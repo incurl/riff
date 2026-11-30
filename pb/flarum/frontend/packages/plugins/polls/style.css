@@ -90,3 +90,19 @@
   background: var(--control-color, #4c6ef5);
   color: #fff;
 }
+
+/*
+ * The composer's poll control.
+ *
+ * It is a header item in the composer, next to the title (upstream's
+ * `addComposerItems`). `Button--ua-reset` strips the button chrome, so the
+ * label carries the affordance: `none` is the state before a poll has been
+ * chosen, muted so it reads as an offer rather than as a saved poll.
+ */
+.ComposerBody-poll {
+  padding: 0 0.5rem;
+}
+
+.PollLabel.none {
+  opacity: 0.6;
+}

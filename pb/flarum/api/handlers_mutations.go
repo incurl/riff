@@ -111,7 +111,12 @@ func (s *Server) createDiscussionHandler(e *core.RequestEvent) error {
 		return fail(e, errValidation("A discussion needs a message."))
 	}
 
-	discussion, post, err := s.createDiscussion(actor.User.ID, title, content)
+	// The permission closure is built BEFORE the transaction: resolving the
+	// caller inside it would re-run the session resolver, and a PAT's
+	// `last_used_at` write would deadlock against the transaction's lock.
+	can := s.permissionCheckerForActor(e.Request.Context(), actor)
+
+	discussion, post, err := s.createDiscussion(e.Request.Context(), e, actor.User.ID, title, content, body.Data.Attributes, can)
 	if err != nil {
 		return fail(e, err)
 	}
@@ -191,7 +196,9 @@ func (s *Server) createPostHandler(e *core.RequestEvent) error {
 		return fail(e, errValidation("A reply needs a message."))
 	}
 
-	post, err := s.createPost(actor.User.ID, discussion.ID, content)
+	can := s.permissionCheckerForActor(e.Request.Context(), actor)
+
+	post, err := s.createPost(e.Request.Context(), e, actor.User.ID, discussion.ID, content, body.Data.Attributes, can)
 	if err != nil {
 		return fail(e, err)
 	}

@@ -511,6 +511,28 @@ func (m *Module) boot(ctx context.Context) error {
 		for _, include := range extenders.DefaultIncludes() {
 			m.api.AddDefaultInclude(include.Resource, include.Paths)
 		}
+		// The post-creation contributions: the seam a plugin uses to store
+		// what a composer sent alongside the post (`attributes.poll`). The
+		// contributor runs inside the post's transaction, so a payload it
+		// cannot honour takes the post with it.
+		for _, contributor := range extenders.PostContributors() {
+			contributor := contributor
+
+			m.api.AddPostContributor(api.PostContributor{
+				PluginID: contributor.PluginID,
+				Contribute: func(ctx context.Context, req api.PostContribution) error {
+					return contributor.Contribute(ctx, &plugin.PostContribution{
+						Event:        req.Event,
+						App:          req.App,
+						ActorID:      req.ActorID,
+						DiscussionID: req.DiscussionID,
+						PostID:       req.PostID,
+						Attributes:   req.Attributes,
+						Can:          req.Can,
+					})
+				},
+			})
+		}
 		for _, serializer := range extenders.ResourceSerializers() {
 			m.api.AddResourceSerializer(api.ResourceSerializer{
 				Type: serializer.Type,

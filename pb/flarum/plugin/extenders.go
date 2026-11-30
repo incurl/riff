@@ -249,6 +249,69 @@ type RelationshipRequest struct {
 	Can func(action, subjectType, subjectID string) bool
 }
 
+// PostContributor contributes to a post as it is CREATED.
+//
+// It is the seam for a plugin that owns data hanging off a new post but
+// not a column on it — the polls extension's poll. The core knows the
+// post exists, the actor who wrote it and the request's attributes; only
+// the plugin knows whether one of those attributes carries something it
+// must store.
+//
+// **IT RUNS INSIDE THE POST'S OWN TRANSACTION.** Upstream's
+// `SavePollsToDatabase` listens to `Post\Event\Saving` and creates the
+// poll in the post's `afterSave` callback, so a poll that cannot be
+// written does not leave a post behind. Pre-save is not available here
+// (there is no post id yet), and post-commit would be worse — the
+// composer would answer 201 for a post whose poll was lost. The module
+// passes the TRANSACTION-BOUND app, and a contributor must write through
+// it and nothing else.
+//
+// The counterpart of [AttributeContributor]: that one ADDS a field to a
+// resource, this one consumes a field the client sent alongside it.
+type PostContributor struct {
+	// PluginID is the owning plugin.
+	PluginID string
+	// Contribute applies the plugin's own part of the creation.
+	//
+	// It returns an error when the payload cannot be honoured, and the
+	// whole creation is rolled back. A contributor that has nothing to
+	// do — the request carries no payload for it — returns nil.
+	Contribute func(ctx context.Context, req *PostContribution) error
+}
+
+// PostContribution is what a [PostContributor] receives.
+type PostContribution struct {
+	// Event is the request being served.
+	//
+	// It is what the plugin's permission checks take (`api.Can`), and
+	// it is the same event the handler is serving: the contributor runs
+	// synchronously, inside the transaction.
+	Event *core.RequestEvent
+	// App is the TRANSACTION-BOUND app. Every write goes through it.
+	App core.App
+	// ActorID is the id of the account creating the post.
+	ActorID string
+	// DiscussionID is the discussion the post belongs to.
+	DiscussionID string
+	// PostID is the post that was just written, inside [App].
+	PostID string
+	// Attributes is the request's `data.attributes`, verbatim.
+	//
+	// Upstream carries the poll there (`attributes.poll`), which is why
+	// the whole map travels rather than one named field: the seam is
+	// generic, and a plugin reads its own key.
+	Attributes map[string]any
+	// Can reports whether the actor may perform an action on a subject.
+	//
+	// A contributor is reached from a CORE route, and those never put
+	// the API server in the request context (only plugin routes do), so
+	// `api.Can(e, …)` answers "the forum is not available" here. The
+	// handler builds this from the actor it already resolved — BEFORE the
+	// transaction, because resolving inside it deadlocks a personal access
+	// token's `last_used_at` write against the transaction's lock.
+	Can func(action, subjectType, subjectID string) bool
+}
+
 // RelationshipWriter contributes the WRITE side of a relationship.
 //
 // Upstream's JSON:API lets a client set a relationship by saving the
@@ -467,6 +530,9 @@ type Extenders struct {
 	// relationshipWriters collects the plugin's relationship write
 	// contributions.
 	relationshipWriters []RelationshipWriter
+	// postContributors collects the plugins' post-creation
+	// contributions.
+	postContributors []PostContributor
 	// resourceSerializers collects the plugin's own resource types.
 	resourceSerializers []ResourceSerializer
 	// defaultIncludes collects the plugin's default include paths.
@@ -594,6 +660,15 @@ func (e *Extenders) AddRelationshipWriter(writer RelationshipWriter) {
 	e.relationshipWriters = append(e.relationshipWriters, writer)
 }
 
+// AddPostContributor declares a contribution to a post as it is created.
+//
+// It is the seam a plugin uses to store something the client sent
+// alongside the post — the polls extension's `attributes.poll`. The
+// contributor runs inside the post's transaction.
+func (e *Extenders) AddPostContributor(contributor PostContributor) {
+	e.postContributors = append(e.postContributors, contributor)
+}
+
 // AddResourceSerializer declares a plugin-owned JSON:API resource type.
 //
 // It is the extension point a plugin needs when it ships resources of
@@ -655,6 +730,9 @@ func (e *Extenders) Relationships() []RelationshipContributor { return e.relatio
 // RelationshipWriters returns the declared relationship write
 // contributions.
 func (e *Extenders) RelationshipWriters() []RelationshipWriter { return e.relationshipWriters }
+
+// PostContributors returns the declared post-creation contributions.
+func (e *Extenders) PostContributors() []PostContributor { return e.postContributors }
 
 // ResourceSerializers returns the declared resource serializers.
 func (e *Extenders) ResourceSerializers() []ResourceSerializer { return e.resourceSerializers }
