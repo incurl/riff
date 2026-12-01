@@ -633,14 +633,17 @@ func shellMetaOf(payload frontend.BootPayload, fallbackBasePath string) frontend
 // key: the UI shows "core.forum.header.back_to_index_tooltip" instead
 // of the label.
 func (m *Module) scriptURLs(admin bool, locale string) []string {
-	base := m.opts.BasePath + "/assets/"
 	urls := []string{}
 
 	entry := "forum.js"
 	if admin {
 		entry = "admin.js"
 	}
-	urls = append(urls, base+entry)
+	// Every asset goes through `Assets.URL`, which busts the cache on the
+	// FILE'S CONTENT. The entry bundle used to be emitted with no query at
+	// all, so the file that changes most often was the one that could
+	// never be refreshed.
+	urls = append(urls, m.assets.URL(m.opts.BasePath, entry))
 
 	// The active locale's catalogue, right after the entry: `trans()` is
 	// called while the entry registers, and the bundle is what stops the
@@ -665,11 +668,11 @@ func (m *Module) scriptURLs(admin bool, locale string) []string {
 		if !m.assets.Exists(strings.TrimPrefix(bundle.Locale, "/")) {
 			continue
 		}
-		urls = append(urls, base+strings.TrimPrefix(bundle.Locale, "/")+"?v="+bundle.Version)
+		urls = append(urls, m.assets.URL(m.opts.BasePath, bundle.Locale))
 	}
 
 	if name := m.localeAssetName(locale, admin); name != "" && m.assets.Exists(name) {
-		urls = append(urls, base+name)
+		urls = append(urls, m.assets.URL(m.opts.BasePath, name))
 	}
 
 	for _, bundle := range m.bundles() {
@@ -687,7 +690,7 @@ func (m *Module) scriptURLs(admin bool, locale string) []string {
 		if !m.assets.Exists(strings.TrimPrefix(path, "/")) {
 			continue
 		}
-		urls = append(urls, base+strings.TrimPrefix(path, "/")+"?v="+bundle.Version)
+		urls = append(urls, m.assets.URL(m.opts.BasePath, path))
 	}
 	return urls
 }
@@ -704,13 +707,12 @@ func (m *Module) scriptURLs(admin bool, locale string) []string {
 // path decides which stylesheet is loaded, exactly as it does for the
 // script.
 func (m *Module) styleURLs(admin bool) []string {
-	base := m.opts.BasePath + "/assets/"
 	urls := []string{}
 
 	if admin {
-		urls = append(urls, base+"admin.css")
+		urls = append(urls, m.assets.URL(m.opts.BasePath, "admin.css"))
 	} else {
-		urls = append(urls, base+"forum.css")
+		urls = append(urls, m.assets.URL(m.opts.BasePath, "forum.css"))
 	}
 
 	for _, bundle := range m.bundles() {
@@ -722,7 +724,7 @@ func (m *Module) styleURLs(admin bool) []string {
 		if !m.assets.Exists(strings.TrimPrefix(bundle.CSS, "/")) {
 			continue
 		}
-		urls = append(urls, base+strings.TrimPrefix(bundle.CSS, "/")+"?v="+bundle.Version)
+		urls = append(urls, m.assets.URL(m.opts.BasePath, bundle.CSS))
 	}
 	return urls
 }

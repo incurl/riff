@@ -19,12 +19,15 @@
 package frontend
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
 	"io/fs"
 	"strings"
+	"sync"
 
 	"github.com/pkg/errors"
 )
@@ -51,6 +54,11 @@ type Assets struct {
 	fallback []byte
 	// revision identifies the build, for cache busting.
 	revision string
+	// digests memoizes the per-file content hashes Digest computes.
+	//
+	// A sync.Map because the server renders shells concurrently and a
+	// hash is computed once per asset, not once per request.
+	digests sync.Map
 }
 
 // Load resolves the embedded frontend.
@@ -104,6 +112,65 @@ func Revision() string {
 		size += info.Size()
 	}
 	return fmt.Sprintf("%d", size)
+}
+
+// Digest returns a short content hash of an asset, for cache busting.
+//
+// **THE BUSTER MUST TRACK THE BYTES, NOT A HAND-KEPT VERSION.** The asset
+// URLs used to carry the plugin's declared `Version` constant, which changes
+// only when someone remembers to bump it — so a rebuilt bundle kept its URL,
+// and Cloudflare (max-age 14400) plus the browser kept serving the previous
+// code for hours after the deploy. A frontend fix then looks like it was
+// never made: the server has the new bytes and the reader runs the old ones.
+//
+// The hash is of the FILE, so any rebuild changes exactly the URLs of the
+// files that changed. It is memoized: one read and one hash per asset per
+// process.
+//
+// An empty result means "no digest available" (no build, or no such asset),
+// and the caller must then emit the URL without a buster rather than a wrong
+// one.
+func (a *Assets) Digest(path string) string {
+	if a.dist == nil {
+		return ""
+	}
+
+	path = strings.TrimPrefix(path, "/")
+	if cached, ok := a.digests.Load(path); ok {
+		if digest, ok := cached.(string); ok {
+			return digest
+		}
+	}
+
+	data, err := fs.ReadFile(a.dist, path)
+	if err != nil {
+		// Not memoized: the tree is fixed at build time, so this is a
+		// missing asset rather than a transient failure.
+		return ""
+	}
+
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])[:12]
+	a.digests.Store(path, digest)
+
+	return digest
+}
+
+// URL builds an asset's URL under the given mount path, with its
+// cache-busting query when the file is embedded.
+//
+// This is the ONE place an asset URL is composed, so the core bundle, a
+// plugin bundle, a stylesheet and a locale catalogue cannot disagree about
+// how (or whether) they are busted.
+func (a *Assets) URL(basePath, path string) string {
+	path = strings.TrimPrefix(path, "/")
+
+	url := strings.TrimSuffix(basePath, "/") + "/assets/" + path
+	if digest := a.Digest(path); digest != "" {
+		url += "?v=" + digest
+	}
+
+	return url
 }
 
 // Revision returns the build revision of the asset tree.

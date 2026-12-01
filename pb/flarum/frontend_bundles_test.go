@@ -142,7 +142,70 @@ func TestFrontendBundles_TheShellNeverAdvertisesAnUnembeddedAsset(t *testing.T) 
 	}
 }
 
+// TestFrontendBundles_EveryAssetURLIsBustedByItsContent is the shell-level
+// half of the stale-bundle guard.
+//
+// The unit tests in pb/flarum/frontend pin [frontend.Assets.URL]. This one
+// states the consequence that actually bit: EVERY script and stylesheet the
+// shell advertises must carry a buster, and that buster must not be a plugin's
+// declared version constant. The core entry bundle had none at all, and the
+// plugin bundles carried `?v=1.0.0` — which never changes — so a rebuilt
+// bundle kept its URL, Cloudflare kept answering from cache for four hours
+// (max-age=14400), and a fixed tag-label event post went on rendering
+// "[object Object]" in every browser that had already loaded the old one.
+func TestFrontendBundles_EveryAssetURLIsBustedByItsContent(t *testing.T) {
+	assets, err := frontend.Load()
+	require.NoError(t, err)
+
+	if !assets.HasBuild() {
+		t.Skip("the forum frontend has not been built; run scripts/build_flarum_spa.sh")
+	}
+
+	app, handler, _ := newTestForumModule(t)
+	admin := testSuperuser(t, app)
+	adminCookies := sessionCookies(admin[0].Value, admin[1].Value)
+
+	cases := []struct {
+		path    string
+		cookies []*http.Cookie
+	}{
+		{"/forum/", nil},
+		{"/forum/admin", adminCookies},
+	}
+
+	for _, tc := range cases {
+		path := tc.path
+		recorder := do(t, handler, http.MethodGet, path, "", tc.cookies)
+		require.Equal(t, http.StatusOK, recorder.Code)
+
+		body := recorder.Body.String()
+
+		urls := []string{}
+		for _, match := range shellScriptSrc.FindAllStringSubmatch(body, -1) {
+			urls = append(urls, match[1])
+		}
+		for _, match := range shellStylesheetHref.FindAllStringSubmatch(body, -1) {
+			urls = append(urls, match[1])
+		}
+		require.NotEmpty(t, urls, "%s advertises no assets", path)
+
+		for _, url := range urls {
+			require.Contains(t, url, "?v=", "%s advertises %s with no cache buster", path, url)
+
+			buster := url[strings.Index(url, "?v=")+len("?v="):]
+			require.NotEqual(t, "1.0.0", buster,
+				"%s busts %s with the plugin's declared version, not the file's content", path, url)
+
+			// The buster must be the digest of the file the URL names.
+			name := strings.TrimPrefix(stripVersionQuery(url), "/forum/assets/")
+			require.Equal(t, assets.Digest(name), buster,
+				"%s advertises %s with a buster that is not its content digest", path, url)
+		}
+	}
+}
+
 // stripVersionQuery drops the `?v=` cache-busting suffix.
+
 func stripVersionQuery(url string) string {
 	if index := strings.IndexByte(url, '?'); index >= 0 {
 		return url[:index]

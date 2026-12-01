@@ -5,6 +5,57 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE CACHE BUSTER WAS A HAND-KEPT CONSTANT, SO A FIXED BUNDLE KEPT ITS URL (2026-12-02)
+
+The `[object Object]` fix was committed, its bundle was rebuilt, and the
+deployed file was byte-identical to the local build (same sha256, confirmed
+against the live host). It still rendered `[object Object]` in the browser.
+
+**The buster never changed.** Every asset URL carried `?v=` plus the plugin's
+declared `Version` constant — `plugins/tags/forum.js?v=1.0.0` — and that
+constant is bumped by hand, so a rebuild reused the old URL. Cloudflare
+answered from cache (`cf-cache-status: HIT`, `cache-control: max-age=14400`,
+`age: 48`) and the browser had its own copy, so the reader kept running the
+previous JavaScript while the server served the new bytes. The core entry
+bundle was worse: `forum.js` and `forum.css` carried **no** buster at all.
+
+Two lessons, and the second is the one that generalises:
+
+1. **A cache buster must be a function of the bytes.** `Assets.URL` now
+   composes every asset URL and appends a 12-character SHA-256 prefix of the
+   file itself, memoized per process. A rebuild changes exactly the URLs of
+   the files that changed, and nobody has to remember anything. The
+   `Revision()` helper that predated this was no help either: it sums the
+   sizes of the **top-level** files only, and `ui/dist/plugins/` is a
+   directory, so a plugin-bundle edit did not move it at all.
+2. **The shell is part of the cache chain.** The shell is where the
+   cache-busting URLs are minted, so a cached shell re-mints the OLD URLs
+   forever: the browser asks for the bundle of the build whose HTML it
+   already has. The admin shell already sent `max-age=0, no-store` (upstream's
+   `DisableBrowserCache`); the forum shell sent nothing, and it carries the
+   boot payload too — the same staleness applies to the caller's permissions
+   and the instance's settings. Both shells send it now.
+
+This is the same failure mode as "a stale binary serving the forum", one layer
+further out: there the process kept an old embedded tree, here the CDN and the
+browser keep an old URL. In both, the symptom is a fix that appears not to
+have been made, and the code is not at fault.
+
+`TestFrontendBundles_EveryAssetURLIsBustedByItsContent` pins the consequence
+in the shell: every advertised script and stylesheet must carry a buster, that
+buster must not be `1.0.0`, and it must equal `Assets.Digest` of the file the
+URL names. `pb/flarum/frontend/assets_test.go` pins the mechanism against an
+in-memory FS, so it runs without a frontend build: two trees differing by one
+byte must produce different URLs. Both are mutation-checked — restoring the
+constant turns four unit cases and the shell test red.
+`TestAdmin_ShellIsNotCached` now pins the header on BOTH shells, and its own
+comment records why the forum shell lost its exemption.
+
+**Operationally**: after deploying this, one hard reload is enough, because
+the URL itself changes. Before it, no amount of reloading could help a reader
+whose CDN edge had the old copy — and a Cloudflare purge was the only way to
+reach them.
+
 ## A VNODE ARRAY MUST NEVER BE JOINED (2026-12-02)
 
 A reader reported one line of rendered HTML:

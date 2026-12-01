@@ -138,13 +138,13 @@ func (s *Server) manifestHandler(e *core.RequestEvent) error {
 			"version": bundle.Version,
 		}
 		if bundle.Forum != "" {
-			entry["forum"] = s.assetURL(bundle.Forum, bundle.Version)
+			entry["forum"] = s.assetURL(bundle.Forum)
 		}
 		if bundle.Admin != "" {
-			entry["admin"] = s.assetURL(bundle.Admin, bundle.Version)
+			entry["admin"] = s.assetURL(bundle.Admin)
 		}
 		if bundle.CSS != "" {
-			entry["css"] = s.assetURL(bundle.CSS, bundle.Version)
+			entry["css"] = s.assetURL(bundle.CSS)
 		}
 		manifest = append(manifest, entry)
 	}
@@ -153,14 +153,14 @@ func (s *Server) manifestHandler(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, map[string]any{"extensions": manifest})
 }
 
-// assetURL builds the URL of an asset, with the version for cache
+// assetURL builds the URL of an asset, with its content digest for cache
 // busting.
-func (s *Server) assetURL(path, version string) string {
-	url := s.basePath + "/assets/" + strings.TrimPrefix(path, "/")
-	if version != "" {
-		url += "?v=" + version
-	}
-	return url
+//
+// The digest comes from [Assets.URL], so the manifest and the shell cannot
+// disagree about how an asset is busted — and a rebuilt bundle always gets a
+// new URL, which is the only thing that makes a CDN cache safe here.
+func (s *Server) assetURL(path string) string {
+	return s.assets.URL(s.basePath, path)
 }
 
 // serveAssetHandler serves a built bundle.
@@ -217,17 +217,16 @@ func (s *Server) spaHandler(e *core.RequestEvent) error {
 
 	admin := strings.HasPrefix(e.Request.URL.Path, s.basePath+"/admin")
 
-	if admin {
-		// The admin shell carries the boot payload, and the payload
-		// changes with the instance (the enabled plugins, the user
-		// count, the settings). A cached copy would replay a STALE
-		// payload — which reads as a blank page when the app dereferences
-		// a field the old payload did not have.
-		//
-		// Upstream sends the same header for the same reason: its admin
-		// middleware carries `DisableBrowserCache`.
-		e.Response.Header().Set("Cache-Control", "max-age=0, no-store")
-	}
+	// The shell carries the boot payload AND the asset URLs, so a cached copy
+	// is wrong twice over: it replays a stale payload (the enabled plugins,
+	// the user count, the settings, the caller's own permissions) and it
+	// points at the asset URLs of the build it was rendered from. That second
+	// half is how a fixed bundle went on rendering "[object Object]" for
+	// everybody whose browser held the previous shell.
+	//
+	// Upstream sends the same header for the admin surface; here it applies to
+	// both, because this shell is where the cache-busting URLs are minted.
+	e.Response.Header().Set("Cache-Control", "max-age=0, no-store")
 
 	if admin && !s.boot.IsAdmin(e) {
 		// Upstream answers a non-administrator with a 403 on the admin

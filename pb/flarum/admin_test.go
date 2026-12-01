@@ -498,16 +498,24 @@ func TestAdmin_TestMailRequiresAConfiguredMailer(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
 }
 
-// TestAdmin_ShellIsNotCached pins the cache header on the admin shell.
+// TestAdmin_ShellIsNotCached pins the cache header on BOTH shells.
 //
-// The admin shell carries the boot payload, and the payload changes
-// with the instance: the enabled plugins, the user count, the
-// settings. A cached copy replays a STALE payload, which reads as a
-// blank page when the app dereferences a field the old payload did not
-// have.
+// The shell carries the boot payload — the enabled plugins, the user count,
+// the settings, the caller's own permissions — so a cached copy replays a
+// STALE payload, which reads as a blank page when the app dereferences a field
+// the old payload did not have.
 //
-// Upstream sends the same header for the same reason — its admin
-// middleware carries `DisableBrowserCache`.
+// **AND IT CARRIES THE ASSET URLS.** That second half is why the forum shell
+// is no longer exempt: the shell of a build points at that build's bundles,
+// so a browser holding the previous shell keeps requesting the previous
+// `?v=` values and runs the previous code. A tag-label event post that had
+// been fixed went on rendering "[object Object]" for exactly that reason —
+// the server was serving the new bytes and the reader was not asking for
+// them.
+//
+// Upstream sends the header for the admin surface (its admin middleware
+// carries `DisableBrowserCache`); here it applies to both, because this shell
+// is where the cache-busting URLs are minted.
 func TestAdmin_ShellIsNotCached(t *testing.T) {
 	app, handler := newTestForum(t)
 	cookies := testSuperuser(t, app)
@@ -517,13 +525,10 @@ func TestAdmin_ShellIsNotCached(t *testing.T) {
 	require.Equal(t, "max-age=0, no-store", admin.Header().Get("Cache-Control"),
 		"the admin shell must not be cached")
 
-	// The forum shell is a different document and keeps its own
-	// caching behaviour: the forum's payload does not carry the admin
-	// data, and the upstream frontend does not disable the cache there.
 	forum := do(t, handler, http.MethodGet, "/forum/", "", cookies)
 	require.Equal(t, http.StatusOK, forum.Code, forum.Body.String())
-	require.Empty(t, forum.Header().Get("Cache-Control"),
-		"the forum shell keeps its own caching behaviour")
+	require.Equal(t, "max-age=0, no-store", forum.Header().Get("Cache-Control"),
+		"the forum shell must not be cached either: it carries the asset URLs")
 }
 
 // TestAdmin_AFreshInstanceDoesNotShipAPlaceholderRelay pins the fresh-install

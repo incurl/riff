@@ -72,15 +72,29 @@ func shellScripts(t *testing.T, handler http.Handler) []string {
 
 	urls := make([]string, 0, len(matches))
 	for _, match := range matches {
-		urls = append(urls, match[1])
+		// Every asset URL now carries a content digest (`?v=<sha256[..12]>`),
+		// so the query is stripped here: these tests are about WHICH bundle
+		// loads and in what order, not about the buster.
+		urls = append(urls, stripVersionQuery(match[1]))
 	}
 	return urls
 }
 
-// containsURL reports whether one of the URLs names the given asset.
+// containsURL reports whether one of the URLs names EXACTLY the given asset,
+// where `asset` is a path relative to the assets root ("" is the root itself).
+//
+// It compares the whole path rather than a suffix, because a suffix cannot
+// tell `forum-en.js` (the core catalogue) from `plugins/likes/forum-en.js` (a
+// plugin's own catalogue). The looseness was invisible while the URLs carried
+// `?v=<plugin version>`: the query broke the suffix match, so the plugin
+// catalogues silently never counted as "the core catalogue loaded". With the
+// query stripped the false positive surfaced — which is the bug this
+// signature fixes rather than a regression.
 func containsURL(urls []string, asset string) bool {
+	want := DefaultBasePath + "/assets/" + strings.TrimPrefix(asset, "/")
+
 	for _, url := range urls {
-		if strings.HasSuffix(url, "/"+asset) {
+		if stripVersionQuery(url) == want {
 			return true
 		}
 	}
@@ -154,7 +168,7 @@ func TestLocale_TheChineseCatalogueIsLoadedWhenSelected(t *testing.T) {
 
 	scripts := shellScripts(t, handler)
 
-	require.True(t, containsURL(scripts, "forum-zh-Hans.js"), "the Chinese catalogue must be loaded, got %v", scripts)
+	require.True(t, containsURL(scripts, "plugins/chinese/forum-zh-Hans.js"), "the Chinese catalogue must be loaded, got %v", scripts)
 	require.False(
 		t,
 		containsURL(scripts, "forum-en.js"),
@@ -182,11 +196,11 @@ func TestLocale_TheAdminShellLoadsTheAdminCatalogue(t *testing.T) {
 	admin := module.scriptURLs(true, "zh-Hans")
 	forum := module.scriptURLs(false, "zh-Hans")
 
-	require.True(t, containsURL(admin, "admin-zh-Hans.js"), "the admin shell needs the admin catalogue, got %v", admin)
-	require.False(t, containsURL(admin, "forum-zh-Hans.js"), "the admin shell must not load the forum catalogue")
+	require.True(t, containsURL(admin, "plugins/chinese/admin-zh-Hans.js"), "the admin shell needs the admin catalogue, got %v", admin)
+	require.False(t, containsURL(admin, "plugins/chinese/forum-zh-Hans.js"), "the admin shell must not load the forum catalogue")
 
-	require.True(t, containsURL(forum, "forum-zh-Hans.js"), "the forum shell needs the forum catalogue, got %v", forum)
-	require.False(t, containsURL(forum, "admin-zh-Hans.js"), "the forum shell must not load the admin catalogue")
+	require.True(t, containsURL(forum, "plugins/chinese/forum-zh-Hans.js"), "the forum shell needs the forum catalogue, got %v", forum)
+	require.False(t, containsURL(forum, "plugins/chinese/admin-zh-Hans.js"), "the forum shell must not load the admin catalogue")
 }
 
 // TestLocale_AnUnknownLocaleFallsBackToEnglish pins the tolerance rule: a
