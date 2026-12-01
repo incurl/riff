@@ -5,6 +5,73 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A CLIENT `trans()` KEY THAT NO CATALOGUE CARRIES RENDERS THE RAW KEY (2026-12-02)
+
+A reader reported:
+
+```html
+<span class="DiscussionHero-viewers-count">core.forum.discussion.viewing_count</span>
+```
+
+The live-viewers badge showed the translation key instead of "3 viewing".
+
+**THE KEY DID NOT EXIST IN ANY CATALOGUE, UNDER ANY SPELLING.** The badge asked
+for `core.forum.discussion.viewing_count`; the catalogue carries
+`core.views.discussion.viewing_count`. Two separate mistakes, and the second
+one is the generalisable one:
+
+1. **THE SPELLING WAS WRONG.** `core.forum.discussion` does not exist in the
+   catalogue at all — the block is empty.
+
+2. **`core.views.*` IS A SERVER-SIDE NAMESPACE, AND THE BADGE IS A CLIENT
+   COMPONENT.** Upstream renders the discussion hero on the SERVER, so
+   upstream's live-viewing strings live in `views` — and `views` is filtered
+   out of BOTH client bundles by the compiler's frontend filter (`*.forum.*`
+   and `*.lib.*` are the client namespaces). The strings upstream keeps in
+   `views` never reach a browser that asks for them.
+
+This port's `ViewersBadge` is CLIENT-side (it reads the realtime presence
+channel), so it asks the translator, and the translator only holds what the
+client bundle carries. The strings are therefore declared in a client
+namespace under a riff-specific key (`core.forum.viewers_badge.*`), with
+upstream's wording. The Chinese and French packs carry the same key, because
+the packs are the operator's language, not upstream's.
+
+**THE SAME CLASS HAD TWO MORE INSTANCES, FOUND BY ASKING THE CATALOGUES
+WHAT THEY CARRY:**
+
+- **`core.forum.posts_sort.toggle_dropdown_accessible_label`** — the posts
+  page's sort control asked for it and no catalogue had it. The sibling
+  controls (`post_controls`, `discussion_controls`, `notifications`) all had
+  theirs.
+- **THE MENTIONS EXTENSION HAD NO CATALOGUE AT ALL.** Its notification
+  component asked for `core.forum.notifications.mentioned_text`, a key that
+  exists in no catalogue, and the extension declared no `Locale` in its
+  `AssetBundle` — so even the extension's own namespace was never loaded. The
+  French pack carried `flarum-mentions.forum.notifications.user_mentioned_text`
+  the whole time, and nothing ever read it. The extension now has
+  `locale/flarum-mentions.yml`, a `build-locale.cjs`, and the `Locale`
+  declaration; the Chinese pack gained the same file.
+
+**THE RULE, AND THE TEST THAT ENFORCES IT: every key the client asks for must
+exist in a catalogue the client loads.** `clientTranslationKeys.test.js` reads
+the catalogues (the core's, every extension's, every language pack's) and the
+source's `trans()` calls, and requires them to agree. It reads the source
+rather than the built bundles, so it runs without a frontend build, and it
+skips two things that are not requests: a key inside a COMMENT (upstream
+documents its extension-page registration with an `acme.admin.*` example) and
+a key built by CONCATENATION (`'core.foo.' + bar` asks for a family, and the
+family's members are in the catalogue).
+
+Mutation-checked: putting the badge back to `core.forum.discussion.*` turns
+the suite red.
+
+**WHY IT WAS NOT CAUGHT SOONER.** A raw key is a string, so it renders. The
+element is there, the layout is right, the console is clean — and the one
+thing that is wrong is the one thing the reader reads. That is the same
+failure mode as the `[object Object]` event post: the data is right and the
+presentation is silently wrong.
+
 ## THE CACHE BUSTER WAS A HAND-KEPT CONSTANT, SO A FIXED BUNDLE KEPT ITS URL (2026-12-02)
 
 The `[object Object]` fix was committed, its bundle was rebuilt, and the

@@ -1,0 +1,25 @@
+# The Mentions extension's English catalogue.
+#
+# Upstream's namespace is `flarum-mentions:`, and this port keeps it: the
+# bundle's `trans()` calls name upstream's keys, so a reader comparing the
+# catalogues sees the same thing.
+#
+# **THE CATALOGUE IS LOAD-BEARING, NOT DECORATION.** The shell adds the core
+# catalogue plus the ACTIVE locale's, and neither carries an extension's
+# namespace. This bundle used to ask for `core.forum.notifications.mentioned_text`
+# — a key that exists in NO catalogue — so the notification's text rendered as
+# the raw key. The Go side now declares
+# `Locale: "plugins/mentions/forum-en.js"` and `scripts/build_flarum_spa.sh`
+# compiles this file with the core's shared `locale-compile.cjs`, so the
+# extension's strings travel with the extension and a language pack can
+# override them.
+#
+# Only the keys THIS PORT renders are carried: the composer autocomplete, the
+# quoted `@"Display Name"` form, the post / group / tag mention forms and the
+# "mentioned by" modal are not ported (see
+# `docs/design/flarum/deviations.md`), and a key for a surface that does not
+# exist is a key nothing reads.
+flarum-mentions:
+  forum:
+    notifications:
+      user_mentioned_text: '{username} mentioned you'

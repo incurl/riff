@@ -437,6 +437,15 @@ core:
       original_post_link: 'Message original'
       unread_text: '{count} non lus'
       viewing_text: '{count, plural, one {{index} sur {formattedCount} message} other {{index} sur {formattedCount} messages}}'
+    # The live-viewers badge in the discussion hero.
+    #
+    # `core.views.*` is a server-side namespace upstream, and the client
+    # bundle carries no `views` key at all, so the strings the badge needs are
+    # declared here in a client namespace instead. The wording matches the
+    # `views` strings this pack would have carried.
+    viewers_badge:
+      viewing_count: '{count} en consultation'
+      viewing_one: '1 en consultation'
     post_stream:
       discussion_renamed_old_tooltip: 'L''ancien titre était : « {old} »'
       discussion_renamed_text: '{username} a renommé le titre en {new} le {time}.'

@@ -871,6 +871,27 @@ core:
       unread_text: "{count} unread"
       viewing_text: "{count, plural, one {{index} of {formattedCount} post} other {{index} of {formattedCount} posts}}"
 
+    # These translations are used by the live-viewers badge in the discussion
+    # hero.
+    #
+    # **THE `core.views.*` STRINGS ARE NOT USABLE HERE.** Upstream's live
+    # viewing counter lives in `core.views.discussion.viewing_count`, but
+    # `views` is a SERVER-side namespace: upstream renders the hero's HTML on
+    # the server, so those strings never reach the browser. This port's
+    # `ViewersBadge` is a CLIENT component (it reads the realtime presence
+    # channel), so it asks the translator — and the translator only has the
+    # keys the client bundle carries. The `views` namespace is filtered out
+    # of both bundles by the frontend filter (`*.forum.*` and `*.lib.*` are
+    # the only client namespaces), so asking for `core.views.…` — or for the
+    # `core.forum.discussion.…` spelling that does not exist in the
+    # catalogue at all — renders the RAW KEY.
+    #
+    # So the strings are declared HERE, in a client namespace, under a
+    # riff-specific key. The values match upstream's `views` wording.
+    viewers_badge:
+      viewing_count: "{count} viewing"
+      viewing_one: "1 viewing"
+
     # These translations are displayed between posts in the post stream.
     post_stream:
       discussion_renamed_old_tooltip: 'The old title was: "{old}"'
@@ -884,6 +905,11 @@ core:
       newest_button: => core.ref.newest
       oldest_button: => core.ref.oldest
       relevance_button: => core.ref.relevance
+      # The dropdown's accessible label, read by the sort control on the
+      # posts page. It was missing, so the control's label rendered as the
+      # raw key — the same defect as the viewers badge, and the same class:
+      # a key the CLIENT asks for that no catalogue carried.
+      toggle_dropdown_accessible_label: 'Toggle post sorting dropdown menu'
 
     # These translations are used in the posts search page.
     posts:

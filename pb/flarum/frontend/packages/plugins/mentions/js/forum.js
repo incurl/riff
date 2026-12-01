@@ -50,14 +50,33 @@ class UserMentionedNotification extends Notification {
   }
 
   content() {
-    return app.translator.trans('core.forum.notifications.mentioned_text', { user: this.attrs.notification.fromUser() });
+    // **THE KEY IS THE PLUGIN'S OWN, `flarum-mentions.…`.** The component
+    // asks for `core.forum.notifications.mentioned_text`, which no catalogue
+    // carries — the core's `core.forum.notifications` block has no such key,
+    // and the extension's own catalogue spells these `flarum-mentions.…` —
+    // so the notification's text rendered as the raw key. The extension's
+    // catalogue is what carries the wording, and it is loaded from the
+    // extension's own `Locale` bundle.
+    const user = this.attrs.notification.fromUser();
+
+    // No user means no name to put in the sentence, and `fromUser()` can be
+    // null (the account was deleted, or the row was seeded without one).
+    // The likes plugin guards the same way.
+    if (!user) return null;
+
+    return app.translator.trans('flarum-mentions.forum.notifications.user_mentioned_text', {
+      username: user.username(),
+    });
   }
 
   excerpt() {
-    const notification = this.attrs.notification;
-    const content = notification.content();
-
-    return content && content.postNumber ? app.translator.trans('core.forum.notifications.mentioned_excerpt', { postNumber: content.postNumber }) : null;
+    // Upstream's mention notification carries no excerpt text, and neither
+    // does this extension's catalogue, so there is nothing to show here. The
+    // earlier implementation asked for a `core.forum.notifications.mentioned_excerpt`
+    // key that no catalogue carried, so the excerpt rendered as the raw key
+    // (the notification's excerpt is only rendered when it is non-empty, so
+    // the defect only showed on the rows that had one).
+    return null;
   }
 }
 

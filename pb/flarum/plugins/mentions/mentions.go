@@ -189,6 +189,20 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Forum:    "plugins/mentions/forum.js",
 		Admin:    "plugins/mentions/admin.js",
 		CSS:      "plugins/mentions/style.css",
+		// The extension's own catalogue.
+		//
+		// **WITHOUT IT EVERY LABEL IN THE EXTENSION IS A RAW KEY.** The shell
+		// adds the core catalogue plus the ACTIVE locale's, and neither carries
+		// an extension's namespace — so the mention notification's text rendered
+		// as "flarum-mentions.forum.notifications.user_mentioned_text". The
+		// mention was recorded and the reader WAS notified; only the wording
+		// was missing.
+		//
+		// `scripts/build_flarum_spa.sh` compiles `locale/flarum-mentions.yml`
+		// with the core's shared `locale-compile.cjs` and stages the result
+		// here, so the extension's strings travel with the extension and a
+		// language pack can override them.
+		Locale: "plugins/mentions/forum-en.js",
 	})
 
 	return nil

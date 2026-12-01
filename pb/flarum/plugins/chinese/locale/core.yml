@@ -644,6 +644,15 @@ core:
       original_post_link: 最早内容
       unread_text: '{count} 条未读'
       viewing_text: '{count, plural, one {{index} / {formattedCount} 条} other {{index} / {formattedCount} 条}}'
+    # The live-viewers badge in the discussion hero.
+    #
+    # `core.views.*` is a server-side namespace upstream, and the client
+    # bundle carries no `views` key at all, so the strings the badge needs are
+    # declared here in a client namespace instead. The wording matches the
+    # `views` strings this pack would have carried.
+    viewers_badge:
+      viewing_count: '{count} 人正在浏览'
+      viewing_one: '1 人正在浏览'
     post_stream:
       discussion_renamed_old_tooltip: '原标题「{old}」'
       discussion_renamed_text: '{username} 于 {time} 更改标题为「{new}」'

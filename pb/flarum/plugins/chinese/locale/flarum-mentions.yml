@@ -1,0 +1,14 @@
+# The Mentions extension's Simplified Chinese catalogue.
+#
+# Upstream's namespace is `flarum-mentions:`, and this pack keeps it, so the
+# extension's bundle asks for `flarum-mentions.forum.notifications.user_mentioned_text`
+# and this file answers it.
+#
+# Only the keys THIS PORT renders are carried: the composer autocomplete, the
+# quoted `@"Display Name"` form, the post / group / tag mention forms and the
+# "mentioned by" modal are not ported (see
+# `docs/design/flarum/deviations.md`).
+flarum-mentions:
+  forum:
+    notifications:
+      user_mentioned_text: '{username} 提到了你'
