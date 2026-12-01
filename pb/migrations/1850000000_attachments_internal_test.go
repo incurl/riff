@@ -16,7 +16,7 @@ import (
 // Every field on the new collection is asserted, the
 // `memo` cascade is verified, and the
 // `device_fingerprint_snapshot` / `compatible_po_version` /
-// `motion_media` / `media_metadata` / `remote_url` additive
+// `motion_media` / `media_metadata` additive
 // columns are pinned (PO-33-only metadata that generic
 // Memos clients ignore).
 func TestAttachmentsCollectionCreated(t *testing.T) {
@@ -29,7 +29,7 @@ func TestAttachmentsCollectionCreated(t *testing.T) {
 		"memo", "blob", "filename", "mime_type", "size",
 		"storage", "external_link", "description",
 		"device_fingerprint_snapshot", "compatible_po_version",
-		"motion_media", "media_metadata", "remote_url",
+		"motion_media", "media_metadata",
 	}
 	for _, f := range wantFields {
 		assert.NotNilf(t, c.Fields.GetByName(f), "missing field %q", f)

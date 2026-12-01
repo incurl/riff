@@ -22,8 +22,7 @@ import (
 // Memos clients ignore them; the riff admin UI and PO-33 device
 // flow read them via plain column reads (no wire-format change).
 // The `motion_media` JSON column is populated by the after-create
-// hook in `pb/hooks/motion_media.go`, and the remote mirror URL is
-// set by the storage bridge in `pb/hooks/storage_bridge.go`.
+// hook in `pb/hooks/motion_media.go`.
 //
 // Fields:
 //
@@ -39,7 +38,6 @@ import (
 //	compatible_po_version       (text, max 16, optional)
 //	motion_media                (text, max 8192, optional JSON)
 //	media_metadata              (text, max 8192, optional JSON)
-//	remote_url                  (text, max 2048, optional)
 //
 // The MIME list mirrors upstream Memos's permissive allow-list:
 // images, audio, video, PDFs, plain text, common archives, octet-stream
@@ -174,11 +172,6 @@ func init() {
 			Name:     "media_metadata",
 			Required: false,
 			Max:      8192,
-		})
-		r.Fields.Add(&core.TextField{
-			Name:     "remote_url",
-			Required: false,
-			Max:      2048,
 		})
 		// Auto-managed timestamps. The connect handlers
 		// sort by `-created` (newest first) and read the

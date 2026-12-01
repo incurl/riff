@@ -289,13 +289,14 @@ newHookedApp fixture the other Connect tests use. Coverage:
 ## Open questions (need user answers before code lands)
 
 1. **Presigned download URLs vs served downloads.** The spec says
-   downloads return a "short-lived S3 presigned URL". The current
-   `internal/storage/s3.go` does not generate presigned URLs — it
-   delegates to PB's `pocketbase/tools/filesystem`, which has no
-   built-in presigner. The existing `patches`/`samples` downloads are
-   served through PB's file-serve routes (no presign).
-   Options: (a) add `Presign(ctx, key, ttl)` to `internal/storage` —
-     touches the S3 backend, possibly pulls in a presigning lib;
+   downloads return a "short-lived S3 presigned URL". PocketBase's own
+   S3 filesystem (`pocketbase/tools/filesystem`) has no built-in
+   presigner, and the instance's storage setting now drives that
+   filesystem directly (`pb/storage`), so there is nothing to extend
+   in riff. The existing `patches`/`samples` downloads are served
+   through PB's file-serve routes (no presign).
+   Options: (a) add a presigner beside `pb/storage` — possibly pulls
+     in a presigning lib;
    (b) keep the existing pattern: a `pb/api/` route validates the
      bearer token (or session), then proxies the file from local/S3
      to the client (15-min signed query string locally if needed);

@@ -338,7 +338,7 @@ func (s *AttachmentServer) finalizeSession(ctx context.Context, sess *uploadSess
 
 	// Upload the bytes into PocketBase's filesystem
 	// under the canonical key. The on-write hook
-	// (storage_bridge) may mirror to a remote backend
+	// (PocketBase's own S3 filesystem) may place it in the bucket
 	// if one is configured; that mirror is
 	// best-effort and does not fail the upload.
 	if err := uploadFileToPocketBase(s.app, "attachments", rec.Id, staged, sess.filename); err != nil {

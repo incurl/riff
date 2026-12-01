@@ -210,8 +210,8 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypePost,
 		Name:     "canVote",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return p.canVote(req), nil
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			return p.canVote(ctx, req), nil
 		},
 	})
 
@@ -240,8 +240,8 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypeDiscussion,
 		Name:     "canVote",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			postID, err := firstPostOfDiscussion(req.App, p.discussionsPhysical, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			postID, err := firstPostOfDiscussion(ctx, req.App, p.discussionsPhysical, req.RecordID)
 			if err != nil || postID == "" {
 				return false, nil //nolint:nilerr // a discussion with no first post takes no votes
 			}
@@ -249,7 +249,7 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 			// The SELF-VOTE rule is part of the question here too: the
 			// discussion's tally is its first post's, so a reader who wrote
 			// that post is asking about their own post.
-			return p.mayVoteOnPost(req.App, postID, req.ActorID) &&
+			return p.mayVoteOnPost(ctx, req.App, postID, req.ActorID) &&
 				req.Can(domain.PermissionVotePost, api.TypeDiscussion, req.RecordID), nil
 		},
 	})

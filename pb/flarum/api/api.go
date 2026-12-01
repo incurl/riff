@@ -127,7 +127,14 @@ type AttributeSource struct {
 	// matters for a field a frontend branches on —
 	// `attribute<T[] | undefined>() ?? fallback` falls through for both,
 	// but `'statisticsEntities' in attributes` does not.
-	Visible func(req AttributeRequest) bool
+	//
+	// **THE PREDICATE TAKES THE REQUEST'S CONTEXT.** A predicate that asks
+	// a permission needs the SAME answer the value computes, and the
+	// answer is resolved against the request — so the context is what
+	// carries the request's caches. A predicate that closed over the
+	// boot context could not reach them, and asked the question again
+	// for every resource on the page.
+	Visible func(ctx context.Context, req AttributeRequest) bool
 	// Value computes the attribute for a record.
 	Value func(ctx context.Context, req AttributeRequest) (any, error)
 }
@@ -331,7 +338,7 @@ func (s *Server) AddAttribute(resourceType, name string, value func(ctx context.
 // visibility is a property of the ACTOR, not of the record.
 func (s *Server) AddVisibleAttribute(
 	resourceType, name string,
-	visible func(req AttributeRequest) bool,
+	visible func(ctx context.Context, req AttributeRequest) bool,
 	value func(ctx context.Context, req AttributeRequest) (any, error),
 ) {
 	s.attributes[resourceType] = append(s.attributes[resourceType], AttributeSource{Name: name, Visible: visible, Value: value})
@@ -671,15 +678,31 @@ func (s *Server) actor(e *core.RequestEvent) session.Actor {
 // The authoring paths therefore ask this first and refuse with a message the
 // reader can act on, and the `can*` flags that draw the controls ask it too. An
 // affordance that can only fail is worse than an absent one.
+//
+// **THE RESOLVED CALLER ANSWERS IT.** The session resolver reads the caller's
+// `users` row to build the actor, and the actor CARRIES that row
+// (`session.Actor.Record`). Reading it again here was a query per ASK — and
+// the discussion builder asks it for every discussion on the page, so a
+// listing read the caller's account (and its profile and its memberships)
+// once per row.
+//
+// A PocketBase superuser is the case the check exists for: the resolver
+// resolved it from the `_superusers` collection, which is not `users`, so the
+// row is absent and the answer is "no".
 func (s *Server) actorHasForumProfile(e *core.RequestEvent) bool {
-	actorID := s.actor(e).ID()
-	if actorID == "" {
+	actor := s.actor(e)
+	if actor.ID() == "" {
 		return false
 	}
 
-	_, err := s.repo.UserByID(actorID)
+	// The record the resolver found. A record from the shared `users`
+	// collection is a forum account; a superuser's record is from
+	// `_superusers`, and the forum has no row for it.
+	if actor.Record == nil {
+		return false
+	}
 
-	return err == nil
+	return actor.Record.Collection().Name == repository.SharedUsersCollection
 }
 
 // errNoForumProfile is the refusal a superuser-without-a-profile gets when it
@@ -708,6 +731,11 @@ func (s *Server) serverContext() context.Context {
 // It is the form a plugin's write path uses: the relationship writer
 // runs from the mutation handler, and it knows WHO is writing but has
 // no request to resolve.
+//
+// **THE ACCOUNT'S GROUPS ARE READ HERE**, because there is no session
+// resolver to have read them: the actor is built by hand, and the
+// permission layer asks the session's projection for the groups
+// (`api.domainActorOf` → `domain.ActorFor`).
 func (s *Server) actorFor(actorID string) (session.Actor, error) {
 	if actorID == "" {
 		return session.Actor{}, nil
@@ -721,6 +749,8 @@ func (s *Server) actorFor(actorID string) (session.Actor, error) {
 		return session.Actor{}, nil
 	}
 
+	// `UserByID` reads the memberships for the account it projects, so
+	// they are already on the user.
 	return session.Actor{User: user}, nil
 }
 
@@ -730,7 +760,20 @@ func (s *Server) domainActor(e *core.RequestEvent) domain.Actor {
 }
 
 // domainActorOf projects a session actor onto the domain actor.
-func (s *Server) domainActorOf(actor session.Actor) domain.Actor {
+//
+// **THE ACTOR'S GROUPS ARE ALREADY ON THE SESSION ACTOR.** The session
+// resolver read the account with its group memberships (`domain.User.Groups`).
+// Reading them again here was a query per PERMISSION CHECK — and a page of
+// twenty posts asks the permission service dozens of questions, so the
+// `forum_group_users` table was read hundreds of times for one listing.
+//
+// **AN EMPTY LIST IS AN ANSWER, NOT A MISSING VALUE.** An account that is
+// in no group has an empty slice, and treating that as "not read yet" made
+// every such caller re-read the table — forever, on every check. The
+// resolver is the only place that knows whether the memberships were read,
+// so the fallback exists only for an actor built by hand (a plugin's
+// `actorFor`), and it is reached through a separate helper.
+func (*Server) domainActorOf(actor session.Actor) domain.Actor {
 	if actor.User == nil {
 		return domain.Actor{}
 	}
@@ -741,11 +784,7 @@ func (s *Server) domainActorOf(actor session.Actor) domain.Actor {
 		return domain.SuspendedActor(actor.User.ID, actor.User.IsAdmin)
 	}
 
-	groupIDs, err := s.repo.UserGroupIDs(actor.User.ID)
-	if err != nil {
-		groupIDs = nil
-	}
-	return domain.ActorFor(actor.User.ID, actor.User.IsAdmin, groupIDs)
+	return domain.ActorFor(actor.User.ID, actor.User.IsAdmin, actor.User.Groups)
 }
 
 // can reports whether the caller may perform the action.
@@ -944,15 +983,28 @@ func allowWithinWindow(setting string, createdAt time.Time, replyWindow bool) bo
 // grant is separate: upstream's `discussion.rename` group permission
 // reaches the same action through `can()`.
 func (s *Server) canRenameDiscussion(e *core.RequestEvent, discussionID string) (bool, error) {
+	discussion, err := s.repo.FindDiscussion(discussionID)
+	if err != nil {
+		return false, err
+	}
+
+	return s.canRenameDiscussionWith(e, discussion)
+}
+
+// canRenameDiscussionWith is [Server.canRenameDiscussion] for a discussion
+// the caller ALREADY holds.
+//
+// The discussion is the row the question is about, and reading it again was
+// a query per question: the discussion builder asks this for every
+// discussion on the page, and each answer re-read the row the builder was
+// already holding.
+func (s *Server) canRenameDiscussionWith(e *core.RequestEvent, discussion *domain.Discussion) (bool, error) {
 	actor := s.actor(e)
 	if !actor.IsAuthenticated() {
 		return false, nil
 	}
 
-	discussion, err := s.repo.FindDiscussion(discussionID)
-	if err != nil {
-		return false, err
-	}
+	discussionID := discussion.ID
 
 	// The moderator's grant: upstream's `discussion.rename` group
 	// permission.
@@ -1119,14 +1171,26 @@ func (s *Server) canTagDiscussion(e *core.RequestEvent, discussionID string) (bo
 // own, but it still has to ask the same question the `canTag`
 // attribute answers — otherwise the flag and the write would disagree.
 func (s *Server) canTagDiscussionAs(ctx context.Context, actor session.Actor, discussionID string) (bool, error) {
-	if !actor.IsAuthenticated() {
-		return false, nil
-	}
-
 	discussion, err := s.repo.FindDiscussion(discussionID)
 	if err != nil {
 		return false, err
 	}
+
+	return s.canTagDiscussionWith(ctx, actor, discussion)
+}
+
+// canTagDiscussionWith is [Server.canTagDiscussionAs] for a discussion the
+// caller ALREADY holds.
+//
+// The discussion is the row the question is about, and reading it again was
+// a query per question — the discussion builder asks this for every
+// discussion on the page.
+func (s *Server) canTagDiscussionWith(ctx context.Context, actor session.Actor, discussion *domain.Discussion) (bool, error) {
+	if !actor.IsAuthenticated() {
+		return false, nil
+	}
+
+	discussionID := discussion.ID
 
 	// Only the author may tag their own discussion.
 	if discussion.UserID != actor.User.ID {

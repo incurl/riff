@@ -525,9 +525,10 @@ The differences from the extension, all deliberate:
   `{basePath}/files/{id}`, with `/api/fof/download/{uuid}` as an alias of the
   same handler. Upstream's `fof/upload` serves the bytes from its own storage at
   a URL the extension owns; this port keeps the bytes in PocketBase's filesystem
-  (so the existing storage bridge and its S3 support apply) and streams them
-  through the forum, because PocketBase's native file URL lives at the root of
-  the listener the forum does not own.
+  (so PocketBase's own S3 configuration applies — the instance's storage
+  setting is written to `app.Settings().S3`) and streams them through the
+  forum, because PocketBase's native file URL lives at the root of the listener
+  the forum does not own.
 - **THERE IS NO THUMBNAIL.** Upstream's extension generates a WebP thumbnail at
   upload time and stores `thumbnail_url`; the port stores the image's dimensions
   instead, which is what the frontend needs to lay the image out before it
@@ -540,8 +541,9 @@ The differences from the extension, all deliberate:
 - **THERE IS NO WATERMARKING, RESIZING, MIME ALLOW-LIST OR ADAPTER LAYER.**
   Upstream's extension has a storage-adapter abstraction (local, S3, Qiniu, …), an
   image pipeline, and a MIME allow-list enforced against the file's detected
-  type. This port relies on PocketBase's own filesystem and its storage bridge,
-  stores the file as it was uploaded, and derives the type from the file NAME —
+  type. This port relies on PocketBase's own filesystem (whose S3 configuration
+  the instance's storage setting drives), stores the file as it was uploaded,
+  and derives the type from the file NAME —
   serving anything non-inline as a download, which removes the same class of risk
   from the serving side. A MIME allow-list is a candidate follow-up.
 - **NO MEDIA MANAGER.** The routes its page calls exist (listing, hide, delete),

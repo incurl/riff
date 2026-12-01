@@ -61,6 +61,18 @@ func (s *Server) listDiscussionsHandler(e *core.RequestEvent) error {
 	}
 
 	resources := make([]Resource, 0, len(discussions))
+
+	// The discussions' own relations — their posts and their tags — are
+	// read for the WHOLE PAGE at once, before any of them is rendered.
+	// A discussion resource carries both as relationships, so rendering
+	// one reads two rows; read one discussion at a time, a page of twenty
+	// spent forty queries on rows the page already knew the ids of.
+	discussionIDs := make([]string, 0, len(discussions))
+	for _, discussion := range discussions {
+		discussionIDs = append(discussionIDs, discussion.ID)
+	}
+	s.primeDiscussionRelations(e.Request.Context(), discussionIDs)
+
 	for _, discussion := range discussions {
 		resource, err := s.discussionResource(e, discussion)
 		if err != nil {
@@ -316,11 +328,13 @@ func (s *Server) showDiscussionHandler(e *core.RequestEvent) error {
 // discussionResource renders a discussion with its relationships filled
 // in.
 func (s *Server) discussionResource(e *core.RequestEvent, discussion *domain.Discussion) (Resource, error) {
-	postIDs, err := s.repo.DiscussionPostIDs(discussion.ID)
+	ctx := e.Request.Context()
+
+	postIDs, err := s.discussionPostIDs(ctx, discussion.ID)
 	if err != nil {
 		return Resource{}, err
 	}
-	tagIDs, err := s.repo.DiscussionTagIDs(discussion.ID)
+	tagIDs, err := s.discussionTagIDs(ctx, discussion.ID)
 	if err != nil {
 		return Resource{}, err
 	}
@@ -348,12 +362,12 @@ func (s *Server) discussionResource(e *core.RequestEvent, discussion *domain.Dis
 	// The owner-aware check is the one that matters, because the
 	// group permission alone says "no" for the author (the author
 	// holds no `editDiscussion` row) and "yes" for a moderator.
-	canRename, err := s.canRenameDiscussion(e, discussion.ID)
+	canRename, err := s.canRenameDiscussionWith(e, discussion)
 	if err != nil {
 		canRename = false
 	}
 
-	canTag, err := s.canTagDiscussion(e, discussion.ID)
+	canTag, err := s.canTagDiscussionWith(e.Request.Context(), s.actor(e), discussion)
 	if err != nil {
 		canTag = false
 	}

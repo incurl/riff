@@ -102,6 +102,10 @@ func withRequestCaches(e *core.RequestEvent) error {
 	ctx := e.Request.Context()
 	ctx = domain.WithPermissionCache(ctx)
 	ctx = plugin.WithRequestCache(ctx)
+	// The batched relations of the discussions a page holds. The batch is
+	// primed by the handler that knows the page, so the first discussion
+	// that asks for its posts or its tags gets the whole page's.
+	ctx = withDiscussionRelations(ctx)
 
 	e.Request = e.Request.WithContext(ctx)
 

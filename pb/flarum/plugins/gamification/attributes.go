@@ -49,12 +49,12 @@ func (p *Plugin) canSeeVoters(req *plugin.AttributeRequest) bool {
 // same two questions the route does. A `canVote` that ignores the setting
 // draws a live button whose click answers 403 — the flag and the endpoint
 // disagreeing, which is the failure this port keeps finding.
-func (p *Plugin) canVote(req *plugin.AttributeRequest) bool {
+func (p *Plugin) canVote(ctx context.Context, req *plugin.AttributeRequest) bool {
 	if !p.canOnDiscussion(req, domain.PermissionVotePost) {
 		return false
 	}
 
-	return p.mayVoteOnPost(req.App, req.RecordID, req.ActorID)
+	return p.mayVoteOnPost(ctx, req.App, req.RecordID, req.ActorID)
 }
 
 // mayVoteOnPost applies the self-vote rule to a post.
@@ -62,12 +62,12 @@ func (p *Plugin) canVote(req *plugin.AttributeRequest) bool {
 // A guest (no actor id) is not the author of anything, so the rule passes:
 // the control is offered and the click opens the login modal, which is
 // upstream's behaviour for an anonymous reader.
-func (p *Plugin) mayVoteOnPost(app core.App, postID, actorID string) bool {
+func (p *Plugin) mayVoteOnPost(ctx context.Context, app core.App, postID, actorID string) bool {
 	if actorID == "" {
 		return true
 	}
 
-	author, err := postAuthor(app, p.postsPhysical, postID)
+	author, err := postAuthor(ctx, app, p.postsPhysical, postID)
 	if err != nil {
 		return false
 	}
@@ -108,7 +108,7 @@ func (p *Plugin) canOnDiscussion(req *plugin.AttributeRequest, permission string
 //
 // The first post is read from the discussion's own `first_post` column.
 func (p *Plugin) discussionVoteAttributes(ctx context.Context, app core.App, discussionID, actorID string) (score int, up, down bool, err error) {
-	postID, err := firstPostOfDiscussion(app, p.discussionsPhysical, discussionID)
+	postID, err := firstPostOfDiscussion(ctx, app, p.discussionsPhysical, discussionID)
 	if err != nil || postID == "" {
 		return 0, false, false, nil //nolint:nilerr // a discussion with no first post has no tally
 	}

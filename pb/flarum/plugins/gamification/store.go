@@ -1,6 +1,7 @@
 package gamification
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -354,7 +355,34 @@ func discussionOfPost(app core.App, postsPhysical, postID string) (string, error
 //
 // It is the `first_post` column the post-creation path stamps, which is
 // what upstream's `$discussion->first_post_id` is.
-func firstPostOfDiscussion(app core.App, discussionsPhysical, discussionID string) (string, error) {
+//
+// The read is MEMOIZED in the request context: the discussion's vote
+// attributes are computed for EVERY discussion on a page, and each one
+// asked this question — so the discussion row was read once per attribute
+// rather than once per discussion.
+func firstPostOfDiscussion(ctx context.Context, app core.App, discussionsPhysical, discussionID string) (string, error) {
+	value, err := plugin.RequestCacheFrom(ctx).Get(
+		"gamification.firstPost:"+discussionsPhysical+":"+discussionID,
+		func() (any, error) {
+			return readFirstPostOfDiscussion(app, discussionsPhysical, discussionID)
+		},
+	)
+	if err != nil {
+		return "", err
+	}
+
+	postID, ok := value.(string)
+	if !ok {
+		// A cache that held something else is a bug, not an id to guess
+		// at: recomputing is cheaper than serving a wrong answer.
+		return readFirstPostOfDiscussion(app, discussionsPhysical, discussionID)
+	}
+
+	return postID, nil
+}
+
+// readFirstPostOfDiscussion reads the first post id off the discussion row.
+func readFirstPostOfDiscussion(app core.App, discussionsPhysical, discussionID string) (string, error) {
 	collection, err := app.FindCollectionByNameOrId(discussionsPhysical)
 	if err != nil {
 		return "", errors.Wrapf(err, "gamification: the %q collection is missing", discussionsPhysical)
@@ -369,7 +397,33 @@ func firstPostOfDiscussion(app core.App, discussionsPhysical, discussionID strin
 }
 
 // postAuthor returns the id of the account that wrote a post.
-func postAuthor(app core.App, postsPhysical, postID string) (string, error) {
+//
+// The read is MEMOIZED in the request context: the self-vote rule is asked
+// for EVERY post on a page, and each ask read the post row — so a listing
+// read the posts table once per post per attribute.
+func postAuthor(ctx context.Context, app core.App, postsPhysical, postID string) (string, error) {
+	value, err := plugin.RequestCacheFrom(ctx).Get(
+		"gamification.postAuthor:"+postsPhysical+":"+postID,
+		func() (any, error) {
+			return readPostAuthor(app, postsPhysical, postID)
+		},
+	)
+	if err != nil {
+		return "", err
+	}
+
+	author, ok := value.(string)
+	if !ok {
+		// A cache that held something else is a bug, not an id to guess
+		// at: recomputing is cheaper than serving a wrong answer.
+		return readPostAuthor(app, postsPhysical, postID)
+	}
+
+	return author, nil
+}
+
+// readPostAuthor reads the author off the post row.
+func readPostAuthor(app core.App, postsPhysical, postID string) (string, error) {
 	collection, err := app.FindCollectionByNameOrId(postsPhysical)
 	if err != nil {
 		return "", errors.Wrapf(err, "gamification: the %q collection is missing", postsPhysical)

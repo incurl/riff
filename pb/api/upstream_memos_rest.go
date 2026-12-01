@@ -49,8 +49,8 @@ import (
 //	file_server    — the route serves a file blob. The
 //	                  handler resolves the path parameter
 //	                  to a record and writes the file bytes
-//	                  from internal/storage. The 3
-//	                  /file/... upstream routes all use
+//	                  from PocketBase's own filesystem. The
+//	                  3 /file/... upstream routes all use
 //	                  this flavor.
 //	sse            — the route is the long-lived
 //	                  Server-Sent Events stream. One route:

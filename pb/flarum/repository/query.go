@@ -4,8 +4,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pkg/errors"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 
 	"github.com/incurl/riff/pb/flarum/domain"
 )
@@ -274,6 +276,93 @@ func (r *Repository) DiscussionTagIDs(discussionID string) ([]string, error) {
 		ids = append(ids, record.GetString("tag"))
 	}
 	return ids, nil
+}
+
+// DiscussionPostIDsMap returns the post ids of several discussions at once,
+// keyed by the discussion's id.
+//
+// It is the batch form of [Repository.DiscussionPostIDs]. A discussion
+// resource carries its `posts` relationship, so rendering a page of
+// discussions read every discussion's posts separately — one query per
+// discussion.
+//
+// **THE QUERY IS BUILT WITH dbx, NOT WITH THE FILTER GRAMMAR.** PocketBase's
+// filter grammar has no `IN` operator, so "the discussion is one of these"
+// cannot be expressed in it — and the `?=` spelling that reads a LIST does not
+// match on a relation field (it matches the field's own JSON value). The
+// dbx expression is the way the forum's own tag filter does it.
+//
+// The ids are returned IN POST-NUMBER ORDER for each discussion, because the
+// relationship is the order the discussion holds its posts in, and the
+// frontend's post stream loads them by id.
+func (r *Repository) DiscussionPostIDsMap(discussionIDs []string) (map[string][]string, error) {
+	postIDs := map[string][]string{}
+
+	unique := uniqueIDs(discussionIDs)
+	if len(unique) == 0 {
+		return postIDs, nil
+	}
+
+	collection, err := r.collection("posts")
+	if err != nil {
+		return nil, err
+	}
+
+	// The post NUMBER is what orders a discussion's posts, and it is what
+	// the frontend's post stream assumes when it loads them by id — so the
+	// order is ASCENDING.
+	query := r.app.RecordQuery(collection).
+		AndWhere(dbx.In(collection.Name+".discussion", list.ToInterfaceSlice(unique)...)).
+		OrderBy("number ASC")
+
+	var records []*core.Record
+	if err := query.All(&records); err != nil {
+		return nil, errors.Wrap(err, "forum: the discussion posts could not be loaded")
+	}
+
+	for _, record := range records {
+		discussionID := record.GetString("discussion")
+		postIDs[discussionID] = append(postIDs[discussionID], record.Id)
+	}
+	return postIDs, nil
+}
+
+// DiscussionTagIDsMap returns the tag ids of several discussions at once,
+// keyed by the discussion's id.
+//
+// It is the batch form of [Repository.DiscussionTagIDs]: the same reason —
+// the discussion resource carries its `tags` relationship, and a page read
+// it one discussion at a time.
+//
+// The query is built with dbx, for the same reason as
+// [Repository.DiscussionPostIDsMap]: PocketBase's filter grammar has no `IN`
+// operator.
+func (r *Repository) DiscussionTagIDsMap(discussionIDs []string) (map[string][]string, error) {
+	tagIDs := map[string][]string{}
+
+	unique := uniqueIDs(discussionIDs)
+	if len(unique) == 0 {
+		return tagIDs, nil
+	}
+
+	collection, err := r.collection("discussion_tags")
+	if err != nil {
+		return nil, err
+	}
+
+	query := r.app.RecordQuery(collection).
+		AndWhere(dbx.In(collection.Name+".discussion", list.ToInterfaceSlice(unique)...))
+
+	var records []*core.Record
+	if err := query.All(&records); err != nil {
+		return nil, errors.Wrap(err, "forum: the discussion tags could not be loaded")
+	}
+
+	for _, record := range records {
+		discussionID := record.GetString("discussion")
+		tagIDs[discussionID] = append(tagIDs[discussionID], record.GetString("tag"))
+	}
+	return tagIDs, nil
 }
 
 // DiscussionPostIDs returns the ids of a discussion's posts, in order.

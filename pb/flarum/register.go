@@ -344,7 +344,7 @@ func newModule(app core.App, opts Options) (*Module, error) {
 // plugin-contributed `can*` attributes does not read the account and its
 // groups once per attribute.
 func (m *Module) pluginCan(ctx context.Context, actorID string) func(action, subjectType, subjectID string) bool {
-	actor := m.pluginActor(actorID)
+	actor := m.pluginActor(ctx, actorID)
 
 	return func(action, subjectType, subjectID string) bool {
 		// NO guest short-circuit: the permission service resolves an
@@ -380,7 +380,7 @@ func (m *Module) pluginCanEditPost(ctx context.Context, actorID string) func(pos
 // It is what a RESTRICTED tag asks, and it is upstream's exact match —
 // see [domain.PermissionChecker.CanScoped].
 func (m *Module) pluginCanScoped(ctx context.Context, actorID string) func(action, subjectType, subjectID string) bool {
-	actor := m.pluginActor(actorID)
+	actor := m.pluginActor(ctx, actorID)
 
 	return func(action, subjectType, subjectID string) bool {
 		allowed, err := m.permissions.CanScoped(ctx, actor, action, subjectType, subjectID)
@@ -400,11 +400,39 @@ func (m *Module) pluginCanScoped(ctx context.Context, actorID string) func(actio
 // administrator (`session.userFromRecord`, which is the union of the
 // administrator group and the superuser collection), so this fallback asks
 // the same question the same way.
-func (m *Module) pluginActor(actorID string) domain.Actor {
+//
+// **THE ACTOR IS RESOLVED ONCE PER REQUEST.** A plugin's attributes are
+// computed for EVERY resource of a type on the page, and each one asked for
+// its own actor: a listing of twenty discussions read the caller's account —
+// and its forum profile and its group memberships — twenty times, and the
+// account was read once per ATTRIBUTE as well.
+//
+// The cache is the request-scoped one the forum already installs on every
+// route (`plugin.WithRequestCache`), so it is per request by construction:
+// it cannot serve one reader's actor to another, and it cannot outlive the
+// request that created it.
+func (m *Module) pluginActor(ctx context.Context, actorID string) domain.Actor {
 	if actorID == "" {
 		return domain.Actor{}
 	}
 
+	cache := plugin.RequestCacheFrom(ctx)
+	if cache != nil {
+		value, err := cache.Get("actor:"+actorID, func() (any, error) {
+			return m.resolvePluginActor(actorID), nil
+		})
+		if err == nil {
+			if actor, ok := value.(domain.Actor); ok {
+				return actor
+			}
+		}
+	}
+
+	return m.resolvePluginActor(actorID)
+}
+
+// resolvePluginActor reads the account behind an actor id.
+func (m *Module) resolvePluginActor(actorID string) domain.Actor {
 	if user, err := m.repo.UserByID(actorID); err == nil && user != nil {
 		return domain.ActorFor(user.ID, user.IsAdmin, user.Groups)
 	}
@@ -475,7 +503,7 @@ func (m *Module) boot(ctx context.Context) error {
 				continue
 			}
 
-			m.api.AddVisibleAttribute(attribute.Resource, attribute.Name, func(req api.AttributeRequest) bool {
+			m.api.AddVisibleAttribute(attribute.Resource, attribute.Name, func(ctx context.Context, req api.AttributeRequest) bool {
 				return attribute.Visible(&plugin.AttributeRequest{
 					App:         m.app,
 					ActorID:     req.ActorID,

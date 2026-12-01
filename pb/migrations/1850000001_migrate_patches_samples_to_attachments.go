@@ -25,7 +25,7 @@ import (
 //   - filename, size            (derived from the file metadata)
 //   - storage                   (set to "local")
 //   - description, device_fingerprint_snapshot, compatible_po_version,
-//     motion_media, media_metadata, remote_url
+//     motion_media, media_metadata
 //     (lifted verbatim from the old row; PO-33-only fields)
 //
 // Multi-file sample packs: each filename in a `samples.files` slice
@@ -185,9 +185,6 @@ func copyAttachmentRow(txApp core.App, fsys *filesystem.System, dest *core.Colle
 		}
 		if v := src.GetString("media_metadata"); v != "" {
 			dst.Set("media_metadata", v)
-		}
-		if v := src.GetString("remote_url"); v != "" {
-			dst.Set("remote_url", v)
 		}
 
 		dst.Set("blob", f)

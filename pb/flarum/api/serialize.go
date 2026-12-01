@@ -135,7 +135,7 @@ func (s *Server) applyPluginAttributes(ctx context.Context, resource *Resource, 
 
 		// An invisible field is ABSENT, not null — upstream's serializer
 		// does not emit it at all.
-		if source.Visible != nil && !source.Visible(req) {
+		if source.Visible != nil && !source.Visible(ctx, req) {
 			continue
 		}
 

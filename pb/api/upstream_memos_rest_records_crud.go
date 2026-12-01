@@ -1,13 +1,15 @@
 package api
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
+	"github.com/pkg/errors"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/search"
 )
 
 // pbRecordsCRUDHandler returns a handler that proxies a
@@ -106,6 +108,20 @@ func crudList(e *core.RequestEvent, app core.App, collection string) error {
 		return crudError(e, http.StatusInternalServerError, "access check failed")
 	}
 
+	// The EXPANSIONS are applied to the PERMITTED rows, and they are
+	// applied by PocketBase's own machinery: `ExpandRecords` reads the
+	// relation ids off each row, fetches the related rows in ONE query
+	// for the whole page, and — through the fetch function — applies the
+	// related collection's VIEW RULE, so a relation the caller may not
+	// read is absent rather than exposed.
+	//
+	// Without this the response carried `"expand": {}` whatever the
+	// client asked for: a 200 with a silently empty object, which is the
+	// shape a client cannot tell from "the relation does not exist".
+	if err := expandRecords(e, app, permitted); err != nil {
+		return crudError(e, http.StatusBadRequest, err.Error())
+	}
+
 	items := make([]map[string]any, 0, len(permitted))
 	for _, r := range permitted {
 		items = append(items, recordToJSON(r, e.Auth))
@@ -118,6 +134,145 @@ func crudList(e *core.RequestEvent, app core.App, collection string) error {
 		"per_page":    perPage,
 		"total_items": len(items),
 	})
+}
+
+// expandRecords applies the request's `?expand=` to the given rows.
+//
+// It is PocketBase's own expansion: `app.ExpandRecords` reads the relation
+// ids off each row, fetches the related rows in ONE query for the whole
+// page, and — through the fetch function — applies the related collection's
+// VIEW RULE, so a relation the caller may not read is absent rather than
+// exposed.
+//
+// **THE EXPANSIONS ARE PASSED EXPLICITLY, NOT READ FROM THE REQUEST BY THE
+// FRAMEWORK.** `apis.EnrichRecords` would take them from
+// `RequestInfo.Query`, and that map holds only the FIRST value of every
+// parameter (`core/event_request.go:130-136`) — so `?expand=author` and
+// `?expand=space` would expand `author` and drop `space`. A client that
+// asked for two relations must not silently get one.
+//
+// The fetch function is the framework's own `expandFetch`, which is
+// unexported; this one is the same policy: the related collection's view
+// rule is applied to the fetched rows, and an auth row's email stays hidden
+// from everybody but its owner and a superuser.
+func expandRecords(e *core.RequestEvent, app core.App, records []*core.Record) error {
+	if len(records) == 0 {
+		return nil
+	}
+
+	expands := requestedExpands(e)
+	if len(expands) == 0 {
+		return nil
+	}
+
+	info, err := e.RequestInfo()
+	if err != nil {
+		return err
+	}
+
+	failed := app.ExpandRecords(records, expands, expandFetch(app, info))
+	if len(failed) > 0 {
+		// The framework treats a failed expansion as best-effort (it logs
+		// it), because for its own collection API the expansion is a
+		// convenience. Here the client ASKED for it: a client that asked
+		// for `?expand=author` and got `{}` cannot tell that from a
+		// relation that does not exist — so the failure is the answer.
+		return errors.Errorf("failed to expand %q", firstFailedExpand(failed))
+	}
+
+	return nil
+}
+
+// firstFailedExpand names the first expansion that failed.
+func firstFailedExpand(failed map[string]error) string {
+	for name := range failed {
+		return name
+	}
+	return ""
+}
+
+// expandFetch is the fetch function PocketBase's own expansion uses.
+//
+// It is the framework's `apis.expandFetch` (unexported), reproduced here
+// because this package needs the same POLICY: the related collection's view
+// rule decides which related rows may travel, and the fetched rows are
+// themselves resolved against the request's auth (an auth row's email is
+// visible to its owner and to a superuser only).
+//
+// The rows are fetched with `FindRecordsByIds` — ONE query for the whole
+// page, which is the point of the framework's expansion.
+func expandFetch(app core.App, info *core.RequestInfo) core.ExpandFetchFunc {
+	// A shallow clone with an "expand" context, exactly as the framework
+	// does: the fetched rows are evaluated with the EXPAND context, so a
+	// rule that reads `@request.context` sees the expansion rather than
+	// the original request.
+	clone := *info
+	clone.Context = core.RequestInfoContextExpand
+
+	return func(relCollection *core.Collection, relIds []string) ([]*core.Record, error) {
+		records, err := app.FindRecordsByIds(relCollection.Id, relIds, func(q *dbx.SelectQuery) error {
+			if clone.Auth != nil && clone.Auth.IsSuperuser() {
+				return nil // superusers can access everything
+			}
+
+			if relCollection.ViewRule == nil {
+				return errors.Errorf("only superusers can view collection %q records", relCollection.Name)
+			}
+
+			if *relCollection.ViewRule != "" {
+				resolver := core.NewRecordFieldResolver(app, relCollection, &clone, true)
+
+				expr, err := search.FilterData(*(relCollection.ViewRule)).BuildExpr(resolver)
+				if err != nil {
+					return err
+				}
+
+				q.AndWhere(expr)
+
+				return resolver.UpdateQuery(q)
+			}
+
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		// The fetched rows are resolved against the request's auth, the
+		// same way the framework resolves them: an auth row's email is
+		// visible to its owner and to a superuser only.
+		for _, record := range records {
+			record.IgnoreEmailVisibility(clone.Auth != nil && clone.Auth.Id == record.Id)
+		}
+
+		return records, nil
+	}
+}
+
+// requestedExpands reads the `?expand=` parameter.
+//
+// PocketBase's own spelling is a comma-separated list of relation paths
+// (`author`, `space`, `author.groups`), and the parameter may also arrive
+// repeated. Both are read, because a client that asks for two relations
+// must not silently get one.
+func requestedExpands(e *core.RequestEvent) []string {
+	if e == nil || e.Request == nil {
+		return nil
+	}
+
+	query := e.Request.URL.Query()
+
+	var expands []string
+	for _, raw := range query["expand"] {
+		for _, name := range strings.Split(raw, ",") {
+			name = strings.TrimSpace(name)
+			if name != "" {
+				expands = append(expands, name)
+			}
+		}
+	}
+
+	return expands
 }
 
 // crudGet returns a single record by id.
@@ -139,6 +294,14 @@ func crudGet(e *core.RequestEvent, app core.App, collection, id string) error {
 		// exists, which is the very thing the rule hides.
 		return crudError(e, http.StatusNotFound, "record not found")
 	}
+
+	// The EXPANSIONS are applied to the PERMITTED row, by the same
+	// helper the list uses: PocketBase's own expansion, with the related
+	// collection's view rule applied to every fetched row.
+	if err := expandRecords(e, app, []*core.Record{rec}); err != nil {
+		return crudError(e, http.StatusBadRequest, err.Error())
+	}
+
 	return e.JSON(http.StatusOK, recordToJSON(rec, e.Auth))
 }
 
@@ -271,12 +434,21 @@ func recordToJSON(rec *core.Record, viewer *core.Record) map[string]any {
 	// every row; the owner check and the export must not leak into
 	// each other). Fresh() resets the visibility flags and keeps the
 	// current field values.
-	rec = rec.Fresh()
+	//
+	// **THE EXPANSION IS CARRIED OVER.** `Fresh()` rebuilds the copy
+	// from the record's ORIGINAL data, and the expansion lives beside
+	// it — so a copy made by `Fresh()` has NO expansion, and the
+	// `?expand=` the client asked for would be dropped on the floor
+	// here, after the expansion had been paid for. `SetExpand` puts it
+	// back.
+	fresh := rec.Fresh()
+	fresh.SetExpand(rec.Expand())
+
 	if viewer != nil && viewer.Id == rec.Id {
 		// The owner sees their own email.
-		rec.IgnoreEmailVisibility(true)
+		fresh.IgnoreEmailVisibility(true)
 	}
-	out := rec.PublicExport()
+	out := fresh.PublicExport()
 
 	// PublicExport omits `expand` when the record has no
 	// expansion, but the Memos clients expect the key to
@@ -285,12 +457,55 @@ func recordToJSON(rec *core.Record, viewer *core.Record) map[string]any {
 		out[core.FieldNameExpand] = map[string]any{}
 	}
 
+	// THE ACCOUNT CARRIES ITS AVATAR AS A URL, AND BOTH SURFACES MUST AGREE.
+	//
+	// The `users` collection's `avatar` is a PocketBase FileField, so
+	// `PublicExport` emits the FILE NAME — a value the client cannot
+	// fetch. The Connect surface publishes the same account with a
+	// computed `avatar_url` (the `/file/users/{id}/avatar` route, which
+	// applies the same authorization as the rest of the public file
+	// surface). One account with two shapes is the divergence this
+	// projection exists to close: a client that reads `avatar_url` from
+	// one surface and not the other draws a broken image.
+	//
+	// The key is present even when the account has no avatar: the Memos
+	// contract's field is a string, and an absent key is not the same
+	// statement as an empty one.
+	if rec.Collection().Name == "users" {
+		out["avatar_url"] = avatarURLFor(rec)
+	}
+
 	// PublicExport renders the autodate fields through
 	// their own MarshalJSON, which formats them as
 	// "2006-01-02 15:04:05.000Z" — the same layout
 	// rec.GetDateTime(...).String() produces, so the
 	// values need no adjustment.
 	return out
+}
+
+// avatarURLFor returns the URL that serves an account's avatar.
+//
+// It is the same URL the Connect surface publishes (`pb/connect/users.go`):
+// the `/file/users/{id}/avatar` route, which applies the same
+// authorization as the rest of the public file surface. PocketBase's native
+// `/api/files/users/...` route is not used: the `users.avatar` field is not
+// `Protected`, so the native route serves the bytes to anybody who knows the
+// id, and it would bypass the caller token the `ViewRule` expects.
+//
+// An account with no avatar answers an empty string — the client falls back
+// to its initials.
+func avatarURLFor(rec *core.Record) string {
+	if rec == nil {
+		return ""
+	}
+
+	// `avatar` is a single-file FileField; read the first (only) entry
+	// from the slice PocketBase stores in the column.
+	if len(rec.GetStringSlice("avatar")) == 0 {
+		return ""
+	}
+
+	return "/file/users/" + rec.Id + "/avatar"
 }
 
 // recordFromJSON applies a JSON object's keys to a

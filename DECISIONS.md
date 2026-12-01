@@ -5,6 +5,156 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE `?expand=` IS HONOURED, AND BOTH SURFACES PUBLISH THE SAME ACCOUNT (2026-12-02)
+
+The Memos REST shim (`pb/api/upstream_memos_rest_records_crud.go`) answered
+every request with `"expand": {}` — whatever the client asked for. A client
+that asked for a relation and got an empty object cannot tell that from "the
+relation does not exist", and the response is a 200 either way.
+
+**THE EXPANSION IS NOW THE FRAMEWORK'S OWN.** `app.ExpandRecords` reads the
+relation ids off each row, fetches the related rows in ONE query for the
+whole page, and — through the fetch function — applies the related
+collection's VIEW RULE, so a relation the caller may not read is absent
+rather than exposed.
+
+**THE EXPANSIONS ARE PASSED EXPLICITLY, NOT READ FROM THE REQUEST BY THE
+FRAMEWORK.** `apis.EnrichRecords` would take them from `RequestInfo.Query`,
+and that map holds only the FIRST value of every parameter
+(`core/event_request.go:130-136`) — so `?expand=author` and `?expand=space`
+would expand `author` and drop `space`. A client that asked for two
+relations must not silently get one.
+
+**`Fresh()` DROPS THE EXPANSION, AND THE SHIM WAS DROPPING IT ON THE FLOOR.**
+`recordToJSON` projects a copy of the record, and `Fresh()` rebuilds that
+copy from the record's ORIGINAL data — the expansion lives beside it, so a
+copy made by `Fresh()` has none. The expansion was paid for and then thrown
+away at the last step. `SetExpand` puts it back.
+
+**A FAILED EXPANSION IS THE ANSWER, NOT AN EMPTY OBJECT.** The framework
+treats a failed expansion as best-effort (it logs it), because for its own
+collection API the expansion is a convenience. Here the client ASKED for it.
+
+**THE ACCOUNT CARRIES ITS AVATAR AS A URL, AND BOTH SURFACES MUST AGREE.**
+The `users` collection's `avatar` is a PocketBase FileField, so
+`PublicExport` emits the FILE NAME — a value the client cannot fetch. The
+Connect surface publishes the same account with a computed `avatar_url`
+(`pb/connect/users.go`). One account with two shapes is a broken image in
+whichever client reads the surface that lacks it, so the shim publishes the
+same URL.
+
+## THE `included` WALK IS A BATCH, AND THE CALLER IS RESOLVED ONCE (2026-12-02)
+
+The forum's `included` array is built by a walk that resolves a relation PER
+IDENTIFIER: the walk names one related id and asks the repository for that one
+row. A page of five discussions therefore cost EIGHTY reads of the posts table
+and FORTY-TWO of the discussions table, and the whole request answered more
+than two thousand statements (`pb/flarum/included_batching_test.go` measures
+it).
+
+The measurement found FOUR separate causes, and only the first is the one the
+finding named:
+
+1. **THE WALK RESOLVED EACH RELATED ROW SEPARATELY.** `pb/flarum/api/included_prefetch.go`
+   now collects the identifiers the primaries name BEFORE the walk runs, reads
+   the rows in one query per table (`repository.UsersByIDs`,
+   `PostsByIDsMap`, `DiscussionsByIDsMap`, `GroupsByIDs`), and the walk
+   resolves from what was read. The second hop is prefetched too: a post
+   names its own author, and a user names its groups.
+
+2. **THE CALLER WAS RESOLVED ONCE PER PERMISSION CHECK.** `session.Resolver.Resolve`
+   reads the account, its forum profile and its group memberships — and the
+   forum asks "who is calling" once per permission check, so a page asked it
+   dozens of times. The resolution is now cached on the request's CONTEXT
+   (`session.Resolve` → `resolve` + `actorCacheKey`), so it is per request by
+   construction.
+
+3. **THE SESSION'S PROJECTION KEPT ONLY THE ADMINISTRATOR FLAG AND DROPPED
+   THE GROUP LIST.** `domain.ActorFor` needs the groups, so the permission
+   layer re-read the membership table for EVERY question — the table was read
+   two hundred and forty times for one listing. The projection now keeps the
+   list (`session.userFromRecord` → `user.Groups`).
+
+4. **THE PLUGIN ATTRIBUTES ASKED FOR AN ACTOR EACH.** `Module.pluginActor`
+   read the account for every plugin-contributed `can*` attribute of every
+   resource on the page. It now uses the request-scoped cache the forum
+   already installs (`plugin.WithRequestCache`).
+
+**AN EMPTY GROUP LIST IS AN ANSWER, NOT A MISSING VALUE.** The first fix for
+(3) treated an empty list as "not read yet" and re-read the table — so an
+account in NO group was read on every check, forever. The session resolver is
+the only place that knows whether the memberships were read, so
+`domainActorOf` uses the projection's list as it stands.
+
+**THE `Visible` PREDICATE NOW TAKES THE REQUEST'S CONTEXT.** It had no
+context parameter, so it closed over the BOOT context and could not reach the
+request's caches — and it asked the permission question again for every
+resource on the page (`api.AttributeSource.Visible`).
+
+**THE FORUM'S BATCHED QUERIES ARE BUILT WITH dbx, NOT WITH THE FILTER
+GRAMMAR.** PocketBase's filter grammar has no `IN` operator, and the `?=`
+spelling that reads a LIST does not match on a relation field — it matches the
+field's own JSON value, so it answered nothing at all. `dbx.In` is the way the
+forum's own tag filter does it (`repository.DiscussionPostIDsMap`).
+
+**A SINGLE ROW IS STILL READ WHERE IT MUST BE.** The `posts` table is read
+once per DISTINCT post the page names, because a post's own attributes (its
+author, its mentions, its tally) are questions about that post. The bound
+that matters is the one that rules out a read per ROW of the page.
+
+The plugins' own per-resource reads are memoized the same way, through the
+request cache they already had: the sticky plugin's `isSticky`, the
+gamification plugin's `firstPostOfDiscussion` and `postAuthor`, and the
+suspend plugin's `suspension`.
+
+## THE STORAGE SETTING IS POCKETBASE'S S3 CONFIGURATION (2026-12-02)
+
+PocketBase's filesystem has been S3-aware for many releases:
+`app.NewFilesystem()` reads `app.Settings().S3`, and enabling it moves EVERY
+record file — attachments, avatars, the forum's uploads, the wiki's branding —
+into the bucket, canonically, with no local copy.
+
+The storage bridge (`pb/hooks/storage_bridge.go`, October 2026) did
+something else: it mirrored only the `attachments` collection, uploaded the
+bytes BY HAND and wrote the public URL into a `remote_url` column. **Nothing
+ever read `remote_url`** — the only consumer was the bridge's own delete
+path. So the configured backend duplicated the bytes and changed nothing an
+operator could observe: the avatars, the forum uploads and the wiki's logo
+were not mirrored, and a file whose local copy disappeared 404ed despite the
+"remote" store.
+
+**THE BRIDGE IS GONE, AND SO IS THE COLUMN.** `pb/storage` is now the only
+place that writes `Settings.S3`:
+
+- the instance's `STORAGE` setting is applied where it is SAVED
+  (`pb/connect/instance_settings_storage.go`), exactly as the mail setting is
+  applied to `app.Settings().SMTP` — so the values are visible in
+  PocketBase's own dashboard and the files land in the bucket by themselves;
+- it is RE-APPLIED AT BOOT (`pb/hooks/storage_sync.go`), so an instance whose
+  PocketBase settings were reset — by an upgrade, a restore, or a hand in the
+  dashboard — gets its bucket back instead of silently falling back to the
+  local disk. It only fills an EMPTY configuration: a live one is
+  authoritative, because the values are visible in the dashboard;
+- the `remote_url` column is dropped by
+  `pb/migrations/1960000000_drop_remote_url.go`. The creating migrations stay
+  in place (an existing instance has them recorded as applied, and removing
+  the files would look like missing migrations), so a fresh install adds the
+  column and immediately drops it.
+
+**THE SECRET IS THE STORED ONE, NOT THE REQUEST'S.** The proto marks
+`access_key_secret` INPUT_ONLY, so it is accepted on a write and never
+returned on a read — and the STORED PAYLOAD is the only place it exists. A
+save that omitted it would clear the stored secret, and the next write to the
+bucket would fail with an auth error the operator never sees. A request that
+carries no secret KEEPS the stored one, the same rule the SMTP password
+follows.
+
+**AN INCOMPLETE CONFIGURATION DOES NOT ENABLE THE STORE.** An enabled store
+without a secret fails the FIRST WRITE, and the file surface answers 404
+while the upload answers 500 — both opaque. So a half-configured bucket
+leaves the store off, and a LOCAL setting DISABLES it (an operator who
+switched back expects the files to stop going to the bucket).
+
 ## THE COMPOSER'S POLL IS THE POST'S, SO THE SEAM IS THE TRANSACTION (2026-12-01)
 
 `fof/polls` offers TWO ways to create a poll: a moderation control on an
@@ -227,6 +377,10 @@ and a file whose local copy disappeared would 404 despite the "remote" store.
 The two honest endings are to point `Settings.S3` at the bucket and delete the
 bridge and the column, or to serve `remote_url` and document it. Leaving it is
 the only option with no upside.
+**→ RESOLVED (2026-12-02), by the first ending.** The bridge and the column
+are gone; `pb/storage` writes `Settings.S3`, and the instance's storage
+setting drives PocketBase's own S3-aware filesystem. See "THE STORAGE SETTING
+IS POCKETBASE'S S3 CONFIGURATION" above.
 
 ### 4. The auth response pipeline: four logins, none of them PocketBase's (P1)
 
@@ -293,6 +447,10 @@ two entry points.
 parameter. Upstream Memos' REST contract expands on request, so a client that
 asks gets a **200 with an empty object** — the silent-wrong-shape class this log
 keeps recording.
+**→ RESOLVED (2026-12-02).** The expansion is the framework's own
+(`app.ExpandRecords`), with the related collection's view rule applied, and
+the expansions passed explicitly so a repeated `?expand=` parameter is not
+truncated to its first value. See "THE `?expand=` IS HONOURED" above.
 
 **`ExpandRecords` / `FindRecordsByIds` / `EnrichRecord` have no caller.** The
 Memos feed does the opposite of an N+1 on purpose (`pb/connect/memo_prefetch.go`
@@ -304,14 +462,28 @@ which is one query per related account/post/discussion per page.
 (`core/record_query_expand.go:20-55`, via `FindRecordsByIds`), and
 `apis.EnrichRecord` is the framework's own "apply `?fields` + `?expand` to this
 record" helper.
+**→ RESOLVED (2026-12-02).** The walk prefetches: the identifiers the
+primaries name are collected BEFORE the walk runs and read in one query per
+table. A page of five discussions went from 2165 statements to 408. See "THE
+`included` WALK IS A BATCH" above.
 
 **`OnRecordEnrich` is unbound**, so the Memos REST shim, the admin UI and any
 external `/api/collections` reader see different shapes from the SPA's Connect
 responses — no computed avatar or attachment URL, no shared projections.
+**→ RESOLVED (2026-12-02), for the shape that was actually divergent**: the
+account's `avatar_url` is now published by the REST shim too, so the two
+surfaces agree. A GENERAL enrich hook is not bound: the hook would have to
+re-add a field the framework already owns, and the divergence the finding names
+was the missing computed URL.
 
 **`e.RequestInfo()` / `e.Bind` are avoided**, so each surface re-parses
 `page/per_page/filter/sort` and `?fields` / `skipTotal` do not exist on the
 shim at all.
+**→ PARTLY RESOLVED (2026-12-02).** `page`/`per_page`/`filter`/`sort` were
+already the shim's own contract (the Memos one), and it honours them. The
+`?fields` / `skipTotal` items are PocketBase's OWN collection API parameters —
+PocketBase v0.40.6 does not implement them either — and the Memos contract
+has no such parameters, so there is nothing to bind.
 
 ### 6. The instance's identity has two homes (P2)
 

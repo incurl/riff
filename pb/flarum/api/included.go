@@ -111,20 +111,33 @@ func IncludeRelations(e *core.RequestEvent, primaries []Resource, paths ...strin
 	}
 
 	walk := &includeWalk{
-		server:    server,
-		event:     e,
-		seen:      map[string]struct{}{},
-		resolved:  map[string]resolvedRelation{},
-		users:     map[string]*domain.User{},
-		actorID:   server.actor(e).ID(),
-		isAdmin:   server.actor(e).IsAdmin(),
-		can:       server.permissionChecker(e),
-		canScoped: server.permissionCheckerScoped(e),
+		server:      server,
+		event:       e,
+		seen:        map[string]struct{}{},
+		resolved:    map[string]resolvedRelation{},
+		users:       map[string]*domain.User{},
+		posts:       map[string]*domain.Post{},
+		discussions: map[string]*domain.Discussion{},
+		groups:      map[string]*domain.Group{},
+		actorID:     server.actor(e).ID(),
+		isAdmin:     server.actor(e).IsAdmin(),
+		can:         server.permissionChecker(e),
+		canScoped:   server.permissionCheckerScoped(e),
+	}
+
+	// The rows the primaries name are read BEFORE the walk runs, so the
+	// walk resolves from what was read rather than reading one id at a
+	// time. See `included_prefetch.go`.
+	chains := make([]includePath, 0, len(paths))
+	for _, path := range paths {
+		chains = append(chains, includePath(strings.Split(path, ".")))
+	}
+	if err := walk.prefetch(primaries, chains); err != nil {
+		return nil, err
 	}
 
 	for _, primary := range primaries {
-		for _, path := range paths {
-			chain := includePath(strings.Split(path, "."))
+		for _, chain := range chains {
 			if err := walk.includePath(primary, chain, 0); err != nil {
 				return nil, err
 			}
@@ -157,15 +170,30 @@ func (s *Server) includedResources(e *core.RequestEvent, primaries []Resource) (
 	// its groups, and `permissionChecker` closes over the domain actor —
 	// so resolving them per RESOURCE is an N+1 on a page of posts.
 	walk := &includeWalk{
-		server:    s,
-		event:     e,
-		seen:      map[string]struct{}{},
-		resolved:  map[string]resolvedRelation{},
-		users:     map[string]*domain.User{},
-		actorID:   s.actor(e).ID(),
-		isAdmin:   s.actor(e).IsAdmin(),
-		can:       s.permissionChecker(e),
-		canScoped: s.permissionCheckerScoped(e),
+		server:      s,
+		event:       e,
+		seen:        map[string]struct{}{},
+		resolved:    map[string]resolvedRelation{},
+		users:       map[string]*domain.User{},
+		posts:       map[string]*domain.Post{},
+		discussions: map[string]*domain.Discussion{},
+		groups:      map[string]*domain.Group{},
+		actorID:     s.actor(e).ID(),
+		isAdmin:     s.actor(e).IsAdmin(),
+		can:         s.permissionChecker(e),
+		canScoped:   s.permissionCheckerScoped(e),
+	}
+
+	// The rows the primaries name are read BEFORE the walk runs, so the
+	// walk resolves from what was read rather than reading one id at a
+	// time. See `included_prefetch.go`.
+	//
+	// An empty page has no primaries, and the walk has nothing to do —
+	// so the prefetch is skipped rather than reading `primaries[0]`.
+	if len(primaries) > 0 {
+		if err := walk.prefetch(primaries, s.relationPaths(primaries[0].Type, requested)); err != nil {
+			return nil, err
+		}
 	}
 
 	for _, primary := range primaries {
@@ -200,6 +228,13 @@ type includeWalk struct {
 	// users caches the accounts already loaded, so a page of posts by
 	// one author reads that author once.
 	users map[string]*domain.User
+	// posts caches the posts already loaded, keyed by the post's id.
+	posts map[string]*domain.Post
+	// discussions caches the discussions already loaded, keyed by the
+	// discussion's id.
+	discussions map[string]*domain.Discussion
+	// groups caches the groups already loaded, keyed by the group's id.
+	groups map[string]*domain.Group
 	// actorID is the caller's id, empty for a guest.
 	actorID string
 	// isAdmin reports whether the caller administers the forum.
@@ -345,7 +380,7 @@ func (w *includeWalk) resolveRelation(relatedType, identifier string) ([]Resourc
 		}
 		return []Resource{s.userResourceWithGroups(w.event.Request.Context(), w.actorID, user, user.Groups)}, true, nil
 	case TypePost:
-		post, err := s.repo.FindPost(identifier)
+		post, err := w.relatedPost(identifier)
 		if err != nil {
 			// A post that is gone is simply absent.
 			return nil, false, nil //nolint:nilerr // a missing relation is not a failed request
@@ -356,7 +391,7 @@ func (w *includeWalk) resolveRelation(relatedType, identifier string) ([]Resourc
 		}
 		return []Resource{resource}, true, nil
 	case TypeDiscussion:
-		discussion, err := s.repo.FindDiscussion(identifier)
+		discussion, err := w.relatedDiscussion(identifier)
 		if err != nil {
 			// A discussion that is gone is simply absent.
 			return nil, false, nil //nolint:nilerr // a missing relation is not a failed request
@@ -378,7 +413,7 @@ func (w *includeWalk) resolveRelation(relatedType, identifier string) ([]Resourc
 		}
 		return []Resource{resource}, true, nil
 	case TypeGroup:
-		group, err := s.repo.FindGroup(identifier)
+		group, err := w.relatedGroup(identifier)
 		if err != nil {
 			// A group that is gone is simply absent.
 			return nil, false, nil //nolint:nilerr // a missing relation is not a failed request
@@ -412,7 +447,66 @@ func (w *includeWalk) resolveRelation(relatedType, identifier string) ([]Resourc
 	return nil, false, nil
 }
 
+// relatedPost returns the post an identifier names.
+//
+// It is the PREFETCHED row when the prefetch read it, and a single read
+// otherwise — so a chain the prefetch did not reach still resolves, and
+// costs what it cost before.
+func (w *includeWalk) relatedPost(id string) (*domain.Post, error) {
+	if post, ok := w.posts[id]; ok {
+		return post, nil
+	}
+
+	post, err := w.server.repo.FindPost(id)
+	if err != nil {
+		return nil, err
+	}
+
+	w.posts[id] = post
+	return post, nil
+}
+
+// relatedDiscussion returns the discussion an identifier names.
+//
+// It is the PREFETCHED row when the prefetch read it, and a single read
+// otherwise.
+func (w *includeWalk) relatedDiscussion(id string) (*domain.Discussion, error) {
+	if discussion, ok := w.discussions[id]; ok {
+		return discussion, nil
+	}
+
+	discussion, err := w.server.repo.FindDiscussion(id)
+	if err != nil {
+		return nil, err
+	}
+
+	w.discussions[id] = discussion
+	return discussion, nil
+}
+
+// relatedGroup returns the group an identifier names.
+//
+// It is the PREFETCHED row when the prefetch read it, and a single read
+// otherwise.
+func (w *includeWalk) relatedGroup(id string) (*domain.Group, error) {
+	if group, ok := w.groups[id]; ok {
+		return group, nil
+	}
+
+	group, err := w.server.repo.FindGroup(id)
+	if err != nil {
+		return nil, err
+	}
+
+	w.groups[id] = group
+	return group, nil
+}
+
 // relatedUser loads a user, reusing the ones already loaded.
+//
+// The cache is the PREFETCHED map: the prefetch read every account the
+// primaries named in ONE query, and the walk's own reads fall through to the
+// repository for an account the prefetch did not reach.
 func (s *Server) relatedUser(id string, cache map[string]*domain.User) (*domain.User, error) {
 	if user, ok := cache[id]; ok {
 		return user, nil

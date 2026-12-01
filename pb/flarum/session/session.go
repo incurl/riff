@@ -13,6 +13,7 @@
 package session
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -139,7 +140,39 @@ func (r *Resolver) WithGroups(lookup GroupLookup) *Resolver {
 // because the forum's routes are mounted on a router where the host may
 // not have bound PocketBase's auth middleware, and a client that presents
 // a bearer token should not depend on middleware ordering.
+//
+// **THE CALLER IS RESOLVED ONCE PER REQUEST.** The resolution reads the
+// account record, its forum profile and its group memberships — three
+// queries — and the forum asks "who is calling" once per permission check.
+// A page of twenty posts asks the permission service dozens of questions,
+// so the caller was resolved dozens of times and the same three tables were
+// read hundreds of times for one listing.
+//
+// The cache lives on the request's CONTEXT, so it is per request and dies
+// with it: two requests never share a resolved caller, and nothing has to
+// be torn down. The context is what the handler already threads through
+// every call.
 func (r *Resolver) Resolve(e *core.RequestEvent) (Actor, error) {
+	if cached, ok := r.cachedActor(e); ok {
+		return cached.actor, cached.err
+	}
+
+	actor, err := r.resolveUncached(e)
+
+	// The result is cached even when it is an error: a broken credential
+	// resolves to the same broken credential every time, and re-reading it
+	// would only repeat the same failure.
+	r.cacheActor(e, actor, err)
+
+	return actor, err
+}
+
+// resolveUncached determines the caller without consulting the cache.
+//
+// The name says what it does: `Resolve` is the cached form, and a method
+// that differs from its sibling only by capitalization is a trap for the
+// reader (`revive`'s confusing-naming).
+func (r *Resolver) resolveUncached(e *core.RequestEvent) (Actor, error) {
 	actor := Actor{CSRFToken: r.csrfToken(e)}
 
 	if record := r.recordFromRequest(e); record != nil {
@@ -153,6 +186,37 @@ func (r *Resolver) Resolve(e *core.RequestEvent) (Actor, error) {
 	}
 
 	return actor, nil
+}
+
+// actorCacheKey is the context key the resolved caller is cached under.
+type actorCacheKey struct{}
+
+// cachedActor returns the resolved caller for the request, if it has been
+// resolved already.
+func (*Resolver) cachedActor(e *core.RequestEvent) (sessionActor, bool) {
+	if e == nil || e.Request == nil {
+		return sessionActor{}, false
+	}
+	cached, ok := e.Request.Context().Value(actorCacheKey{}).(sessionActor)
+	return cached, ok
+}
+
+// cacheActor stores the resolved caller on the request's context.
+func (*Resolver) cacheActor(e *core.RequestEvent, actor Actor, err error) {
+	if e == nil || e.Request == nil {
+		return
+	}
+	// The request's context is replaced with one carrying the cache. The
+	// handler's `e.Request` is what the rest of the request reads, so the
+	// replacement has to happen on the request itself.
+	e.Request = e.Request.WithContext(context.WithValue(e.Request.Context(), actorCacheKey{}, sessionActor{actor: actor, err: err}))
+}
+
+// sessionActor is one cached resolution: the caller and the error that
+// came with it.
+type sessionActor struct {
+	actor Actor
+	err   error
 }
 
 // recordFromRequest resolves the PocketBase record behind the request's
@@ -283,9 +347,19 @@ func (r *Resolver) userFromRecord(record *core.Record) (*domain.User, error) {
 		user.SuspendedUntil = until.Time()
 	}
 
-	// The administrator group, if the account is in it.
+	// The account's group memberships.
+	//
+	// **THE LIST IS KEPT, NOT JUST THE ADMINISTRATOR FLAG.** The
+	// permission layer asks the session's projection for the caller's
+	// groups (`api.domainActorOf` → `domain.ActorFor`), so a projection
+	// that kept only the flag made every permission check read the
+	// membership table again — once per check, and a page of twenty posts
+	// asks the permission service dozens of questions. The table was read
+	// two hundred times for one listing.
 	if r.groups != nil {
-		for _, groupID := range r.groups(record.Id) {
+		groupIDs := r.groups(record.Id)
+		user.Groups = groupIDs
+		for _, groupID := range groupIDs {
 			if groupID == domain.GroupAdminID {
 				user.IsAdmin = true
 				break

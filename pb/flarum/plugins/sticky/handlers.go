@@ -1,6 +1,7 @@
 package sticky
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/pkg/errors"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/incurl/riff/pb/flarum/api"
 	"github.com/incurl/riff/pb/flarum/domain"
+	"github.com/incurl/riff/pb/flarum/plugin"
 )
 
 // stickyHandler serves POST /api/discussions/{id}/sticky.
@@ -61,7 +63,38 @@ func (p *Plugin) setStickyHandler(e *core.RequestEvent, sticky bool) error {
 }
 
 // isSticky reports whether a discussion is pinned.
-func isSticky(app core.App, physical, discussionID string) (bool, error) {
+//
+// The read is MEMOIZED in the request context, so a page of discussions
+// reads the row once per discussion rather than once per ATTRIBUTE — the
+// sticky plugin contributes two attributes to every discussion, and both
+// asked the same question.
+//
+// The memoization key names the collection, because the physical name is
+// per instance and a cache shared by two collections would serve one
+// collection's answer for the other's.
+func isSticky(ctx context.Context, app core.App, physical, discussionID string) (bool, error) {
+	value, err := plugin.RequestCacheFrom(ctx).Get(
+		"sticky.isSticky:"+physical+":"+discussionID,
+		func() (any, error) {
+			return readSticky(app, physical, discussionID)
+		},
+	)
+	if err != nil {
+		return false, err
+	}
+
+	sticky, ok := value.(bool)
+	if !ok {
+		// A cache that held something else is a bug, not a flag to guess
+		// at: recomputing is cheaper than serving a wrong answer.
+		return readSticky(app, physical, discussionID)
+	}
+
+	return sticky, nil
+}
+
+// readSticky reads the pinned flag off the discussion row.
+func readSticky(app core.App, physical, discussionID string) (bool, error) {
 	collection, err := app.FindCollectionByNameOrId(physical)
 	if err != nil {
 		return false, errors.Wrapf(err, "sticky: the %q collection is missing", physical)

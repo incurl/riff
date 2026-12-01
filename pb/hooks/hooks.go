@@ -20,7 +20,7 @@ func Register(app core.App) {
 	registerRealtime(app)
 	registerMemoLinks(app)
 	registerMotionMedia(app)
-	registerStorageBridge(app)
+	registerStorageSettingsSync(app)
 	registerWebhookOutbox(app)
 	registerWebhookRecovery(app)
 	registerNotifications(app)

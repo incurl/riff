@@ -92,8 +92,8 @@ func (*Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypeUser,
 		Name:     "suspendedUntil",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			until, message, _, err := suspension(req.App, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			until, message, _, err := suspension(ctx, req.App, req.RecordID)
 			if err != nil {
 				return nil, err
 			}
@@ -107,8 +107,8 @@ func (*Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypeUser,
 		Name:     "suspendMessage",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			until, message, _, err := suspension(req.App, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			until, message, _, err := suspension(ctx, req.App, req.RecordID)
 			if err != nil {
 				return nil, err
 			}
@@ -121,8 +121,8 @@ func (*Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypeUser,
 		Name:     "suspendReason",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			_, _, reason, err := suspension(req.App, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			_, _, reason, err := suspension(ctx, req.App, req.RecordID)
 			if err != nil {
 				return nil, err
 			}

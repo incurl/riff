@@ -205,8 +205,9 @@ could only RENDER attachments — nothing in the composer ever uploaded one, so
   attributes are null, and the four settings are NOT declared, because a setting
   nobody reads is a control that changes nothing.
 - **No watermarking, resizing or storage adapters** (`/fof/watermark`,
-  `s3CustomUrl`). The bytes live in PocketBase's filesystem, so the existing
-  storage bridge and its S3 support apply, and the file is stored as uploaded.
+  `s3CustomUrl`). The bytes live in PocketBase's filesystem, so PocketBase's own
+  S3 configuration applies (the instance's storage setting is written to
+  `app.Settings().S3`), and the file is stored as uploaded.
 - **No MIME allow-list** (`fof-upload.mimeTypes`, `/fof/upload/inspect-mime`).
   Upstream rejects a file whose declared and detected types disagree; this port
   derives the type from the file NAME and serves anything non-inline as a

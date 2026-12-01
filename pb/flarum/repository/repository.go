@@ -24,6 +24,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/list"
 	"github.com/pocketbase/pocketbase/tools/types"
 
 	"github.com/incurl/riff/pb/flarum/domain"
@@ -246,6 +247,18 @@ func (r *Repository) UserBySlug(slug string) (*domain.User, error) {
 //
 // It is the batch form of [Repository.UserByID], used to resolve the
 // authors of a page of posts without one query per post.
+//
+// **THE THREE READS AN ACCOUNT NEEDS ARE BATCHED TOO.** An account is
+// three rows: the shared `users` record, the forum's `forum_user_profiles`
+// row and the `forum_group_users` memberships. Reading them one account at
+// a time is three queries PER ACCOUNT — and a page of twenty posts by
+// twenty authors is sixty queries for what is three. So the rows are read
+// for the WHOLE SET at once and joined in Go.
+//
+// The join is done in Go rather than in SQL because the three collections
+// have no relation between the profile and the group rows that the driver
+// could use, and because the ids are already in hand: the account ids are
+// the relation's values.
 func (r *Repository) UsersByIDs(ids []string) (map[string]*domain.User, error) {
 	users := map[string]*domain.User{}
 	if len(ids) == 0 {
@@ -274,18 +287,97 @@ func (r *Repository) UsersByIDs(ids []string) (map[string]*domain.User, error) {
 		return nil, errors.Wrap(err, "forum: the shared users collection is missing")
 	}
 
-	for _, id := range unique {
-		record, err := r.app.FindRecordById(collection, id)
+	records, err := r.app.FindRecordsByIds(collection.Id, unique)
+	if err != nil {
+		return nil, errors.Wrap(err, "forum: the accounts could not be loaded")
+	}
+
+	// The forum-side rows are read for the WHOLE SET at once.
+	profiles, err := r.userProfilesByUserIDs(unique)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := r.userGroupIDsByUserIDs(unique)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, record := range records {
+		user, err := r.userFromRecordWith(record, profiles[record.Id], groups[record.Id])
 		if err != nil {
 			continue
 		}
-		user, err := r.userFromRecord(record)
-		if err != nil {
-			continue
-		}
-		users[id] = user
+		users[record.Id] = user
 	}
 	return users, nil
+}
+
+// userProfilesByUserIDs returns the forum profiles of the given accounts.
+//
+// It is the batch form of [Repository.FindUserProfile]: one query for the
+// whole set instead of one per account.
+//
+// **THE QUERY IS BUILT WITH dbx.** PocketBase's filter grammar has no `IN`
+// operator, and the `?=` spelling that reads a LIST does not match on a
+// relation field — it matches the field's own JSON value, so it answered
+// nothing at all.
+func (r *Repository) userProfilesByUserIDs(userIDs []string) (map[string]*UserProfile, error) {
+	profiles := map[string]*UserProfile{}
+	if len(userIDs) == 0 {
+		return profiles, nil
+	}
+
+	collection, err := r.collection("user_profiles")
+	if err != nil {
+		return nil, err
+	}
+
+	query := r.app.RecordQuery(collection).
+		AndWhere(dbx.In(collection.Name+".user", list.ToInterfaceSlice(userIDs)...))
+
+	var records []*core.Record
+	if err := query.All(&records); err != nil {
+		return nil, errors.Wrap(err, "forum: the user profiles could not be loaded")
+	}
+
+	for _, record := range records {
+		profile := profileFromRecord(record)
+		profiles[profile.UserID] = profile
+	}
+	return profiles, nil
+}
+
+// userGroupIDsByUserIDs returns the group ids of the given accounts.
+//
+// It is the batch form of [Repository.UserGroupIDs]: one query for the whole
+// set instead of one per account.
+//
+// The query is built with dbx, for the same reason as
+// [Repository.userProfilesByUserIDs].
+func (r *Repository) userGroupIDsByUserIDs(userIDs []string) (map[string][]string, error) {
+	groups := map[string][]string{}
+	if len(userIDs) == 0 {
+		return groups, nil
+	}
+
+	collection, err := r.collection("group_users")
+	if err != nil {
+		return nil, err
+	}
+
+	query := r.app.RecordQuery(collection).
+		AndWhere(dbx.In(collection.Name+".user", list.ToInterfaceSlice(userIDs)...))
+
+	var records []*core.Record
+	if err := query.All(&records); err != nil {
+		return nil, errors.Wrap(err, "forum: the group memberships could not be loaded")
+	}
+
+	for _, record := range records {
+		userID := record.GetString("user")
+		groups[userID] = append(groups[userID], record.GetString("group"))
+	}
+	return groups, nil
 }
 
 // userFromRecord projects a shared account onto a forum user.
@@ -303,6 +395,29 @@ func (r *Repository) UsersByIDs(ids []string) (map[string]*domain.User, error) {
 // "no" for an administrator, and the frontend's own admin checks
 // (`app.session.user?.isAdmin()`) disagree with the server.
 func (r *Repository) userFromRecord(record *core.Record) (*domain.User, error) {
+	// The forum-side extras live in the forum's own collection, and the
+	// memberships in another: both are read for this one account.
+	profile, err := r.FindUserProfile(record.Id)
+	if err != nil {
+		profile = nil
+	}
+
+	groups, err := r.UserGroupIDs(record.Id)
+	if err != nil {
+		groups = nil
+	}
+
+	return r.userFromRecordWith(record, profile, groups)
+}
+
+// userFromRecordWith projects a shared account onto a forum user, taking the
+// forum-side rows that were already read.
+//
+// It is the projection [Repository.userFromRecord] performs, with the
+// profile and the memberships handed in rather than read: the batched form
+// reads them for the WHOLE SET at once, and the single form reads them for
+// the one account it has.
+func (*Repository) userFromRecordWith(record *core.Record, profile *UserProfile, groups []string) (*domain.User, error) {
 	username := strings.TrimSpace(record.GetString("username"))
 	if username == "" {
 		username = record.Email()
@@ -331,9 +446,7 @@ func (r *Repository) userFromRecord(record *core.Record) (*domain.User, error) {
 	user.SuspendReason = record.GetString("suspend_reason")
 	user.SuspendMessage = record.GetString("suspend_message")
 
-	// The forum-side extras live in the forum's own collection.
-	profile, err := r.FindUserProfile(record.Id)
-	if err == nil && profile != nil {
+	if profile != nil {
 		if profile.DisplayName != "" {
 			user.DisplayName = profile.DisplayName
 		}
@@ -345,14 +458,11 @@ func (r *Repository) userFromRecord(record *core.Record) (*domain.User, error) {
 		}
 	}
 
-	groups, err := r.UserGroupIDs(record.Id)
-	if err == nil {
-		user.Groups = groups
-		for _, groupID := range groups {
-			if groupID == domain.GroupAdminID {
-				user.IsAdmin = true
-				break
-			}
+	user.Groups = groups
+	for _, groupID := range groups {
+		if groupID == domain.GroupAdminID {
+			user.IsAdmin = true
+			break
 		}
 	}
 
@@ -428,6 +538,34 @@ func (r *Repository) FindGroup(id string) (*domain.Group, error) {
 		return nil, errors.Wrap(err, "forum: group not found")
 	}
 	return groupFromRecord(record), nil
+}
+
+// GroupsByIDs returns several groups at once, keyed by the group's id.
+//
+// It is the batch form of [Repository.FindGroup]: a page of accounts names
+// their groups, and reading them one at a time is one query per account.
+func (r *Repository) GroupsByIDs(ids []string) (map[string]*domain.Group, error) {
+	groups := map[string]*domain.Group{}
+
+	unique := uniqueIDs(ids)
+	if len(unique) == 0 {
+		return groups, nil
+	}
+
+	collection, err := r.collection("groups")
+	if err != nil {
+		return nil, err
+	}
+
+	records, err := r.app.FindRecordsByIds(collection.Id, unique)
+	if err != nil {
+		return nil, errors.Wrap(err, "forum: the groups could not be loaded")
+	}
+
+	for _, record := range records {
+		groups[record.Id] = groupFromRecord(record)
+	}
+	return groups, nil
 }
 
 // ListGroups returns every group.
@@ -799,6 +937,57 @@ func (r *Repository) FindDiscussion(id string) (*domain.Discussion, error) {
 	return r.discussionFromRecord(record), nil
 }
 
+// DiscussionsByIDs returns several discussions at once.
+//
+// It is the batch form of [Repository.FindDiscussion]. A discussion is read
+// by the `included` walk — the post's `discussion` relation names one — and
+// a page of posts therefore named one discussion per post. Reading them one
+// at a time is one query per post.
+//
+// The returned map is keyed by the discussion's id; a discussion that is gone
+// is simply absent.
+func (r *Repository) DiscussionsByIDs(ids []string) (map[string]*domain.Discussion, error) {
+	discussions := map[string]*domain.Discussion{}
+
+	unique := uniqueIDs(ids)
+	if len(unique) == 0 {
+		return discussions, nil
+	}
+
+	collection, err := r.collection("discussions")
+	if err != nil {
+		return nil, err
+	}
+
+	records, err := r.app.FindRecordsByIds(collection.Id, unique)
+	if err != nil {
+		return nil, errors.Wrap(err, "forum: the discussions could not be loaded")
+	}
+
+	for _, record := range records {
+		discussions[record.Id] = r.discussionFromRecord(record)
+	}
+	return discussions, nil
+}
+
+// uniqueIDs returns the ids with the blanks and the duplicates removed.
+func uniqueIDs(ids []string) []string {
+	unique := make([]string, 0, len(ids))
+	seen := map[string]struct{}{}
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
+		}
+		if _, duplicate := seen[trimmed]; duplicate {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		unique = append(unique, trimmed)
+	}
+	return unique
+}
+
 // discussionFromRecord projects a discussions record.
 func (*Repository) discussionFromRecord(record *core.Record) *domain.Discussion {
 	discussion := &domain.Discussion{
@@ -965,6 +1154,38 @@ func (r *Repository) FindPost(id string) (*domain.Post, error) {
 		return nil, errors.Wrap(err, "forum: post not found")
 	}
 	return postFromRecord(record), nil
+}
+
+// PostsByIDsMap returns several posts at once, keyed by the post's id.
+//
+// It is the batch form of [Repository.FindPost], for the same reason
+// [Repository.DiscussionsByIDs] exists: the `included` walk resolves the
+// post's `user` and `discussion` relations, and a page of posts names one
+// post each.
+//
+// A post that is gone is simply absent.
+func (r *Repository) PostsByIDsMap(ids []string) (map[string]*domain.Post, error) {
+	posts := map[string]*domain.Post{}
+
+	unique := uniqueIDs(ids)
+	if len(unique) == 0 {
+		return posts, nil
+	}
+
+	collection, err := r.collection("posts")
+	if err != nil {
+		return nil, err
+	}
+
+	records, err := r.app.FindRecordsByIds(collection.Id, unique)
+	if err != nil {
+		return nil, errors.Wrap(err, "forum: the posts could not be loaded")
+	}
+
+	for _, record := range records {
+		posts[record.Id] = postFromRecord(record)
+	}
+	return posts, nil
 }
 
 // postFromRecord projects a posts record.

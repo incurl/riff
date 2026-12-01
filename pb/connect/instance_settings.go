@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/incurl/riff/pb/mail"
+	"github.com/incurl/riff/pb/storage"
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
 )
 
@@ -138,6 +139,32 @@ func (s *InstanceServer) UpdateInstanceSetting(ctx context.Context, req *v1.Upda
 			if err := mail.Apply(s.app, next); err != nil {
 				return nil, connect.NewError(connect.CodeInternal, err.Error())
 			}
+		}
+	}
+
+	// THE STORAGE SETTING WRITES POCKETBASE'S OWN S3 CONFIGURATION.
+	//
+	// PocketBase's filesystem is S3-aware (`app.NewFilesystem()` reads
+	// `app.Settings().S3`), and enabling it moves EVERY record file into the
+	// bucket: the attachments, the avatars, the forum's uploads, the wiki's
+	// branding. There is no second file store — the storage bridge that
+	// uploaded the attachments by hand is gone, and `remote_url` has no
+	// reader.
+	//
+	// So the setting is applied where it is saved, exactly as the mail
+	// setting is applied to `app.Settings().SMTP`: the operator sees the
+	// values in PocketBase's own dashboard, and the files land in the bucket
+	// by themselves.
+	//
+	// **THE SECRET IS READ FROM THE STORED PAYLOAD, NOT FROM THE REQUEST.**
+	// The proto marks `access_key_secret` INPUT_ONLY, so a request's secret
+	// is accepted on a write and never returned on a read — but the payload
+	// the row holds is the only place the secret exists. A save that omitted
+	// it must not clear the stored one, the same way the SMTP password is
+	// preserved.
+	if key == storage.SettingKey {
+		if err := s.applyStorageSetting(req.GetSetting().GetStorageSetting()); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
 	}
 

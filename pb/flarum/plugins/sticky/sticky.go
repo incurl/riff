@@ -77,8 +77,8 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 	ext.AddAttribute(plugin.AttributeContributor{
 		Resource: api.TypeDiscussion,
 		Name:     "isSticky",
-		Value: func(_ context.Context, req *plugin.AttributeRequest) (any, error) {
-			return isSticky(req.App, p.physical, req.RecordID)
+		Value: func(ctx context.Context, req *plugin.AttributeRequest) (any, error) {
+			return isSticky(ctx, req.App, p.physical, req.RecordID)
 		},
 	})
 	ext.AddAttribute(plugin.AttributeContributor{
