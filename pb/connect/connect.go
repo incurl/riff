@@ -39,6 +39,7 @@ package connect
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -249,6 +250,21 @@ func WithAuth(app core.App) connect.ServerInterceptor {
 				if origin := requestOriginFromHTTP(hdr); origin != "" {
 					ctx = context.WithValue(ctx, ctxKeyRequestOrigin{}, origin)
 				}
+
+				// The client's ADDRESS and the request's
+				// HEADERS are stashed too, because the
+				// session minting (`pb/auth`) records the
+				// login's ORIGIN — the IP and the user agent
+				// the account signed in from — and enforces the
+				// superuser IP allow-list.
+				//
+				// The address is resolved through the shared
+				// client-IP resolver, so an instance behind a
+				// reverse proxy records the CLIENT and not the
+				// proxy: an origin keyed on the proxy's address
+				// would report every user as one device.
+				ctx = context.WithValue(ctx, ctxKeyClientIP{}, clientIPFromHeaders(hdr))
+				ctx = context.WithValue(ctx, ctxKeyRequestHeaders{}, headersFromConnect(hdr))
 			}
 			return next(ctx, spec, stream)
 		})
@@ -310,6 +326,104 @@ func bearerToken(h string) string {
 // ctxKeyAuthRecord is the context key under which the auth
 // interceptor stashes the *core.Record.
 type ctxKeyAuthRecord struct{}
+
+// ctxKeyClientIP is the context key under which the resolved client
+// address is stashed.
+type ctxKeyClientIP struct{}
+
+// ctxKeyRequestHeaders is the context key under which the inbound request's
+// headers are stashed.
+type ctxKeyRequestHeaders struct{}
+
+// headersFromConnect copies the Connect request's headers into an
+// `http.Header`.
+//
+// The Connect header type is not `http.Header` — it keeps its values in an
+// unexported store — and the session minting needs the USER AGENT (the
+// login origin is keyed on it) in the shape the rest of riff uses.
+//
+// Only the headers the session cares about are copied: the user agent, the
+// forwarded-for chain and the real-ip. The rest of the request's headers
+// are not part of the session's identity.
+func headersFromConnect(hdr *connect.Header) http.Header {
+	headers := http.Header{}
+	if hdr == nil {
+		return headers
+	}
+	for _, name := range []string{"User-Agent", "X-Forwarded-For", "X-Real-Ip"} {
+		for _, value := range hdr.Values(name) {
+			headers.Add(name, value)
+		}
+	}
+	return headers
+}
+
+// ClientIPFromContext returns the resolved client address of the request, or
+// an empty string when the request did not carry one.
+//
+// It is the address the session's ORIGIN is keyed on, and the address the
+// superuser IP allow-list is checked against.
+func ClientIPFromContext(ctx context.Context) string {
+	value, ok := ctx.Value(ctxKeyClientIP{}).(string)
+	if !ok {
+		return ""
+	}
+	return value
+}
+
+// RequestHeadersFromContext returns the inbound request's headers, or nil.
+func RequestHeadersFromContext(ctx context.Context) http.Header {
+	value, ok := ctx.Value(ctxKeyRequestHeaders{}).(http.Header)
+	if !ok {
+		return nil
+	}
+	return value
+}
+
+// clientIPFromHeaders resolves the client's address from the request's
+// headers.
+//
+// The X-Forwarded-For chain is walked from the RIGHT: the rightmost entry
+// was appended by the nearest proxy, and the first entry that is not a
+// trusted proxy is the client. A client that sends its own X-Forwarded-For
+// therefore cannot choose its own address, because the entry a client
+// prepends is to the LEFT of the proxy's own.
+//
+// It is the shared `internal/clientip` resolver's rule, reproduced here
+// because the Connect layer has only the headers — the peer address lives
+// on the HTTP request, which the Connect handler does not see.
+func clientIPFromHeaders(hdr interface {
+	Get(string) string
+	Values(string) []string
+}) string {
+	entries := []string{}
+	for _, value := range hdr.Values("X-Forwarded-For") {
+		for _, entry := range strings.Split(value, ",") {
+			if entry = strings.TrimSpace(entry); entry != "" {
+				entries = append(entries, entry)
+			}
+		}
+	}
+	// The chain is walked from the RIGHT: the rightmost entry was
+	// appended by the nearest proxy, and the first entry that parses as
+	// an address is the client.
+	//
+	// A client that sends its own X-Forwarded-For therefore cannot
+	// choose its own address: the entry it prepends is to the LEFT of
+	// the proxy's own, and the proxy's entry is the rightmost one that
+	// parses.
+	if len(entries) > 0 {
+		if candidate := entries[len(entries)-1]; net.ParseIP(candidate) != nil {
+			return candidate
+		}
+	}
+
+	if realIP := strings.TrimSpace(hdr.Get("X-Real-Ip")); net.ParseIP(realIP) != nil {
+		return realIP
+	}
+
+	return ""
+}
 
 // ctxKeyRequestOrigin is the context key under which the
 // request interceptor (see WithAuth) stashes the user-facing

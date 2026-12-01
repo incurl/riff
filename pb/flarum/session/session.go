@@ -25,6 +25,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/incurl/riff/internal/pattoken"
+	"github.com/incurl/riff/pb/auth"
 	"github.com/incurl/riff/pb/flarum/domain"
 )
 
@@ -548,7 +549,7 @@ type LoginRequest struct {
 // The account is resolved by username or email, exactly like upstream
 // Flarum's login form. Superusers are searched last, so a regular
 // account with the same email wins.
-func (r *Resolver) Login(_ *core.RequestEvent, req LoginRequest) (*domain.User, string, error) {
+func (r *Resolver) Login(e *core.RequestEvent, req LoginRequest) (*domain.User, string, error) {
 	identification := strings.TrimSpace(req.Identification)
 	if identification == "" || req.Password == "" {
 		return nil, "", errors.New("forum: identification and password are required")
@@ -574,10 +575,28 @@ func (r *Resolver) Login(_ *core.RequestEvent, req LoginRequest) (*domain.User, 
 		return nil, "", errors.New("forum: invalid credentials")
 	}
 
-	token, err := record.NewAuthToken()
+	// THE SESSION IS MINTED THE WAY POCKETBASE MINTS ITS OWN.
+	//
+	// `pb/auth` is the one place a riff session is minted: it enforces the
+	// superuser IP allow-list, evaluates the collection's auth rule,
+	// evaluates the MFA rule, records the login's origin and sends the
+	// login alert.
+	//
+	// The forum's login used to hand-mint, which left the forum's own
+	// sign-in outside every switch an operator could reach for: a
+	// `users.AuthRule` that blocked PocketBase's native endpoint changed
+	// nothing here, and no login alert was ever sent.
+	session, err := auth.Mint(auth.Request{
+		App:    r.app,
+		Record: record,
+		Method: auth.MethodPassword,
+		HTTP:   e.Request,
+		RealIP: e.RealIP(),
+	})
 	if err != nil {
 		return nil, "", errors.Wrap(err, "forum: could not mint an auth token")
 	}
+	token := session.Token
 
 	user, err := r.userFromRecord(record)
 	if err != nil {

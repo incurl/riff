@@ -5,6 +5,75 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE SESSION IS MINTED THE WAY POCKETBASE MINTS ITS OWN (2026-12-02)
+
+PocketBase's `apis.RecordAuthResponse` is not one thing: it enforces
+`Settings.SuperuserIPs` at mint time, evaluates the collection's **`AuthRule`**,
+runs the MFA check, records the login's **`_authOrigins`**, sends the
+collection's **login alert**, enriches the returned record, applies
+`emailVisibility`, and mints the token with the collection's
+**`AuthToken.Duration`**.
+
+Every login path in riff hand-minted with `record.NewAuthToken()` instead, so
+each of those features was inert — and each is a control an operator can
+reach for:
+
+- **`users.AuthRule` WAS INERT.** Setting `authRule = "verified = true"` in the
+  admin UI blocked PB's native auth endpoint and changed nothing here. A
+  switch that does nothing is the same class as the dead forum controls
+  recorded elsewhere in this file.
+- **NO LOGIN ALERTS.** `_authOrigins` was written only by the framework's own
+  auth response, so it was never written here and the alert was never sent.
+- **THE REPORTED EXPIRY WAS NOT THE TOKEN'S.** The handlers hardcoded 14 days
+  while the token lived the collection's duration — PocketBase's default is 5
+  days (432000s) and no migration here changes it. The client refreshed on a
+  schedule the token did not have, and an operator who set 14 days in the
+  admin UI made the constant right by accident.
+- **NO "LOG OUT EVERYWHERE".** `SignOut` was a documented no-op.
+
+**`pb/auth` IS THE ONE PLACE A RIFF SESSION IS MINTED.** The Connect sign-in,
+the token refresh, the SSO sign-in, the forum's login and the wiki's login all
+go through `pb/auth.Mint`. It does what the framework does: the superuser IP
+allow-list, the auth rule, the MFA rule, the origin, the alert, and the
+collection's duration.
+
+**THE AUTH RULE IS EVALUATED WITH THE REQUEST'S AUTH, NOT THE ACCOUNT'S.**
+The framework evaluates it against `e.RequestInfo()` — whose `Auth` is EMPTY at
+sign-in time. Putting the account into the request's auth would make the rule
+compare the account against ITSELF, and every rule would match: the rule asks
+whether the account may sign in, and it asks it about the account's own row
+(a rule of `verified = true` reads the account's `verified` column).
+
+**THE COLLECTION IS READ AS IT IS NOW, NOT AS THE RECORD WAS LOADED WITH.**
+A record carries the collection it was loaded with, and an operator who just
+changed the rule or turned MFA on has changed the collection in the database.
+Reading the record's stale copy evaluates the rule the operator replaced.
+
+**AN EMPTY GROUP LIST IS NOT THE LESSON HERE, BUT AN EMPTY RULE IS.** An
+empty `AuthRule` is "everybody" and a nil one is "superusers only" — the
+framework's own meanings, applied by `CanAccessRecord`.
+
+**THE MFA CHECK IS NOT PORTED, BUT THE MFA RULE IS EVALUATED.** A collection
+whose MFA rule matches REFUSES the sign-in rather than minting a token that
+skips it, and the refusal names the missing screen. An operator who turned
+MFA on is told the control is unreachable instead of being left unprotected.
+(The check itself needs a screen, and no riff front end has one — so a
+refusal is the honest answer, and the honest answer is an error.)
+
+**"LOG OUT EVERYWHERE" IS THE TOKEN KEY.** The token key is half of the JWT
+signing key, so refreshing it invalidates EVERY token the account holds — the
+caller's and every other device's. That is the framework's own mechanism for
+the same thing: PocketBase refreshes the token key when the password or the
+email changes (`core/record_model.go:1451-1455`). A stateless token cannot be
+revoked; an ACCOUNT can.
+
+**CHANGING THE AUTH RULE NOW INVALIDATES OUTSTANDING TOKENS.** PocketBase
+rotates `AuthToken.Secret` when the rule changes
+(`core/collection_model.go:862-866`), and a riff token is signed with the same
+secret — so the framework's behaviour now reaches riff's logins too. That is
+the point of the rule being enforced: a rule that refuses an account must
+also end the sessions it refused.
+
 ## THE `?expand=` IS HONOURED, AND BOTH SURFACES PUBLISH THE SAME ACCOUNT (2026-12-02)
 
 The Memos REST shim (`pb/api/upstream_memos_rest_records_crud.go`) answered
@@ -432,6 +501,15 @@ least evaluate `AuthRule`, send the alert, and read the duration) from the three
 handlers. The reset/verification routes are worth adding only when a frontend
 grows the screens — but the backend's answer to "is this control wired" should
 be yes or no, not "it depends which login you used".
+**→ RESOLVED (2026-12-02).** `pb/auth` is the one place a riff session is
+minted, and every login path goes through it: the Connect sign-in, the token
+refresh, the SSO sign-in, the forum's login and the wiki's login. The auth
+rule, the MFA rule, the superuser IP allow-list, the login origin, the login
+alert and the collection's duration are all honoured. `SignOut` ends the
+account's sessions everywhere. The reset/verification/email-change ROUTES are
+still absent — they need a screen, and no riff front end has one — but the
+backend's answer to "is this control wired" is now the same for every login.
+See "THE SESSION IS MINTED THE WAY POCKETBASE MINTS ITS OWN" above.
 
 ### 5. The record pipeline: synthesized events, no `expand`, per-id reads (P1/P2)
 

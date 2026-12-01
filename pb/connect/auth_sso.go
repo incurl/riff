@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/pocketbase/dbx"
@@ -14,6 +13,7 @@ import (
 	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/incurl/riff/pb/auth"
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
 )
 
@@ -174,14 +174,27 @@ func (s *AuthServer) signInWithSSO(ctx context.Context, sso *v1.SignInRequest_SS
 		return nil, connect.NewError(connect.CodeInternal, "failed to link OAuth2 identity: "+err.Error())
 	}
 
-	accessToken, err := authedRec.NewAuthToken()
+	// The SAME minting path as the password sign-in, so the federated
+	// sign-in honours the auth rule, the superuser IP allow-list and the
+	// MFA rule too — and reports the collection's duration.
+	//
+	// The method is the framework's OAuth2 one, which is what the login
+	// alert says and what the MFA rule is evaluated against.
+	session, err := auth.Mint(auth.Request{
+		App:    s.app,
+		Record: authedRec,
+		Method: auth.MethodOAuth2,
+		HTTP:   httpRequestFromContext(ctx),
+		RealIP: ClientIPFromContext(ctx),
+	})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, "token mint failed: "+err.Error())
+		return nil, authError(err)
 	}
+
 	return &v1.SignInResponse{
 		User:                 recordToUser(authedRec),
-		AccessToken:          accessToken,
-		AccessTokenExpiresAt: timestamppb.New(time.Now().Add(14 * 24 * time.Hour)),
+		AccessToken:          session.Token,
+		AccessTokenExpiresAt: timestamppb.New(session.ExpiresAt),
 	}, nil
 }
 

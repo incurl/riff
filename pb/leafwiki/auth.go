@@ -6,12 +6,12 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/pkg/errors"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/incurl/riff/internal/pattoken"
+	"github.com/incurl/riff/pb/auth"
 )
 
 const (
@@ -150,17 +150,31 @@ func bearerToken(request *http.Request) string {
 // setSessionCookies mints a fresh auth token and stores it in the session
 // cookie. It returns the token's expiry as a Unix timestamp, which the SPA
 // uses to decide when to refresh.
+//
+// **THE SESSION IS MINTED THE WAY POCKETBASE MINTS ITS OWN** (`pb/auth`):
+// the superuser IP allow-list is enforced, the collection's auth rule is
+// evaluated, the MFA rule is evaluated, and the login's origin is recorded
+// with the collection's login alert.
+//
+// The expiry is the collection's duration — the same one the token was
+// minted with — so the SPA refreshes a token that is still alive. The
+// handler used to fall back to 15 days when the collection had no duration
+// configured, which is not PocketBase's own default (5 days) and made the
+// cookie outlive the token it carried.
 func setSessionCookies(e *core.RequestEvent, record *core.Record) (int64, error) {
-	token, err := record.NewAuthToken()
+	session, err := auth.Mint(auth.Request{
+		App:    e.App,
+		Record: record,
+		Method: auth.MethodPassword,
+		HTTP:   e.Request,
+		RealIP: e.RealIP(),
+	})
 	if err != nil {
 		return 0, errors.Wrap(err, "leafwiki: could not mint a session token")
 	}
 
-	duration := record.Collection().AuthToken.Duration
-	if duration <= 0 {
-		duration = 15 * 24 * 60 * 60
-	}
-	expiresAt := time.Now().Add(time.Duration(duration) * time.Second)
+	token := session.Token
+	expiresAt := session.ExpiresAt
 
 	e.SetCookie(&http.Cookie{
 		Name:     accessCookieName,

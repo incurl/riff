@@ -3,7 +3,6 @@ package connect
 import (
 	"context"
 	"errors"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/pocketbase/pocketbase/core"
@@ -11,6 +10,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/incurl/riff/internal/ratelimit"
+	"github.com/incurl/riff/pb/auth"
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
 	"github.com/incurl/riff/proto/gen/api/v1/apiv1connect"
 )
@@ -89,21 +89,66 @@ func (s *AuthServer) SignIn(ctx context.Context, req *v1.SignInRequest) (*v1.Sig
 		s.rateLimiter.Refund(ratelimit.ScopeSignInAccount, pw.Username, 1)
 	}
 
-	tok, err := rec.NewAuthToken()
+	// THE SESSION IS MINTED THE WAY POCKETBASE MINTS ITS OWN.
+	//
+	// `pb/auth` is the one place a riff session is minted: it enforces the
+	// superuser IP allow-list, evaluates the collection's auth rule,
+	// evaluates the MFA rule, records the login's origin, sends the login
+	// alert, and mints the token with the COLLECTION'S DURATION.
+	//
+	// The duration matters: the handler used to report 14 days while the
+	// token it minted lived the collection's duration — PocketBase's default
+	// is 5 days — so the client refreshed on a schedule the token did not
+	// have, and an operator who set 14 days in the admin UI made the
+	// constant right by accident.
+	session, err := auth.Mint(auth.Request{
+		App:    s.app,
+		Record: rec,
+		Method: auth.MethodPassword,
+		HTTP:   httpRequestFromContext(ctx),
+		RealIP: ClientIPFromContext(ctx),
+	})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, "token generation failed")
+		return nil, authError(err)
 	}
 
 	return &v1.SignInResponse{
 		User:                 recordToUser(rec),
-		AccessToken:          tok,
-		AccessTokenExpiresAt: timestamppb.New(time.Now().Add(14 * 24 * time.Hour)),
+		AccessToken:          session.Token,
+		AccessTokenExpiresAt: timestamppb.New(session.ExpiresAt),
 	}, nil
 }
 
-// SignOut terminates the current session. PocketBase v0.40
-// tokens are stateless; the SDK discards the token client-side.
-func (s *AuthServer) SignOut(_ context.Context, _ *v1.SignOutRequest) (*emptypb.Empty, error) {
+// SignOut terminates the caller's session.
+//
+// **IT LOGS THE ACCOUNT OUT EVERYWHERE.** The token key is half of the JWT
+// signing key, so refreshing it invalidates EVERY token the account holds
+// — the one the caller is using and every other device's.
+//
+// That is the framework's own mechanism for the same thing: PocketBase
+// refreshes the token key when the password or the email changes
+// (`core/record_model.go:1451-1455`), and the key is what makes an
+// outstanding token stop verifying.
+//
+// The handler used to be a documented no-op, because a stateless token
+// cannot be revoked — which is true of the token ALONE, and false of the
+// ACCOUNT. An operator whose account was stolen could not end the
+// thief's session: the control existed in the admin UI and did nothing.
+func (s *AuthServer) SignOut(ctx context.Context, _ *v1.SignOutRequest) (*emptypb.Empty, error) {
+	rec := CurrentUser(ctx)
+	if rec == nil {
+		// Nothing to end. Signing out is not an error — a client that
+		// holds a token it cannot use is signed out already.
+		return &emptypb.Empty{}, nil
+	}
+
+	// The token key is regenerated on the next save, and every token
+	// minted before it stops verifying.
+	rec.RefreshTokenKey()
+	if err := s.app.Save(rec); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, "the session could not be ended")
+	}
+
 	return &emptypb.Empty{}, nil
 }
 
@@ -115,13 +160,28 @@ func (s *AuthServer) RefreshToken(ctx context.Context, _ *v1.RefreshTokenRequest
 	if rec == nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, "no valid session")
 	}
-	tok, err := rec.NewAuthToken()
+
+	// The SAME minting path as the sign-in, so the reported expiry is the
+	// token's own expiry and the auth rule still applies to a refresh.
+	//
+	// A refresh carries no new origin: the client is the same device it
+	// was, so the origin is not recorded and the login alert is not sent
+	// again. The HTTP request is still passed, because the superuser IP
+	// allow-list is about the ADDRESS the token is minted from.
+	session, err := auth.Mint(auth.Request{
+		App:    s.app,
+		Record: rec,
+		Method: auth.MethodPassword,
+		HTTP:   httpRequestFromContext(ctx),
+		RealIP: ClientIPFromContext(ctx),
+	})
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, "token regeneration failed")
+		return nil, authError(err)
 	}
+
 	return &v1.RefreshTokenResponse{
-		AccessToken: tok,
-		ExpiresAt:   timestamppb.New(time.Now().Add(14 * 24 * time.Hour)),
+		AccessToken: session.Token,
+		ExpiresAt:   timestamppb.New(session.ExpiresAt),
 	}, nil
 }
 
