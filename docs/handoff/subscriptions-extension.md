@@ -24,6 +24,53 @@ why it is the one first-party extension a Go port can mirror most closely:
 there is no third-party vendor to reverse-engineer, and the contract is
 small.
 
+**THE UPSTREAM SOURCE IS NOT IN THIS REPOSITORY.** Re-fetch it before
+working — the files this document quotes are in `/tmp/sub`, `/tmp/subjs`
+and `/tmp/subtests`, which do not survive a reboot:
+
+```bash
+B=https://raw.githubusercontent.com/flarum/subscriptions/2.x
+mkdir -p /tmp/sub && cd /tmp/sub
+printf '%s\n' composer.json extend.php \
+  src/Api/UserResourceFields.php src/Filter/SubscriptionFilter.php \
+  src/HideIgnoredFromAllDiscussionsPage.php src/Job/SendReplyNotification.php \
+  src/Listener/*.php src/Notification/*.php migrations/*.php \
+  | xargs -P 8 -I{} sh -c 'mkdir -p "$(dirname {})" && curl -sS --max-time 25 "'$B'/{}" -o "{}"'
+
+mkdir -p /tmp/subjs && cd /tmp/subjs
+printf '%s\n' js/src/forum/index.js js/src/forum/addSubscription*.js \
+  js/src/forum/addSubscriptionSettings.tsx js/src/forum/components/*.tsx \
+  js/src/forum/components/*.js js/src/forum/extend.ts js/src/forum/extendDeck.ts \
+  js/src/common/extend.ts js/src/common/query/discussions/SubscriptionGambit.ts \
+  js/src/admin/extend.ts locale/en.yml less/forum.less \
+  | xargs -P 8 -I{} sh -c 'mkdir -p "$(dirname {})" && curl -sS --max-time 25 "'$B'/{}" -o "{}"'
+
+mkdir -p /tmp/subtests && cd /tmp/subtests
+printf '%s\n' tests/integration/NotificationTypeNamesTest.php \
+  tests/integration/api/discussions/*.php \
+  | xargs -P 8 -I{} sh -c 'mkdir -p "$(dirname {})" && curl -sS --max-time 25 "'$B'/{}" -o "{}"'
+```
+
+**THE BRANCH MATTERS, AND `main` IS THE WRONG ONE.** The repository has four
+branches: `2.x`, `main`, `master` and `release/v1.6.3`. **`main` is the 1.x
+line** (its last commit is `[1.x] chore: prep 1.8.12 release (#4335)`),
+and **its contract genuinely differs** — verified by reading its
+`extend.php`:
+
+- 1.x registers the attribute through the OLD serializer API
+  (`Extend\ApiSerializer(DiscussionSerializer::class)->attribute('subscription', …)`),
+  where 2.x uses the schema API (`Extend\ApiResource(...)->fields(...)`);
+- 1.x has a `Listener\SaveSubscriptionToDatabase` on `Discussion\Event\Saving`
+  — a different write mechanism entirely;
+- 1.x registers only `followAfterReply`; 2.x adds `followAfterCreate`;
+- 1.x uses `Extend\Filter(DiscussionFilterer::class)` and a
+  `SubscriptionFilterGambit`, where 2.x uses the search-driver API.
+
+Upstream's own README says: *"Active development is on the 2.x line — target
+2.x for bug fixes, features and everything else. 1.8.x is in maintenance only
+mode until it reaches end of life on 31 December 2026."* **This port
+mirrors `2.x`.**
+
 ### 1.1 The upstream file tree (2.x, verified by the GitHub tree API)
 
 ```
@@ -631,7 +678,7 @@ grant.
 
 ## 8. The state of the work, and what remains
 
-### 8.1 DONE (uncommitted, `git status` shows `A`/`AM`)
+### 8.1 DONE (committed as `6c0cad03e`)
 
 **`pb/flarum/plugins/subscriptions/collection.go`**
 - `createStatesCollection(app, physical)` — the `discussion_user`
