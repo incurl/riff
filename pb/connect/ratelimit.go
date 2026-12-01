@@ -22,6 +22,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/incurl/riff/internal/clientip"
 	"github.com/incurl/riff/internal/ratelimit"
 	"github.com/incurl/riff/proto/gen/api/v1/apiv1connect"
 )
@@ -37,12 +38,18 @@ import (
 // authenticated.
 type KeyFunc func(e *core.RequestEvent) string
 
-// IPKey buckets by the resolved client address. It uses
-// core.RequestEvent.RealIP, which already honours the operator-configured
-// trusted-proxy headers, so an instance reached through a reverse proxy
-// sees the real client and not the proxy.
+// IPKey buckets by the resolved client address.
+//
+// It is `clientip.ClientIP` — the ONE resolver — so an instance reached
+// through a reverse proxy sees the real client and not the proxy, and a
+// client that sends its own `X-Forwarded-For` does not choose its bucket.
+//
+// It used to be `core.RequestEvent.RealIP`, which reads
+// `Settings.TrustedProxy.Headers`: with that setting unset, every caller
+// behind a proxy resolved to the proxy's address and shared one bucket,
+// which is why `RIFF_RATE_LIMIT` was documented as unsafe behind caddy.
 func IPKey(e *core.RequestEvent) string {
-	return e.RealIP()
+	return clientip.ClientIP(e)
 }
 
 // procedureScope is the *opt-in* override table: procedures that need a
@@ -71,7 +78,7 @@ var procedureScope = map[string]ratelimit.Scope{
 	apiv1connect.MemoServiceDeleteMemoShareProcedure:                             ratelimit.ScopeWriteUser,
 	apiv1connect.SketchServiceListMySketchesProcedure:                            ratelimit.ScopeAuthenticated,
 	apiv1connect.SketchServicePublishSketchProcedure:                             ratelimit.ScopeWriteUser,
-	apiv1connect.SketchServiceArchiveSketchProcedure:                            ratelimit.ScopeWriteUser,
+	apiv1connect.SketchServiceArchiveSketchProcedure:                             ratelimit.ScopeWriteUser,
 	apiv1connect.AttachmentServiceCreateAttachmentProcedure:                      ratelimit.ScopeUploadUser,
 	apiv1connect.AttachmentServiceUploadAttachmentProcedure:                      ratelimit.ScopeUploadUser,
 	apiv1connect.AttachmentServiceUpdateAttachmentProcedure:                      ratelimit.ScopeUploadUser,
@@ -118,8 +125,8 @@ var procedureScope = map[string]ratelimit.Scope{
 	// the device row and shares the
 	// ScopeWriteUser budget with the other
 	// user-driven mutations.
-	apiv1connect.DeviceServiceRevokeDeviceProcedure:                               ratelimit.ScopeWriteUser,
-	apiv1connect.SketchServicePushSketchProcedure:                                 ratelimit.ScopeWriteUser,
+	apiv1connect.DeviceServiceRevokeDeviceProcedure: ratelimit.ScopeWriteUser,
+	apiv1connect.SketchServicePushSketchProcedure:   ratelimit.ScopeWriteUser,
 	// SketchService is read-only and falls
 	// under the catch-all authenticated
 	// bucket; no row needed.

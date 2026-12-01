@@ -3,6 +3,7 @@ package mcp
 import (
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/incurl/riff/internal/clientip"
 	"github.com/incurl/riff/internal/profile"
 )
 
@@ -84,6 +85,20 @@ func Register(app core.App, p *profile.Profile, specPath string, options ...Opti
 		// rather than reaching the handler, which would otherwise treat every
 		// sub-path as the endpoint.
 		serveMCP := func(re *core.RequestEvent) error {
+			// The client's ADDRESS is resolved here and put on the
+			// request's context, because the MCP adapter reads it from
+			// there: the tool calls it dispatches into the in-process API
+			// must be attributed to the CALLER, not to the placeholder
+			// peer address the adapter's synthetic request carries.
+			//
+			// It was read from a context nothing ever populated, so the
+			// adapter's fallback — a fixed 192.0.2.1 — was what every
+			// MCP caller's anonymous rate limit and address records were
+			// keyed on.
+			re.Request = re.Request.WithContext(
+				clientip.WithClientIP(re.Request.Context(), clientip.ClientIP(re)),
+			)
+
 			switch re.Request.URL.Path {
 			case "/mcp", "/mcp/":
 				mcpHandler.ServeHTTP(re.Response, re.Request)

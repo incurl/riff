@@ -18,6 +18,8 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/incurl/riff/internal/clientip"
 )
 
 // CommonResp is the Bark response envelope.
@@ -58,6 +60,24 @@ func data(payload interface{}) CommonResp {
 	}
 }
 
+// The path suffixes of the two Bark routes that accept a write.
+//
+// They are CONSTANTS because a rate-limit rule written for a path the
+// module does not serve is a rule that does nothing, and nothing reports
+// it: the endpoint simply runs unthrottled. `pb/proxy` builds the
+// framework's rate-limit labels from these and `mount` registers the
+// routes from them, so the rule and the route cannot drift apart.
+//
+// The registration suffix is `/register`, NOT upstream's `/reg`.
+const (
+	// PushPath is the V2 push route suffix (`POST <prefix>/push`).
+	PushPath = "/push"
+
+	// RegisterPath is the device-registration route suffix
+	// (`POST <prefix>/register`).
+	RegisterPath = "/register"
+)
+
 // mount registers every Bark route on the router.
 //
 // The route table is upstream's, with one structural change: the method
@@ -73,7 +93,7 @@ func (s *server) mount(r *router.Router[*core.RequestEvent]) {
 	p := s.prefix
 
 	// --- V2 API -------------------------------------------------------
-	r.POST(p+"/push", s.pushV2Handler)
+	r.POST(p+PushPath, s.pushV2Handler)
 
 	// --- V1 compatibility routes --------------------------------------
 	r.GET(p+"/{device_key}", s.pushV1Handler)
@@ -86,9 +106,9 @@ func (s *server) mount(r *router.Router[*core.RequestEvent]) {
 	r.POST(p+"/{device_key}/{title}/{subtitle}/{body}", s.pushV1Handler)
 
 	// --- registration -------------------------------------------------
-	r.POST(p+"/register", s.registerHandler)
-	r.GET(p+"/register", s.registerCompatHandler)
-	r.GET(p+"/register/{device_key}", s.registerCheckHandler)
+	r.POST(p+RegisterPath, s.registerHandler)
+	r.GET(p+RegisterPath, s.registerCompatHandler)
+	r.GET(p+RegisterPath+"/{device_key}", s.registerCheckHandler)
 
 	// --- misc ---------------------------------------------------------
 	r.GET(p+"/ping", s.pingHandler)
@@ -210,7 +230,9 @@ func (s *server) allowed(e *core.RequestEvent, deviceKey any) bool {
 	if !ok {
 		key = ""
 	}
-	return s.opts.Allow(key, e.RealIP())
+	// The ONE resolver, so the gate sees the client's address and not
+	// the proxy's.
+	return s.opts.Allow(key, clientip.ClientIP(e))
 }
 
 // pushService returns the push pipeline.

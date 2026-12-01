@@ -10,21 +10,24 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
-	"github.com/incurl/riff/internal/ratelimit"
-	"github.com/incurl/riff/pb/flarum"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
 
+	"github.com/incurl/riff/internal/clientip"
 	"github.com/incurl/riff/internal/profile"
+	"github.com/incurl/riff/internal/ratelimit"
 	"github.com/incurl/riff/internal/version"
 	"github.com/incurl/riff/pb/api"
 	"github.com/incurl/riff/pb/bark"
 	"github.com/incurl/riff/pb/connect"
+	"github.com/incurl/riff/pb/flarum"
 	"github.com/incurl/riff/pb/hooks"
 	"github.com/incurl/riff/pb/jobs"
 	"github.com/incurl/riff/pb/leafwiki"
+	"github.com/incurl/riff/pb/proxy"
 
 	// Register our Go migrations in core.AppMigrations. The blank import
 	// is intentional: each migration file uses an init() function to call
@@ -77,6 +80,29 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
+// envList returns the comma-separated values of the environment variable
+// name, or nil when it is unset or empty.
+//
+// It is the reader for a list-shaped operator setting. A value with
+// spaces around a comma is trimmed, so "a, b" and "a,b" are the same
+// list.
+func envList(name string) []string {
+	value := os.Getenv(name)
+	if value == "" {
+		return nil
+	}
+	values := []string{}
+	for _, entry := range strings.Split(value, ",") {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			values = append(values, entry)
+		}
+	}
+	if len(values) == 0 {
+		return nil
+	}
+	return values
+}
+
 // main is the entrypoint.
 func main() {
 	app := pocketbase.NewWithConfig(pocketbase.Config{
@@ -116,6 +142,65 @@ func main() {
 	if prof.RateLimit {
 		rateLimiter = ratelimit.NewMemoryLimiter(ratelimit.DefaultPolicy())
 	}
+
+	// --- The client address ---------------------------------------------
+	// ONE resolver answers "who is this?" for every surface: the rate
+	// limits, the session records, the activity log, the superuser IP
+	// allow-list and the login's origin.
+	//
+	// The trusted-proxy configuration is the operator's
+	// RIFF_TRUSTED_PROXIES (CIDRs, addresses, or the keywords "private"
+	// and "none"); the default is "private", which covers the common
+	// self-host layout — a reverse proxy on the same host or on the
+	// container network — without trusting the public internet.
+	//
+	// A configuration that does not parse is FATAL: an operator who
+	// listed their real proxy and mistyped it would otherwise get the
+	// default, and the default trusts every peer on the private network.
+	if err := clientip.Configure(prof.TrustedProxies); err != nil {
+		log.Fatalf("RIFF_TRUSTED_PROXIES: %v", err)
+	}
+
+	// --- The framework's own hardening ----------------------------------
+	// Two PocketBase settings are derived from the operator's
+	// configuration, because the framework resolves the client address and
+	// enforces the rate limit in ITS OWN middlewares — and riff cannot
+	// inject its resolver there.
+	//
+	// The trusted-proxy setting makes the framework read the same
+	// forwarding headers the resolver reads. The built-in limiter covers
+	// the surfaces riff's own limiter does not reach: the forum's login,
+	// the wiki's writes and `/bark/*`.
+	//
+	// Both are applied on OnServe, because the app's settings are loaded
+	// during the bootstrap and the OnServe hook runs after it.
+	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		defer func() { _ = e.Next() }()
+
+		if err := clientip.ApplyTrustedProxy(e.App, prof.TrustedProxies); err != nil {
+			slog.Warn("proxy: the trusted-proxy headers could not be applied",
+				slog.String("error", err.Error()))
+		}
+		if prof.FrameworkRateLimit {
+			// The rules are written for the paths the modules are
+			// ACTUALLY mounted at: every module's mount path is
+			// configurable, and a rule written for the default path
+			// misses a module that was moved — leaving that surface with
+			// no throttle at all.
+			mountPaths := proxy.MountPaths{
+				Forum: prof.ForumBasePath,
+				Wiki:  leafwiki.DefaultPrefix,
+				Bark:  bark.DefaultPrefix,
+				SPA:   "/memos",
+			}
+			if err := proxy.ApplyFrameworkRateLimit(e.App, mountPaths); err != nil {
+				slog.Warn("proxy: PocketBase's built-in rate limiter could not be enabled",
+					slog.String("error", err.Error()))
+			}
+		}
+
+		return nil
+	})
 
 	// --- Business logic hooks -------------------------------------------
 	// Register all event hooks (spaces cascade, memos author auto-
@@ -364,6 +449,14 @@ func buildProfileFromEnv() *profile.Profile {
 	if envBool("RIFF_RATE_LIMIT") {
 		p.RateLimit = true
 	}
+	if envBool("RIFF_FRAMEWORK_RATE_LIMIT") {
+		p.FrameworkRateLimit = true
+	}
+	// The trusted-proxy configuration is the ONE list of proxies whose
+	// forwarding headers identify the client. It is read here because the
+	// client-address resolver and PocketBase's own trusted-proxy setting
+	// are both derived from it.
+	p.TrustedProxies = envList("RIFF_TRUSTED_PROXIES")
 	if envBool("RIFF_FTS") {
 		p.FTS = true
 	}

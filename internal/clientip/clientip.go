@@ -84,6 +84,20 @@ func ParseTrustedProxies(values []string) (*Resolver, error) {
 	return resolver, nil
 }
 
+// MustParseTrustedProxies is [ParseTrustedProxies] for a configuration that
+// is known to be valid.
+//
+// It panics on an invalid entry, which is the right answer for a
+// configuration the operator cannot fix at runtime — a default, or one
+// that has already been validated.
+func MustParseTrustedProxies(values []string) *Resolver {
+	resolver, err := ParseTrustedProxies(values)
+	if err != nil {
+		panic("clientip: invalid trusted-proxy configuration: " + err.Error())
+	}
+	return resolver
+}
+
 // Trusts reports whether addr is a configured proxy.
 func (r *Resolver) Trusts(addr netip.Addr) bool {
 	addr = addr.Unmap()

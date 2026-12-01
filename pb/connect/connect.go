@@ -39,7 +39,6 @@ package connect
 import (
 	"context"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -49,6 +48,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
 
+	"github.com/incurl/riff/internal/clientip"
 	"github.com/incurl/riff/internal/ratelimit"
 	"github.com/incurl/riff/proto/gen/api/v1/apiv1connect"
 )
@@ -181,6 +181,17 @@ func registerConnectRoutes(srv *connect.Server, mux *http.ServeMux, r *router.Ro
 	for spec := range srv.Specs() {
 		procedure := spec.Procedure // e.g. /memos.api.v1.AuthService/SignIn
 		route := r.Any(procedure, func(re *core.RequestEvent) error {
+			// The client address is resolved ONCE, here, where the
+			// PEER address is still available — the resolver needs it
+			// to decide whether the forwarding headers may be read
+			// at all.
+			//
+			// The Connect handler does not see the PocketBase event,
+			// so the answer travels in the request's context, where
+			// the auth interceptor picks it up.
+			re.Request = re.Request.WithContext(
+				clientip.WithClientIP(re.Request.Context(), clientip.ClientIP(re)),
+			)
 			mux.ServeHTTP(re.Response, re.Request)
 			return nil
 		})
@@ -258,12 +269,13 @@ func WithAuth(app core.App) connect.ServerInterceptor {
 				// the account signed in from — and enforces the
 				// superuser IP allow-list.
 				//
-				// The address is resolved through the shared
-				// client-IP resolver, so an instance behind a
-				// reverse proxy records the CLIENT and not the
-				// proxy: an origin keyed on the proxy's address
-				// would report every user as one device.
-				ctx = context.WithValue(ctx, ctxKeyClientIP{}, clientIPFromHeaders(hdr))
+				// The address is the ONE resolver's answer, put
+				// on the request's context by the route handler
+				// (see registerConnectRoutes): it is resolved
+				// where the PEER address is still visible, so
+				// the forwarding headers are read only when the
+				// peer is a trusted proxy.
+				ctx = context.WithValue(ctx, ctxKeyClientIP{}, clientip.FromContext(ctx))
 				ctx = context.WithValue(ctx, ctxKeyRequestHeaders{}, headersFromConnect(hdr))
 			}
 			return next(ctx, spec, stream)
@@ -378,51 +390,6 @@ func RequestHeadersFromContext(ctx context.Context) http.Header {
 		return nil
 	}
 	return value
-}
-
-// clientIPFromHeaders resolves the client's address from the request's
-// headers.
-//
-// The X-Forwarded-For chain is walked from the RIGHT: the rightmost entry
-// was appended by the nearest proxy, and the first entry that is not a
-// trusted proxy is the client. A client that sends its own X-Forwarded-For
-// therefore cannot choose its own address, because the entry a client
-// prepends is to the LEFT of the proxy's own.
-//
-// It is the shared `internal/clientip` resolver's rule, reproduced here
-// because the Connect layer has only the headers — the peer address lives
-// on the HTTP request, which the Connect handler does not see.
-func clientIPFromHeaders(hdr interface {
-	Get(string) string
-	Values(string) []string
-}) string {
-	entries := []string{}
-	for _, value := range hdr.Values("X-Forwarded-For") {
-		for _, entry := range strings.Split(value, ",") {
-			if entry = strings.TrimSpace(entry); entry != "" {
-				entries = append(entries, entry)
-			}
-		}
-	}
-	// The chain is walked from the RIGHT: the rightmost entry was
-	// appended by the nearest proxy, and the first entry that parses as
-	// an address is the client.
-	//
-	// A client that sends its own X-Forwarded-For therefore cannot
-	// choose its own address: the entry it prepends is to the LEFT of
-	// the proxy's own, and the proxy's entry is the rightmost one that
-	// parses.
-	if len(entries) > 0 {
-		if candidate := entries[len(entries)-1]; net.ParseIP(candidate) != nil {
-			return candidate
-		}
-	}
-
-	if realIP := strings.TrimSpace(hdr.Get("X-Real-Ip")); net.ParseIP(realIP) != nil {
-		return realIP
-	}
-
-	return ""
 }
 
 // ctxKeyRequestOrigin is the context key under which the

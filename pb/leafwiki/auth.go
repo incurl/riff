@@ -10,6 +10,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/incurl/riff/internal/clientip"
 	"github.com/incurl/riff/internal/pattoken"
 	"github.com/incurl/riff/pb/auth"
 )
@@ -167,7 +168,7 @@ func setSessionCookies(e *core.RequestEvent, record *core.Record) (int64, error)
 		Record: record,
 		Method: auth.MethodPassword,
 		HTTP:   e.Request,
-		RealIP: e.RealIP(),
+		RealIP: clientip.ClientIP(e),
 	})
 	if err != nil {
 		return 0, errors.Wrap(err, "leafwiki: could not mint a session token")

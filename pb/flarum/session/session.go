@@ -24,6 +24,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/incurl/riff/internal/clientip"
 	"github.com/incurl/riff/internal/pattoken"
 	"github.com/incurl/riff/pb/auth"
 	"github.com/incurl/riff/pb/flarum/domain"
@@ -591,7 +592,7 @@ func (r *Resolver) Login(e *core.RequestEvent, req LoginRequest) (*domain.User, 
 		Record: record,
 		Method: auth.MethodPassword,
 		HTTP:   e.Request,
-		RealIP: e.RealIP(),
+		RealIP: clientip.ClientIP(e),
 	})
 	if err != nil {
 		return nil, "", errors.Wrap(err, "forum: could not mint an auth token")

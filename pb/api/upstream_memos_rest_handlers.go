@@ -12,6 +12,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
 
+	"github.com/incurl/riff/internal/clientip"
 	"github.com/incurl/riff/internal/ratelimit"
 	"github.com/incurl/riff/pb/connect"
 )
@@ -257,7 +258,10 @@ func connectProxyMux() *http.ServeMux {
 // JSON error.
 func restRateLimit(limiter ratelimit.Limiter, scope ratelimit.Scope) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
-		key := e.RealIP()
+		// The client address comes from the ONE resolver
+		// (`internal/clientip`), so the REST surface and the Connect surface
+		// count the same caller in the same bucket.
+		key := clientip.ClientIP(e)
 		if e.Auth != nil {
 			key = e.Auth.Id
 		}

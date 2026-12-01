@@ -58,6 +58,8 @@ import (
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/incurl/riff/internal/clientip"
 )
 
 const (
@@ -203,7 +205,10 @@ func fileAccessClientIP(e *core.RequestEvent) string {
 	if e.App == nil {
 		return e.Request.RemoteAddr
 	}
-	return e.RealIP()
+	// The ONE resolver, so the logged address is the client's and not
+	// the proxy's — behind a reverse proxy every row would otherwise
+	// name the proxy.
+	return clientip.ClientIP(e)
 }
 
 // fileAccessRoute names the route family the request used.

@@ -46,7 +46,19 @@ type Profile struct {
 	FTS bool
 	// TrustedProxies lists the proxies whose forwarding headers identify the
 	// client: CIDRs, addresses, or the keywords "private" and "none".
+	//
+	// It is the ONE trusted-proxy configuration: the client-address
+	// resolver reads it, and PocketBase's own trusted-proxy setting is
+	// derived from it, so the two cannot disagree about which peer may
+	// set the forwarding headers.
 	TrustedProxies []string
+	// FrameworkRateLimit turns on PocketBase's BUILT-IN rate limiter
+	// alongside riff's own.
+	//
+	// The built-in limiter is bound globally on the app's router, so it
+	// covers the surfaces riff's own limiter does not reach: the forum's
+	// login, the wiki's writes, and `/bark/*`.
+	FrameworkRateLimit bool
 }
 
 func checkDataDir(dataDir string) (string, error) {

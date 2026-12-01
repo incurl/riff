@@ -35,6 +35,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
+	"github.com/incurl/riff/internal/clientip"
 	"github.com/incurl/riff/internal/ratelimit"
 	"github.com/incurl/riff/internal/signedurl"
 )
@@ -657,13 +658,14 @@ func recordSketchDownloadWithID(e *core.RequestEvent, deviceID, memoID, kind str
 	}
 	rec.Set("memo", memoID)
 	rec.Set("attachment_kind", kind)
-	rec.Set("remote_addr", e.RealIP())
+	// The ONE resolver, so the recorded address is the client's and
+	// not the proxy's.
+	rec.Set("remote_addr", clientip.ClientIP(e))
 	if err := e.App.Save(rec); err != nil {
 		slog.Warn("could not write sketch download audit row",
 			"device", deviceID, "memo", memoID, "err", err.Error())
 	}
 }
-
 
 // isTextMemo returns true when the memo
 // has no `sketch` JSON column populated.

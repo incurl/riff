@@ -5,6 +5,98 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE CLIENT ADDRESS IS ONE RESOLVER, AND THE FRAMEWORK'S LIMITER IS TURNED ON (2026-12-02)
+
+The leverage audit's finding 2 named four defects, and each is now closed.
+
+**`internal/clientip` IS THE ONE RESOLVER, AND IT HAS A PRODUCTION CALLER.**
+It was dead plumbing: `ParseTrustedProxies` appeared only in its own test
+file, and `clientip.FromContext` was read once, from a context
+`WithClientIP` never populated in production. The design in
+`docs/design/api-abuse-controls.md` ("derive the client address in one
+place from a configurable set of trusted proxies") had TWO implementations
+and neither was wired.
+
+**THE RESOLVER IS THE AUTHORITY.** The peer address is the client's unless
+the peer is a TRUSTED PROXY; then the `X-Forwarded-For` chain is walked from
+the RIGHT — the rightmost entry was appended by the nearest proxy — and the
+first untrusted entry is the client. So a client that sends its own
+forwarding header cannot choose its bucket: the entry it prepends is to the
+LEFT of the proxy's own. Every riff surface that needs the address now asks
+`internal/clientip.ClientIP`: the Connect rate limit, the REST rate limit,
+the attachment access log, the PO-33 device record, the Bark gate, the
+session origin, and the MCP adapter.
+
+**POCKETBASE'S TRUSTED-PROXY SETTING IS DERIVED FROM THE SAME
+CONFIGURATION.** The framework resolves the address itself in
+`core.RequestEvent.RealIP()` from `Settings.TrustedProxy.Headers`, and
+that answer reaches the framework's limiter, the activity log and the
+superuser IP allow-list. With the setting unset, every caller behind a
+proxy resolved to the proxy's address — which is why `AGENTS.md` said
+`RIFF_RATE_LIMIT` stays unset behind caddy "until PocketBase's
+trusted-proxy setting lists the forwarded header".
+
+**THE TWO RESOLVERS DIFFER IN ONE RESPECT, AND IT IS THE SECURITY-RELEVANT
+ONE.** The framework reads the header whenever the header is PRESENT; the
+resolver reads it only when the PEER is a trusted proxy. Reached DIRECTLY,
+the framework believes a forged header and the resolver does not. **THE
+RESOLVER IS THE AUTHORITY** — every riff surface asks it — and the
+framework's answer is used only where riff cannot inject its own.
+
+**`RIFF_TRUSTED_PROXIES` IS THE ONE TRUSTED-PROXY CONFIGURATION** (CIDRs,
+addresses, or the keywords "private" and "none"; the default is "private",
+which covers the common self-host layout). A mistyped entry is FATAL rather
+than a silent fallback to the default: the default trusts every peer on the
+private network, which is the opposite of what an operator who listed their
+real proxy asked for.
+
+**POCKETBASE'S BUILT-IN LIMITER IS THE ONLY ONE THAT COVERS EVERY
+SURFACE.** riff's own limiter is wired into exactly two trees — `pb/connect`
+and `pb/api` — and every other surface had no throttle at all: the forum's
+login, the wiki's write routes, and `/bark/*` (the registration and push,
+the softest endpoints in the binary). The framework's limiter is bound
+GLOBALLY on the app's router, and the forum, the wiki and Bark are all
+mounted on that same router, so `RIFF_FRAMEWORK_RATE_LIMIT=1` covers them
+without touching those packages.
+
+**THE RULES NAME THE PATHS THE MODULES ARE MOUNTED AT.** Every module's
+mount path is configurable, and a rule written for the default path misses
+a module that was moved — leaving that surface with no throttle at all. The
+framework's own four default rules are KEPT, because the first two bound
+the collection APIs, which riff does not otherwise touch.
+
+**A LABEL WITHOUT A TRAILING SLASH IS EXACT, AND ONE WITH IT IS A PREFIX.**
+`RateLimitsConfig.FindRateLimitRule` first compares each label for
+EQUALITY against every rule, and only then tests `HasPrefix(label + "/",
+rule.Label)` — and only for rules whose label ENDS IN `/`. So
+`POST /wiki/api/pages` and `POST /wiki/api/pages/` are two different rules,
+and both are needed: the first is the create route, the second covers the
+hand-dispatched `/pages/{id}/...` subtree. A direct match is checked before
+a prefix one, which is what lets the exact Bark registration and push rules
+win over the broad `POST /bark/` prefix that catches the LEGACY V1 push
+spelling (`POST /bark/{device_key}`) — a path no literal label can name.
+
+**A RULE FOR A PATH NOTHING SERVES DOES NOTHING, AND NOTHING REPORTS IT.**
+The first version of these rules shipped `POST /bark/reg` for a route Bark
+serves at `/bark/register`, so the registration was throttled at whatever
+broader rule happened to cover it instead of its own budget — with the
+settings page showing a rule that looked correct. Two guards now make that
+impossible: `pb/bark` exports `RegisterPath`/`PushPath` and both its
+`mount` AND the rule table read them, so a rename cannot orphan a rule; and
+`TestApplyFrameworkRateLimit_TheRulesMatchTheRealRequestPaths` runs every
+real request path through PocketBase's OWN matcher, so a prefix rule is
+verified as a prefix rather than compared as a string.
+
+**THE MCP ADAPTER'S ADDRESS IS NO LONGER A PLACEHOLDER.** It read
+`clientip.FromContext` from a context nothing populated, so the adapter's
+fallback — a fixed `192.0.2.1` — was what every MCP caller's anonymous rate
+limit and address records were keyed on. The `/mcp` route now resolves the
+address and puts it on the request's context, where the adapter reads it.
+
+**`Settings.SuperuserIPs` IS NOW ENFORCED AT MINT TIME** — that was
+finding 4's fix (`pb/auth.Mint`), and it is listed here because the
+finding named it as the narrower half of this one.
+
 ## THE SESSION IS MINTED THE WAY POCKETBASE MINTS ITS OWN (2026-12-02)
 
 PocketBase's `apis.RecordAuthResponse` is not one thing: it enforces
@@ -425,6 +517,14 @@ checked when the token is MINTED — only `apis.RecordAuthResponse` does that
 (`apis/record_helpers.go:46-51`), and riff never calls it. A whitelisted-admin
 instance therefore hands out a token to any IP; the token is useless, but the
 sign-in "succeeds".
+**→ RESOLVED (2026-12-02).** `internal/clientip` is the one resolver and it
+has production callers; `RIFF_TRUSTED_PROXIES` is the one trusted-proxy
+configuration and PocketBase's own setting is derived from it;
+`RIFF_FRAMEWORK_RATE_LIMIT=1` turns on the framework's built-in limiter,
+which is the only one that covers the forum, the wiki and `/bark/*`. The
+superuser IP allow-list is enforced at mint time by finding 4's fix. See
+"THE CLIENT ADDRESS IS ONE RESOLVER, AND THE FRAMEWORK'S LIMITER IS TURNED
+ON" above.
 
 ### 3. S3: the framework already does it, and the bridge's output has no reader (P1)
 
