@@ -63,9 +63,21 @@ export default class DiscussionTaggedPost extends EventPost {
     }
 
     if (parts.length === 0) {
-      return <span>The tags did not change.</span>;
+      return <span>The discussion's tags were updated.</span>;
     }
 
-    return <span>{parts.join(' ')}</span>;
+    // **`parts` HOLDS VNODES, SO IT MUST NOT BE JOINED.** `parts.join(' ')`
+    // stringifies each element, and `String(vnode)` is "[object Object]" — the
+    // event post then renders `<span>[object Object]</span>` where the tag
+    // labels belong, with nothing in the console to say so. Mithril renders an
+    // ARRAY of children as siblings, so the space between the two groups has
+    // to be a text child of its own.
+    const children = [];
+    parts.forEach((part, index) => {
+      if (index > 0) children.push(' ');
+      children.push(part);
+    });
+
+    return <span>{children}</span>;
   }
 }

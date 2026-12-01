@@ -5,6 +5,49 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A VNODE ARRAY MUST NEVER BE JOINED (2026-12-02)
+
+A reader reported one line of rendered HTML:
+
+```
+<div class="EventPost-info"><span>[object Object]</span></div>
+```
+
+That is the Tags extension's `discussionTagged` event post, and it had been
+printing `[object Object]` where the tag labels belong since the day it was
+written. `DiscussionTaggedPost.description()` collects its answer into `parts`
+— one `<span>` for the tags added, one for the tags removed — and returned
+`<span>{parts.join(' ')}</span>`. `Array.prototype.join` stringifies every
+element, and `String(vnode)` is `"[object Object]"`, so a one-group change
+rendered exactly the string above and a two-group change rendered it twice.
+
+**Nothing else failed.** The post existed, the diff was computed correctly, the
+server answered 200, and the console stayed clean — a vnode that has been
+stringified is just a string, so Mithril renders it without complaint. That is
+the same class as the dead affordance this repo keeps finding: the data is
+right and the presentation silently is not.
+
+The fix is to let Mithril render the array (it renders an array of children as
+siblings) and to insert the separating space as a text child of its own.
+
+**`DiscussionTaggedPost.test.js` pins the VNODE SHAPE**, because that is the
+level the mistake happened at: the children must be vnode objects, with exactly
+one string child (the space) between two groups, and none may contain
+`[object Object]`. Mutation-checked — restoring `parts.join(' ')` turns three of
+its four cases red. A DOM-level test alone would not do: mounting the component
+needs a booted application and a router, while the assertion that matters ("is
+this child an element or a string") is available one level earlier.
+
+Two things ride along. The empty-diff fallback said "The tags did not change."
+— false when it is shown BECAUSE the changed tag ids did not resolve in the
+store (a deleted tag), so it now says the tags were updated. And the bundles are
+`//go:embed`-ed, so this fix reaches a browser only after
+`scripts/build_flarum_spa.sh` restages `ui/dist/plugins/tags/forum.js` and the
+binary is rebuilt.
+
+The rule, for the next bundle: **markup built from a LIST is built as children,
+never as a joined string.**
+
 ## THE CLIENT ADDRESS IS ONE RESOLVER, AND THE FRAMEWORK'S LIMITER IS TURNED ON (2026-12-02)
 
 The leverage audit's finding 2 named four defects, and each is now closed.
