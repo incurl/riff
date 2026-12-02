@@ -5,6 +5,76 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## AN EDIT FLAG THAT IS ALWAYS FALSE IS A CONTROL THAT NEVER APPEARS (2026-12-02)
+
+A nickname could not be changed from a user's PROFILE page — by anybody,
+including an administrator. Upstream's `flarum/nicknames` puts the nickname
+field in the core's `EditUserModal`, and that modal is opened by the pencil in
+`UserControls`, which is drawn only when `user.canEdit()`, `canEditCredentials()`
+or `canEditGroups()` is true. The serializer hardcoded all four of those flags
+(FIVE with `canEditAvatar`) to `false`, so a profile page offered no edit
+control at all — and the modal, and the nickname field inside it, were
+unreachable. The member's own path (the Settings page's "Change nickname"
+button) worked and is smoke-pinned, which is why nothing looked broken: the
+feature existed, just not where upstream also offers it.
+
+**EACH FLAG IS NOW THE QUESTION ITS ENDPOINT ASKS.** Upstream asks
+`$actor->can('edit' | 'editGroups' | 'editAvatar', $user)`; this port has none of
+the `user.edit*` permissions, so the questions are the ones this port's handlers
+actually answer:
+
+- `canEdit` — `updateUserHandler` admits the account ITSELF and an
+  administrator;
+- `canEditGroups` — `setUserGroups` demands an administrator;
+- `canEditAvatar` — the avatar routes (below) admit the account itself and an
+  administrator;
+- `canEditCredentials` stays FALSE — the username, email and password belong to
+  the host's auth layer (`shared-users.md`), the update handler ignores them,
+  and the modal gates those fields on this flag, so showing them would be
+  fields whose save does nothing.
+
+**AND THE PLUGIN'S FLAG NEEDED THE CALLER'S POWERS.** `canEditNickname` answers
+"may THIS caller rename THIS account", and its administrator branch reads
+`req.IsAdmin` — which the user serializer passed as `false` on every path
+("the caller's admin flag is not available on this path"). An administrator
+looking at somebody else's account therefore got `canEditNickname: false`, so
+even with the pencil reachable the modal would have had no nickname field. The
+serializer now carries the caller's admin flag (`userResourceAsCaller`, used by
+the user show, the user list, the update and reset responses, the `included`
+walk and the boot payload), so the flag and the write path agree.
+
+**THE AVATAR EDITOR CAME WITH IT, BECAUSE `canEdit` UNLOCKS IT.** `UserPage`
+sets `editable = canEdit() || canEditAvatar()`, so the pencil would have brought
+an avatar editor whose uploads had no route (`POST`/`DELETE
+{api}/users/{id}/avatar`) — a dead control of exactly the class this repo
+removes rather than ships. The routes are implemented (`pb/flarum/api/avatar.go`)
+against the SHARED `users.avatar` file, with PocketBase's own field rules as the
+validator, and the avatar URL now carries `?v=<stored filename>` so a changed
+picture is a changed URL (the read route already served a `?v=` request as
+immutable). This supersedes the deviations note that said the port "does not
+implement the editor (`canEditAvatar` is false)".
+
+**AND THE DIALOG'S GROUP LIST WAS EMPTY.** `EditUserModal` builds its checkboxes
+from `app.store.all('groups')`, and the store only holds what a payload delivered
+as a RESOURCE — the boot payload's forum document carried the `groups`
+relationship as IDENTIFIERS, and an identifier puts nothing in the store. So the
+dialog rendered a "Groups" section with no checkbox in it (the target held no
+explicit group of its own), and an administrator could not grant one from it.
+Upstream's forum endpoint default-includes them (`ForumResource`:
+`defaultInclude(['groups', 'actor.groups'])`), so the port now sends the group
+resources with `GET /api/` AND in the boot payload — which also fills the store
+for the group search and the group selector. Pinned by
+`TestForum_TheForumDocumentCarriesEveryGroup` and by the smoke flow's checkbox
+count.
+
+Pinned by `TestForum_TheProfileEditFlagsAreTheEndpointsAnswers` (the flags),
+`TestForum_AnAdministratorChangesANicknameFromTheProfile` (the write the modal
+sends, and the refusal behind it), `TestForum_AnAvatarIsUploadedFromTheProfile`
+(the upload, the bytes, the administrator's permission and the POST-with-override
+removal), and the browser flow `admin: a nickname is changed from the user
+profile page` — the pencil, the field, the save and the rendered name, which is
+the only layer that sees the whole chain.
+
 ## A RE-READ THAT PICKS UP A PLUGIN'S WRITE MUST NOT DISCARD THE REQUEST'S OWN FIELDS (2026-12-02)
 
 The notification grid's save did not persist. The checkbox cleared, the request

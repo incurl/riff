@@ -48,7 +48,7 @@ type User struct {
 	AvatarURL string
 	// Email is the account's own address.
 	//
-	// IT IS SERIALISED ONLY FOR THE ACCOUNT ITSELF (`userResourceWithGroups`
+	// IT IS SERIALISED ONLY FOR THE ACCOUNT ITSELF (`userResourceView`
 	// checks the caller against this id), which is upstream's rule: its
 	// `UserResource` makes `email` visible to `$actor->id === $user->id`. The
 	// shared-users contract still forbids exposing it on any OTHER account's

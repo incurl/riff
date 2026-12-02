@@ -1104,6 +1104,29 @@ const flows = [
       await button.first().click();
       await page.locator('.NicknameModal').first().waitFor({ timeout: TIMEOUT });
 
+      // **AND THE DIALOG'S SAVE ACTUALLY WRITES.** Opening the dialog only
+      // pins that the control exists; the save is a `PATCH /api/users/{id}`
+      // carrying `data.attributes.nickname` (rewritten by the frontend into a
+      // POST with `X-HTTP-Method-Override`), and a dialog whose submit does
+      // nothing is indistinguishable from a working one on the page.
+      const renamed = unique('Renamed Nickname');
+
+      const field = page.locator('.NicknameModal input[name=nickname]');
+      await field.fill(renamed);
+      await page.locator('.NicknameModal button[type=submit]').click();
+
+      // The modal closes on success; a failed save leaves it open.
+      await page.locator('.NicknameModal').first().waitFor({ state: 'detached', timeout: TIMEOUT });
+
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForTimeout(1500);
+
+      const afterSave = await page.evaluate(() => window.app.session.user?.displayName());
+
+      if (afterSave !== renamed) {
+        throw new Error(`the nickname dialog did not save: the account is shown as ${JSON.stringify(afterSave)}, not ${JSON.stringify(renamed)}`);
+      }
+
       // Put the driver back, so the next flow starts from the ordinary
       // forum.
       await api('/forum/api/settings', {
@@ -1113,6 +1136,91 @@ const flows = [
       });
     },
   },
+  {
+    // A nickname is changed from the USER'S PROFILE PAGE.
+    //
+    // Upstream's `flarum/nicknames` puts the nickname field in the core's
+    // `EditUserModal`, and that modal is opened by the pencil in
+    // `UserControls` — which is drawn from `user.canEdit()`. Those flags were
+    // hardcoded false, so a profile page offered NO edit control at all and a
+    // nickname could not be changed there, by anybody, including an
+    // administrator.
+    //
+    // The chain is four links deep and each one is silent when broken: the
+    // flag (no pencil), the modal's field (`canEditNickname`), the save
+    // (`PATCH` rewritten into a POST with `X-HTTP-Method-Override`), and the
+    // display (the driver).
+    name: 'admin: a nickname is changed from the user profile page',
+    async run({ page, auth }) {
+      const member = await createMember('profile');
+      const nickname = unique('Profile Nickname');
+
+      // The driver on: the nickname is the display name only with it.
+      await api('/forum/api/settings', {
+        method: 'POST',
+        token: auth.token,
+        body: { display_name_driver: 'nickname' },
+      });
+
+      // The member's profile, as the ADMINISTRATOR sees it. The route is the
+      // account's slug, which is its username.
+      await page.goto(`${baseUrl}/forum/u/${member.username}`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(2500);
+
+      const controls = page.locator('.UserCard-controls .Dropdown');
+      await controls.waitFor({ timeout: TIMEOUT });
+
+      await controls.locator('.Dropdown-toggle').click();
+
+      const edit = page.locator('.UserCard-controls .Dropdown-menu button', { hasText: 'Edit' });
+      await edit.first().waitFor({ timeout: TIMEOUT });
+      await edit.first().click();
+
+      const modal = page.locator('.EditUserModal');
+      await modal.waitFor({ timeout: TIMEOUT });
+
+      // **THE GROUP CHECKBOXES ARE THE STORE'S MEMORY.** They are built from
+      // `app.store.all('groups')`, which only holds groups some payload
+      // delivered as RESOURCES. The forum document's `groups` relationship is
+      // identifiers only, so before the boot payload carried the resources the
+      // dialog rendered its "Groups" section with NO checkbox in it — and an
+      // administrator could not grant a group from it.
+      const groupCount = await modal.locator('.EditUserModal-groups input[type=checkbox]').count();
+      if (groupCount < 2) {
+        throw new Error(`the edit dialog offers ${groupCount} group checkbox(es): the group resources are not in the store`);
+      }
+
+      // The nickname input is the extension's, and it is the modal's only
+      // text field: the credentials belong to the host and are hidden
+      // (`canEditCredentials` is false).
+      const field = modal.locator('input.FormControl').first();
+      await field.fill(nickname);
+
+      await modal.locator('button[type=submit]').click();
+
+      // The modal closes on success; a failed save leaves it open.
+      await modal.waitFor({ state: 'detached', timeout: TIMEOUT });
+
+      // The PROFILE shows the new name: the hero renders `displayName()`.
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForTimeout(2000);
+
+      const shown = (await page.locator('.UserCard-identity').first().innerText()).trim();
+
+      if (!shown.includes(nickname)) {
+        throw new Error(`the profile shows ${JSON.stringify(shown)}, not the nickname ${JSON.stringify(nickname)}`);
+      }
+
+      // Back to the shipped driver, so a later flow starts from the ordinary
+      // forum.
+      await api('/forum/api/settings', {
+        method: 'POST',
+        token: auth.token,
+        body: { display_name_driver: 'username' },
+      });
+    },
+  },
+
   {
     // The notification grid's checkboxes must be ENABLED, and a change must
     // persist.

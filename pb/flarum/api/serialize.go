@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/url"
 	"time"
 
 	"github.com/incurl/riff/pb/flarum/domain"
+	"github.com/incurl/riff/pb/flarum/session"
 )
 
 // Resource type names.
@@ -88,7 +90,7 @@ func timestamp(t time.Time) any {
 // payload: the frontend reads the user from the store, and a
 // relationship's identifier alone carries no attributes.
 func (s *Server) UserResource(user *domain.User) Resource {
-	return s.userResourceWithGroups(context.Background(), "", user, user.Groups)
+	return s.userResourceView(context.Background(), "", false, user, user.Groups)
 }
 
 // UserResourceFor renders an account as the CALLER sees it.
@@ -98,7 +100,25 @@ func (s *Server) UserResource(user *domain.User) Resource {
 // than [Server.UserResource], which passes no actor and therefore renders the
 // generic view.
 func (s *Server) UserResourceFor(actorID string, user *domain.User) Resource {
-	return s.userResourceWithGroups(context.Background(), actorID, user, user.Groups)
+	return s.userResourceView(context.Background(), actorID, false, user, user.Groups)
+}
+
+// UserResourceForCaller renders an account with the CALLER's own powers.
+//
+// It is [Server.UserResourceFor] plus the caller's ADMIN flag, which the
+// plugin attributes need: `canEditNickname` (the Nicknames extension) answers
+// "may THIS caller rename THIS account", and an administrator renaming
+// somebody else is exactly the case it exists for. The flag is a parameter
+// rather than a lookup because the caller is already resolved on every path
+// that has one — looking it up again would be a query per row of a listing.
+func (s *Server) UserResourceForCaller(caller session.Actor, user *domain.User) Resource {
+	return s.userResourceAsCaller(context.Background(), caller, user)
+}
+
+// userResourceAsCaller is [Server.UserResourceForCaller] carrying the
+// REQUEST's context, which a plugin attribute may need.
+func (s *Server) userResourceAsCaller(ctx context.Context, caller session.Actor, user *domain.User) Resource {
+	return s.userResourceView(ctx, caller.ID(), caller.IsAdmin(), user, user.Groups)
 }
 
 // avatarURL is the public URL of an account's picture, or empty.
@@ -114,7 +134,13 @@ func (s *Server) avatarURL(user *domain.User) string {
 		return ""
 	}
 
-	return s.basePath + "/avatars/" + user.ID
+	// **THE URL CARRIES THE FILE'S NAME.** `avatar.go` serves a `?v=` request
+	// as immutable and an unversioned one as `no-cache`, and PocketBase names
+	// a stored file uniquely on every save — so the name IS the digest. Without
+	// it, an upload changes the bytes under a URL that never changes, and a
+	// browser (or the CDN in front of the forum) keeps showing the previous
+	// picture.
+	return s.basePath + "/avatars/" + user.ID + "?v=" + url.QueryEscape(user.AvatarURL)
 }
 
 // applyPluginAttributes fills in the attributes the plugins contributed
@@ -151,13 +177,14 @@ func (s *Server) applyPluginAttributes(ctx context.Context, resource *Resource, 
 	return nil
 }
 
-// userResourceWithGroups renders a user as a JSON:API resource with an
-// explicit group list.
+// userResource renders a user resource, knowing whether the CALLER is an
+// administrator.
 //
-// `actorID` is the CALLER. The suspend extension's `canSuspend` attribute
-// is a question about the pair, not about the account alone, so the caller
-// has to travel with the resource.
-func (s *Server) userResourceWithGroups(ctx context.Context, actorID string, user *domain.User, groups []string) Resource {
+// `callerIsAdmin` is what the CALLER may do, not what the account IS: the
+// `canEdit*` flags below are questions about the pair, and a plugin attribute
+// that gates on `IsAdmin` (the Nicknames extension's `canEditNickname`) reads
+// it too.
+func (s *Server) userResourceView(ctx context.Context, actorID string, callerIsAdmin bool, user *domain.User, groups []string) Resource {
 	if groups == nil {
 		groups = user.Groups
 	}
@@ -176,6 +203,34 @@ func (s *Server) userResourceWithGroups(ctx context.Context, actorID string, use
 		preferences = s.repo.NotificationPreferences(user.ID)
 	}
 
+	// **THE EDIT FLAGS ARE THE CALLER'S POWERS, AND THEY MUST AGREE WITH THE
+	// ENDPOINTS.** Upstream's `UserResource` asks `$actor->can('edit', $user)`,
+	// `can('editGroups', $user)` and `can('editAvatar', $user)`; this port has
+	// none of the `user.edit*` permissions, so each flag is the question its
+	// handler actually asks:
+	//
+	//   - `updateUserHandler` lets the account ITSELF and an administrator
+	//     write the profile (that is where `preferences` and the Nicknames
+	//     extension's `nickname` are stored);
+	//   - `setUserGroups` demands an administrator, because the membership is
+	//     what makes an account a moderator;
+	//   - `uploadAvatarHandler` / `deleteAvatarHandler` admit the account
+	//     itself and an administrator, for the same reason the profile write
+	//     does.
+	//
+	// The flags were hardcoded FALSE, so `UserControls` never drew the pencil
+	// on a profile page and `UserPage` never drew the avatar editor — and the
+	// Nicknames extension's nickname field lives in the modal that pencil
+	// opens, so a nickname could not be changed from a profile at all.
+	//
+	// `canEditCredentials` stays false: the username, the email and the
+	// password belong to the HOST's auth layer (`shared-users.md`), the update
+	// handler ignores them, and the EditUserModal gates those fields on this
+	// flag — a field whose save does nothing is a control the forum cannot
+	// honour. `canDelete` stays false for the same reason: the port has no
+	// account-deletion route.
+	isSelf := actorID != "" && actorID == user.ID
+
 	attributes := map[string]any{
 		"username":                user.Username,
 		"displayName":             user.DisplayName,
@@ -190,9 +245,10 @@ func (s *Server) userResourceWithGroups(ctx context.Context, actorID string, use
 		"unreadNotificationCount": user.UnreadNotificationCount,
 		"newNotificationCount":    user.UnreadNotificationCount,
 		"preferences":             preferences,
-		"canEdit":                 false,
-		"canEditAvatar":           false,
-		"canEditGroups":           false,
+		"canEdit":                 isSelf || callerIsAdmin,
+		"canEditAvatar":           isSelf || callerIsAdmin,
+		"canEditGroups":           callerIsAdmin,
+		"canEditCredentials":      false,
 		"canDelete":               false,
 	}
 
@@ -221,15 +277,13 @@ func (s *Server) userResourceWithGroups(ctx context.Context, actorID string, use
 		Relationships: relationships,
 	}
 
-	// The suspension attributes are the only plugin-contributed ones on a
-	// user today. A failure is logged rather than fatal: a user resource is
-	// rendered inside list responses, and losing a whole feed because one
-	// attribute could not be computed is the worse outcome.
-	// The caller's admin flag is not available on this path (it renders
-	// whatever user the request named, not the actor), so a contributor
-	// that gates on IsAdmin answers for a non-administrator here. The one
-	// such field, `statisticsEntities`, lives on the forum document.
-	if err := s.applyPluginAttributes(ctx, &resource, actorID, user.ID, false); err != nil {
+	// A plugin attribute that gates on `IsAdmin` is answered for the REAL
+	// caller now: the Nicknames extension's `canEditNickname` is "may this
+	// caller rename this account", and an administrator renaming somebody
+	// else is the case it exists for. Everything else on this path (the
+	// suspension attributes) asks the permission checker, which already
+	// knows the caller.
+	if err := s.applyPluginAttributes(ctx, &resource, actorID, user.ID, callerIsAdmin); err != nil {
 		s.logger.Debug("forum: a user attribute could not be computed", slog.String("error", err.Error()))
 	}
 

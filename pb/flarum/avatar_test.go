@@ -57,8 +57,8 @@ func TestAvatar_URLIsTheModulesOwnRoute(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 
 	attributes = attributesOf(t, recorder)
-	require.Equal(t, "/forum/avatars/"+withAvatar.Id, attributes["avatarUrl"],
-		"the avatar URL should be the module's own route")
+	require.Regexp(t, "^/forum/avatars/"+withAvatar.Id+`\?v=.+`, attributes["avatarUrl"],
+		"the avatar URL should be the module's own route, versioned by the stored file")
 	require.Equal(t, true, attributes["hasUploadedAvatar"])
 }
 

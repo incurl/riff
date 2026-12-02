@@ -773,6 +773,20 @@ func (m *Module) bootPayload(e *core.RequestEvent, admin bool) (frontend.BootPay
 	}
 	payload.Resources = append(payload.Resources, document)
 
+	// **AND ITS GROUPS, AS RESOURCES.** Upstream's forum endpoint
+	// default-includes them (`ForumResource`:
+	// `defaultInclude(['groups', 'actor.groups'])`) and the frontend reads
+	// `app.store.all('groups')` — the edit dialog's group checkboxes and the
+	// group search among others. The forum document's `groups` RELATIONSHIP
+	// carries identifiers only, and an identifier puts nothing in the store,
+	// so without these the dialog listed only the groups another payload had
+	// happened to load.
+	if groups, groupErr := m.api.ForumGroups(); groupErr == nil {
+		for _, group := range groups {
+			payload.Resources = append(payload.Resources, group)
+		}
+	}
+
 	// The admin application's data. It does NOT depend on the caller, so
 	// it is set before the actor is resolved: an anonymous visit to
 	// /admin still has to boot (the app then sends the visitor to log in).
@@ -795,7 +809,7 @@ func (m *Module) bootPayload(e *core.RequestEvent, admin bool) (frontend.BootPay
 	// and a relationship's identifier alone carries no attributes. The
 	// resource goes in beside the forum document, exactly as upstream's
 	// API document carries the actor.
-	payload.Resources = append(payload.Resources, m.api.UserResourceFor(actor.User.ID, actor.User))
+	payload.Resources = append(payload.Resources, m.api.UserResourceForCaller(actor, actor.User))
 
 	return payload, nil
 }

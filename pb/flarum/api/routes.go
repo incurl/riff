@@ -205,6 +205,14 @@ func (s *Server) mountRoutes(r RouteRegistrar) {
 	// answered 404 ("That resource does not exist") and the user's
 	// settings silently never persisted.
 	r.POST(api+"/users/{id}", s.updateUserHandler)
+	// The avatar, for the same reason the profile write has a POST twin: the
+	// frontend's `AvatarEditor` sends the upload as a POST (fine) and the
+	// removal as a DELETE, which `Application.request` rewrites into a POST
+	// carrying `X-HTTP-Method-Override`. One handler dispatches on the
+	// effective method, so a POST that names no override is an upload and a
+	// POST that names DELETE clears the picture.
+	r.POST(api+"/users/{id}/avatar", s.avatarHandler)
+	r.DELETE(api+"/users/{id}/avatar", s.avatarHandler)
 	// The reset is registered for POST as well as DELETE, because the
 	// frontend does not send a DELETE: it turns every method other than
 	// GET and POST into a POST with an `X-HTTP-Method-Override` header

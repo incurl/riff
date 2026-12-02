@@ -568,9 +568,16 @@ func (s *Server) listUsersHandler(e *core.RequestEvent) error {
 		return fail(e, errInternal("The users could not be loaded.", err))
 	}
 
+	// **THE CALLER IS THE REAL ONE**, so the `canEdit*` flags and a plugin's
+	// owner-scoped attributes (`canSuspend`, `canEditNickname`) answer for
+	// THIS reader — the admin user grid and the user search both read these
+	// resources, and a flag computed for a guest hides controls from the
+	// operator.
+	actor := s.actor(e)
+
 	resources := make([]Resource, 0, len(users))
 	for _, user := range users {
-		resources = append(resources, s.userResourceWithGroups(e.Request.Context(), s.actor(e).ID(), user, user.Groups))
+		resources = append(resources, s.userResourceAsCaller(e.Request.Context(), actor, user))
 	}
 
 	// **THE GROUP RESOURCES TRAVEL WITH THE USERS.** Upstream's user
@@ -665,7 +672,7 @@ func (s *Server) showUserHandler(e *core.RequestEvent) error {
 		return fail(e, notFoundError("That user does not exist."))
 	}
 
-	primary := s.userResourceWithGroups(e.Request.Context(), s.actor(e).ID(), user, user.Groups)
+	primary := s.userResourceAsCaller(e.Request.Context(), s.actor(e), user)
 
 	// The user's own relations travel with it: upstream's user resource
 	// declares `groups`, and the frontend renders a group badge from the
@@ -750,7 +757,36 @@ func (s *Server) showForumHandler(e *core.RequestEvent) error {
 		return fail(e, errInternal("The forum could not be loaded.", err))
 	}
 
-	return s.writeDocument(e, Document{Data: document})
+	// **THE GROUPS TRAVEL AS RESOURCES**, not as the relationship's
+	// identifiers alone: upstream's forum endpoint default-includes them
+	// (`ForumResource`: `Endpoint\Show::make()->defaultInclude(['groups',
+	// 'actor.groups'])`), and the frontend reads `app.store.all('groups')` —
+	// the edit dialog's group checkboxes and the group search both do. A
+	// relationship's identifier puts NOTHING in the store, so the dialog
+	// would list only the groups some other payload happened to carry.
+	groups, err := s.ForumGroups()
+	if err != nil {
+		return fail(e, errInternal("The forum could not be loaded.", err))
+	}
+
+	return s.writeDocument(e, Document{Data: document, Included: groups})
+}
+
+// ForumGroups renders every group as a resource.
+//
+// The groups are PUBLIC ("Every group you can see" is upstream's description,
+// and this port's group list is open), so the caller is not consulted.
+func (s *Server) ForumGroups() ([]Resource, error) {
+	groups, err := s.repo.ListGroups()
+	if err != nil {
+		return nil, err
+	}
+
+	resources := make([]Resource, 0, len(groups))
+	for _, group := range groups {
+		resources = append(resources, groupResource(group))
+	}
+	return resources, nil
 }
 
 // ForumDocument builds the forum resource.
@@ -782,7 +818,7 @@ func (s *Server) ForumDocument(e *core.RequestEvent) (Resource, error) {
 
 	actorResource := any(nil)
 	if actor.User != nil {
-		actorResource = s.userResourceWithGroups(e.Request.Context(), actor.User.ID, actor.User, actor.User.Groups)
+		actorResource = s.userResourceAsCaller(e.Request.Context(), actor, actor.User)
 	}
 
 	// The theme settings. Upstream carries them on the FORUM DOCUMENT
