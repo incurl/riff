@@ -5,6 +5,42 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A GROUP BADGE IS AN ICON OVER A COLOUR, AND BOTH COME FROM THE SEED (2026-12-02)
+
+The "Admin" chip beside a username was an EMPTY badge. Two independent
+faults, and neither was visible to the Go suite — the payload was valid, the
+response 200, the console clean.
+
+**1. THE SEED HAD NO COLOUR OR ICON.** The frontend's `Badge` is upstream's,
+verbatim: it renders `icon ? <Icon/> : &nbsp;` over `--badge-bg`, and
+`GroupBadge` fills those from `group.icon()` and `group.color()`. A group with
+neither renders a transparent 16px chip whose only content is a non-breaking
+space. `seedGroups` set the names and the position and nothing else, so EVERY
+group badge was invisible. Upstream seeds `#B72A2A`/`fas fa-wrench` for Admin
+and `#80349E`/`fas fa-bolt` for Mods, and leaves Guest and Member blank
+(`2018_07_21_000000_seed_default_groups.php`) — those two are why a Flarum
+post never shows a "Member" chip.
+
+**AN EXISTING ROW IS BACKFILLED, NOT SKIPPED.** The seed skipped a group that
+already existed, so every forum installed before the fix would have kept an
+invisible badge forever. `backfillGroupBadge` writes the values only where
+they are EMPTY, so an operator's own colour is never overwritten.
+
+**2. THE USER LIST SENT NO `included` RESOURCES.** `User.badges()` is
+`this.groups().map(g => <GroupBadge group={g} />)` and `groups()` resolves each
+identifier through the STORE — filled from `included`. `listUsersHandler`
+answered with `writeDocument` where the single-user handler beside it used
+`includedResources` and documented exactly why. The admin user grid and the
+user search dropdown both read that list.
+
+Pinned at both layers: `TestForum_TheBuiltInGroupsCarryTheirBadge` (the seed),
+`TestForum_TheUserListCarriesItsGroupResources` (the include),
+`TestForum_AnExistingGroupIsBackfilled` (the backfill, and that a chosen colour
+survives), and the browser flow `admin: a group badge is painted beside the
+username` — which fails on the empty seed with "painted rgb(102, 125, 153),
+not the group's colour", because the core's `--badge-bg` fallback is what an
+icon-less, colour-less badge settles on.
+
 ## A DRIVER THE SERVER REGISTERS IS NOT A DRIVER THE OPERATOR CAN CHOOSE (2026-12-02)
 
 `adminPayload` published `displayNameDrivers: ["username"]`, written out by

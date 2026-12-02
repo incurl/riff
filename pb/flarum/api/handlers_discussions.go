@@ -573,7 +573,19 @@ func (s *Server) listUsersHandler(e *core.RequestEvent) error {
 		resources = append(resources, s.userResourceWithGroups(e.Request.Context(), s.actor(e).ID(), user, user.Groups))
 	}
 
-	return s.writeDocument(e, Document{Data: resources})
+	// **THE GROUP RESOURCES TRAVEL WITH THE USERS.** Upstream's user
+	// resource declares `groups` as a default include, and the frontend
+	// renders a group badge out of the STORE — `User.badges()` is
+	// `this.groups().map(g => <GroupBadge group={g} />)`, and `groups()`
+	// is `store.getById('groups', id)`. A response carrying only the
+	// relationship's IDENTIFIERS therefore rendered an EMPTY badge beside
+	// every name: the admin user grid's "Groups" column showed a chip with
+	// no text, and the user search dropdown the same, with a clean console
+	// and a 200 on the wire.
+	//
+	// The single-user handler beside this one already did it, and says
+	// why; this is the list half that was missed.
+	return s.writeDocumentWithIncluded(e, resources, nil, nil)
 }
 
 // settingTextOr reads a setting as text, with a fallback.

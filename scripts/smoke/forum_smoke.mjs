@@ -262,15 +262,20 @@ async function authenticate(instance) {
  * exactly that). Using a member also exercises the permission path a real
  * reader takes rather than an administrator's bypass.
  */
-async function createMember() {
-  const email = `smoke-member-${RUN_ID}@example.com`;
+async function createMember(suffix = '') {
+  // The suffix is for a flow that needs an account of its OWN: the host's
+  // `users.username` is unique, so every member a run creates has to be
+  // told apart from the others.
+  const tag = suffix ? `${suffix}_${RUN_ID}` : `${RUN_ID}`;
+  const email = `smoke-member-${tag}@example.com`;
   const password = `smoke-${RUN_ID}-passw0rd`;
+  const username = `smoke_${tag}`;
 
   const created = await api('/api/collections/users/records', {
     method: 'POST',
     // The host's `users.username` is 3-30 chars of `[a-z0-9_]`, so the run id's
     // base36 characters are joined with an underscore, never a hyphen.
-    body: { email, password, passwordConfirm: password, username: `smoke_${RUN_ID}` },
+    body: { email, password, passwordConfirm: password, username },
   });
 
   const session = await api('/api/collections/users/auth-with-password', {
@@ -280,7 +285,7 @@ async function createMember() {
 
   // The id is the account's: a flow that writes to the account's own
   // resource needs it, and the token alone does not carry it.
-  return { email, token: session.token, id: created.id };
+  return { email, token: session.token, id: created.id, username };
 }
 
 /** Create a tag through the forum API, and return its resource. */
@@ -825,6 +830,74 @@ const flows = [
 
       if (!text.includes(displayName)) {
         throw new Error(`the inbox row does not name the author by display name: ${JSON.stringify(text)}`);
+      }
+    },
+  },
+  {
+    // A group's badge is PAINTED, not just present.
+    //
+    // **THE BADGE HAS NO TEXT.** `GroupBadge` renders the group's icon over
+    // the group's colour and puts the name in a tooltip (upstream's `Badge`
+    // renders `icon ? <Icon/> : &nbsp;`), so a group with neither colour nor
+    // icon renders an EMPTY chip beside the username. That is exactly what
+    // happened: the seeded groups carried a name and nothing else, the
+    // payload was valid, the response was a 200 and the console was clean —
+    // nothing in the Go suite could see it.
+    name: 'admin: a group badge is painted beside the username',
+    async run({ page, auth }) {
+      const member = await createMember('badge');
+
+      // The administrator group, which upstream seeds with a colour and a
+      // glyph (`#B72A2A` / `fas fa-wrench`).
+      await api(`/forum/api/users/${member.id}`, {
+        method: 'PATCH',
+        token: auth.token,
+        body: {
+          data: {
+            type: 'users',
+            id: member.id,
+            relationships: { groups: { data: [{ type: 'groups', id: 'forumgroupadmin' }] } },
+          },
+        },
+      });
+
+      await page.goto(`${baseUrl}/forum/admin#/users`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(2500);
+
+      // **THE GRID IS A FLAT LIST OF CELLS**, not rows: every cell carries
+      // `UserListPage-grid-rowItem`, so a cell cannot be correlated with its
+      // neighbours by DOM nesting. Exactly one account on this fresh instance
+      // holds the administrator group, so the page carries exactly one badge
+      // — and that is what is asserted.
+      const badge = page.locator('.Badge');
+
+      const badges = await badge.count();
+      if (badges !== 1) {
+        throw new Error(`the user grid should carry one group badge, found ${badges}`);
+      }
+
+      await badge.first().waitFor({ timeout: TIMEOUT });
+
+      const painted = await badge.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const glyph = element.querySelector('i');
+        return {
+          background: style.backgroundColor,
+          glyph: glyph ? glyph.className : null,
+          label: element.getAttribute('aria-label'),
+        };
+      });
+
+      // `#B72A2A` is the administrator group's colour; the EMPTY state is a
+      // transparent chip, which is what this asserted against before the fix.
+      if (painted.background !== 'rgb(183, 42, 42)') {
+        throw new Error(`the group badge is painted ${painted.background}, not the group's colour`);
+      }
+      if (!painted.glyph || !painted.glyph.includes('fa-wrench')) {
+        throw new Error(`the group badge has no glyph: ${JSON.stringify(painted.glyph)}`);
+      }
+      if (painted.label !== 'Admin') {
+        throw new Error(`the group badge's accessible name is ${JSON.stringify(painted.label)}`);
       }
     },
   },

@@ -24,7 +24,7 @@ func Seed(app core.App, registry *repository.Registry) error {
 	return seedPermissions(app, registry)
 }
 
-// builtInGroups are the groups the forum ships with.
+// builtInGroup is one of the groups the forum ships with.
 //
 // The guest and member groups are REAL rows, not implicit names: the
 // permissions collection references them through a relation, so a row
@@ -32,16 +32,31 @@ func Seed(app core.App, registry *repository.Registry) error {
 //
 // Their well-known ids are the ids the permission service resolves an
 // actor's group set against, so the two stay in step.
-var builtInGroups = []struct {
-	// ID is the group's well-known id.
-	ID string
+type builtInGroup struct {
+	// Group is the group's well-known id.
+	Group string
 	// Position orders the group in the admin UI.
 	Position int
-}{
-	{domain.GroupGuestID, -2},
-	{domain.GroupMemberID, -1},
-	{domain.GroupModeratorID, -1},
-	{domain.GroupAdminID, 0},
+	// Color and Icon are what the group's BADGE is painted with.
+	//
+	// **A BADGE WITHOUT THEM IS INVISIBLE.** The frontend's `Badge` (and
+	// `GroupBadge`) renders the group's ICON over the group's COLOUR, with
+	// the name in a tooltip — so a group with neither rendered as an empty
+	// chip beside the username. Upstream seeds exactly these two for Admin
+	// and Mods, and leaves Guest and Member without (`2018_07_21_000000_
+	// seed_default_groups.php`), which is why its posts show a moderator
+	// badge and never a "Member" one.
+	Color string
+	// Icon is a Font Awesome class.
+	Icon string
+}
+
+// builtInGroups are the groups every forum starts with.
+var builtInGroups = []builtInGroup{
+	{Group: domain.GroupGuestID, Position: -2},
+	{Group: domain.GroupMemberID, Position: -1},
+	{Group: domain.GroupModeratorID, Position: -1, Color: "#80349E", Icon: "fas fa-bolt"},
+	{Group: domain.GroupAdminID, Position: 0, Color: "#B72A2A", Icon: "fas fa-wrench"},
 }
 
 // seedGroups creates the built-in groups.
@@ -52,23 +67,66 @@ func seedGroups(app core.App, registry *repository.Registry) error {
 	}
 
 	for _, group := range builtInGroups {
-		names := domain.GroupNames[group.ID]
+		names := domain.GroupNames[group.Group]
 
 		existing, err := app.FindFirstRecordByFilter(collection, "name_singular = {:name}",
 			map[string]any{"name": names[0]})
 		if err == nil && existing != nil {
+			// **AN EXISTING ROW IS BACKFILLED, NOT SKIPPED.** The colour and
+			// the icon were added to this seed after instances existed, and a
+			// seeded row keeps its empty strings forever otherwise — a
+			// permanently invisible badge on every forum that installed
+			// before the fix. The values are only written where they are
+			// EMPTY, so an operator's own choice is never overwritten.
+			if err := backfillGroupBadge(app, existing, group); err != nil {
+				return err
+			}
+
 			continue
 		}
 
 		record := core.NewRecord(collection)
-		record.Set("id", group.ID)
+		record.Set("id", group.Group)
 		record.Set("name_singular", names[0])
 		record.Set("name_plural", names[1])
 		record.Set("position", group.Position)
+		record.Set("color", group.Color)
+		record.Set("icon", group.Icon)
 		if err := app.Save(record); err != nil {
-			return errors.Wrapf(err, "forum: could not create the %q group (%v)", group.ID, err)
+			return errors.Wrapf(err, "forum: could not create the %q group (%v)", group.Group, err)
 		}
 	}
+	return nil
+}
+
+// backfillGroupBadge gives a seeded group the colour and icon its badge
+// needs, when it has neither.
+//
+// It is idempotent and additive: an existing value is left alone, so an
+// operator who chose a colour keeps it, and a second boot writes nothing.
+func backfillGroupBadge(app core.App, record *core.Record, group builtInGroup) error {
+	if group.Color == "" && group.Icon == "" {
+		return nil
+	}
+
+	changed := false
+	if record.GetString("color") == "" && group.Color != "" {
+		record.Set("color", group.Color)
+		changed = true
+	}
+	if record.GetString("icon") == "" && group.Icon != "" {
+		record.Set("icon", group.Icon)
+		changed = true
+	}
+
+	if !changed {
+		return nil
+	}
+
+	if err := app.Save(record); err != nil {
+		return errors.Wrapf(err, "forum: could not backfill the %q group badge", group.Group)
+	}
+
 	return nil
 }
 
