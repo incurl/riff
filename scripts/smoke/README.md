@@ -1,6 +1,6 @@
 # The forum smoke
 
-A headless-browser run through the four flows that have actually broken. It
+A headless-browser run through the flows that have actually broken. It
 exists because of a specific property of this port: **the Flarum frontend is the
 specification, and it reports nothing when the backend does not meet it.**
 
@@ -16,7 +16,7 @@ None of that is visible to `go test` (375 tests) or to the frontend's Jest suite
 (117), and every defect above was found by hand in a browser after both were
 green. This script is that hand, automated.
 
-## The four flows
+## The flows
 
 | Flow | What it pins |
 | --- | --- |
@@ -24,6 +24,7 @@ green. This script is that hand, automated.
 | Admin: drag one primary tag above another | the lazily chunked `sortable` library, the nested `{order:[{id, children}]}` payload, the 204, and the store mirror that stops the tag snapping back |
 | Admin: the tag modal's "Parent tag" select, then a child created under a primary | that the select is PRESENT (present-but-hidden is indistinguishable from absent) and that the child lands in the tree |
 | Wiki: rename the site | that `PUT /wiki/api/branding` answers the configuration rather than a bodyless 200, and that the served shell carries the new name |
+| Admin: make the tags page the forum's front page | that the Basics page OFFERS the taxonomy as a home page, that the choice reaches the `default_route` setting, and that the forum's root then serves the tags page — a path that names no route is a dead option: the page offers it, the administrator picks it, and the forum serves the index page with no error anywhere |
 
 ## Running it
 

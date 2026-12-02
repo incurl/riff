@@ -52,6 +52,7 @@ import TagGambit from './query/TagGambit';
 import addTagControl from './addTagControl';
 import TagHero from './components/TagHero';
 import TagsIndexPage from './components/TagsIndexPage';
+import TagListState from './states/TagListState';
 
 export const extend = [
   // The store needs to know the `tags` type, or it refuses the payload:
@@ -84,6 +85,19 @@ export const extend = [
 
   {
     extend() {
+      // **THE TAG LIST IS THE APPLICATION'S**, upstream's
+      // `app.tagList = new TagListState()`. It is one instance for the
+      // whole application, so the tags page, the labels on a discussion,
+      // the sidebar and the filter all read ONE list and pay for ONE
+      // request.
+      //
+      // It is set HERE rather than in an `app.initializers.add(...)`,
+      // because the extender runs during `app.bootExtensions(...)` — which
+      // is before the initializers — and the state has to exist before
+      // anything asks for it. The admin bundle sets its own, because the
+      // admin application is a different application with its own `window.app`.
+      app.tagList = new TagListState();
+
       addTagLabels();
       addTagFilter();
       addTagComposer();

@@ -627,8 +627,6 @@ filtering, and still open for authoring.
 
 **Not built**, and why each is a real absence rather than an oversight:
 
-- `app.tagList` (`TagListState`) — a shared, sorted, indexed tag list. The port
-  reads the store directly, which is equivalent for the sizes involved.
 - `extendRealtime` — there is no realtime extension to hook. Upstream's
   `flarum/realtime` is a separate websocket daemon plus a queue; this port runs
   one binary. What it has instead is **live refresh**: while a page is visible it
@@ -637,12 +635,36 @@ filtering, and still open for authoring.
   `DiscussionPage`). It is not a transport — nothing is pushed, and the
   notification badge deliberately stays stale until the list is opened, because
   `newNotificationCount` is a client-side counter that a poll would resurrect.
-- `addTagsHomePageOption` / `addTagSlugDriverLabels` — no "Tags" home-page option
-  and no slug driver labels.
+- `addTagSlugDriverLabels` — no slug driver labels.
 
 **Now built** (they were listed here as gaps, and are recorded so the list stays
 honest about what a reader can expect to find in the code):
 
+- `app.tagList` (`js/states/TagListState.js`) — upstream's
+  `js/src/common/states/TagListState.ts`. The state hangs on the application
+  (`app.tagList = new TagListState()`) in BOTH the forum and the admin
+  bundle, because they are two applications with two `window.app`s — a state
+  shared across the two would carry one application's loaded-includes into
+  the other's. The shared `loadTags()` helper AND the admin tag page both
+  read it, so the tag list is ONE request for the whole page load: the
+  helper used to issue its own request, and the admin page had a THIRD copy
+  of it. **THE STATE MEMOIZES THE INCLUDES IT HAS LOADED**: a second
+  `load(['parent'])` after the first does NOT go to the server, and a
+  `load(['parent', 'children'])` asks only for `children` — a request for
+  `parent` again would fetch it again.
+- `addTagsHomePageOption` (`js/admin/addTagsHomePageOption.js`) — the
+  administrator picks the forum's front page on the Basics page, and the
+  taxonomy is one of the choices. The option is a PATH, and the path has to
+  be the ROUTE's path exactly (`/tags`) — the Basics page stores it in
+  `default_route`, the forum document publishes it as `defaultRoute`, and
+  the application matches it against the routes to decide which one becomes
+  the forum's front page. A path that names no route is a DEAD OPTION: the
+  Basics page offers it, the administrator picks it, and the forum falls
+  back to the index page with no error anywhere. The label is a plain string
+  rather than upstream's `flarum-tags.admin.basics.tags_label`, because the
+  core's English catalogue carries no extension namespace — a `trans()` call
+  would render the raw key in English, which is the defect the catalogue
+  rule exists to prevent.
 - Upstream's `getSelectableTags` rule in the picker (`js/utils/selectableTags.js`):
   a new discussion offers only the tags whose `canStartDiscussion()` is true, and
   an existing one offers `canAddToDiscussion()` plus the tags it already carries

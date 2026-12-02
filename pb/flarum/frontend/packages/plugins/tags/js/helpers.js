@@ -157,39 +157,25 @@ export function tagsLabel(tags, { link = false, className } = {}) {
   );
 }
 
-// The in-flight (or settled) tag-list request.
-//
-// It is a single shared promise so a list of 20 discussions issues one request,
-// not 20 — and so `/tags`, the labels and the sidebar all read the same payload.
-let tagsRequest = null;
-
 /**
  * Load the tag list into the store.
  *
- * A failure is not fatal: the discussions still render, just without tags. The
- * promise is cleared on failure so a later redraw retries.
+ * It is upstream's `app.tagList.load()`, and the state is the ONE place
+ * the list lives: the tags page, the labels on a discussion, the sidebar
+ * and the filter all read it, so a list of 20 discussions issues ONE
+ * request and not twenty.
  *
- * It lives here rather than in `forum.js` because the labels, the tag page and
- * the filter all need it, and a second copy would be a second request.
+ * A failure is not fatal: the discussions still render, just without tags.
+ * The state's own promise is cleared on failure, so a later redraw
+ * retries.
  *
- * @returns {Promise<object>}
+ * It lives here rather than in `forum.js` because the labels, the tag page
+ * and the filter all need it, and a second copy would be a second request.
+ *
+ * @returns {Promise<object[]>}
  */
-export function loadTags() {
-  if (!tagsRequest) {
-    tagsRequest = app
-      .request({ url: app.forum.attribute('apiUrl') + '/tags' })
-      .then((payload) => {
-        app.store.pushPayload(payload);
-
-        return payload;
-      })
-      .catch((error) => {
-        tagsRequest = null;
-        throw error;
-      });
-  }
-
-  return tagsRequest;
+export function loadTags(includes = []) {
+  return app.tagList.load(includes);
 }
 
 /** The cached tag for the current route. */

@@ -5,6 +5,54 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE TAG LIST IS THE APPLICATION'S, AND THE HOME-PAGE OPTION IS A PATH THAT MUST NAME A ROUTE (2026-12-02)
+
+Two upstream `flarum/tags` surfaces are now ported: `app.tagList` (the
+shared tag list) and `addTagsHomePageOption` (the "Tags" choice on the
+admin's Basics page).
+
+**THE TAG LIST IS ONE REQUEST, NOT ONE PER READER.** Upstream hangs the
+state on the application — `app.tagList = new TagListState()` — and every
+reader of the tag list goes through it: the tags page, the labels on a
+discussion, the sidebar's tag list and the tag filter. This port's
+`loadTags()` helper issued its OWN request, and the admin's tag page had
+a THIRD copy of it, so the same rows were fetched more than once per page
+load.
+
+**THE STATE HUNG ON THE APPLICATION IN BOTH BUNDLES, NOT ONE.** The forum
+bundle and the admin bundle are TWO applications with two `window.app`s,
+so each sets its own state. A state shared across them would carry one
+application's loaded-includes into the other's — and the includes are
+memoised, because that is what makes the second `load()` free.
+
+**THE STATE MEMOIZES THE INCLUDES IT HAS LOADED.** A second
+`load(['parent'])` after the first does not go to the server at all, and a
+`load(['parent', 'children'])` asks only for `children`. A state that
+re-fetched on every call would be a request per discussion on a listing,
+which is the cost the state exists to remove.
+
+**THE HOME-PAGE OPTION IS A PATH, AND THE PATH MUST NAME A ROUTE.** The
+Basics page stores the chosen path in `default_route`; the forum document
+publishes it as `defaultRoute`; the application matches it against the
+ROUTES to decide which one becomes the forum's front page. A path that
+names no route is a DEAD OPTION — the Basics page offers it, the
+administrator picks it, and the forum falls back to the index page with no
+error anywhere. The option's path (`/tags`) and the route's path live in
+two different bundles, so the two can drift, and the test reads BOTH from
+the bundles rather than from a copy of the table.
+
+**THE LABEL IS A PLAIN STRING.** Upstream asks for
+`flarum-tags.admin.basics.tags_label`, and the language packs carry that
+key — but the CORE's English catalogue carries no extension namespace,
+because this port vendors no upstream extension locale files. A `trans()`
+call would therefore render the raw key in English, which is the defect
+the catalogue rule exists to prevent. Every other admin extension here
+uses plain strings for the same reason.
+
+**UPSTREAM'S `addTagsHomePageOption` REFERENCES `app` WITHOUT IMPORTING
+IT.** It works upstream only because the admin bundle runs with `app` as a
+global. Here `app` is a module-scoped import.
+
 ## THE SUBSCRIPTIONS EXTENSION WRITES THROUGH THE DISCUSSION'S OWN PATCH, NOT A ROUTE (2026-12-02)
 
 The `flarum/subscriptions` extension is ported: a reader FOLLOWS a

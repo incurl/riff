@@ -136,9 +136,18 @@ export default class TagsPage extends ExtensionPage {
 
   /**
    * Load the tag list into the store.
+   *
+   * It is `app.tagList.load()` — upstream's shared state — so the admin
+   * page and the forum read ONE list. The page used to issue its own
+   * request, and a second copy of the same read is a second request for
+   * the same rows.
+   *
+   * The `parent` include is what the tree draws: a tag's own `parent`
+   * relationship is the only thing that points back, so the tree filters
+   * the STORE on it.
    */
   loadTags() {
-    return app.request({ url: app.forum.attribute('apiUrl') + '/tags' }).then((payload) => app.store.pushPayload(payload));
+    return app.tagList.load(['parent']);
   }
 
   /**

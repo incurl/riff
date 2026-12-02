@@ -14,7 +14,7 @@
 //   - a lazy core chunk is never fetched, so `this.sortable` is undefined and
 //     the drag handler returns early — with a clean console and no failed request.
 //
-// So this drives a real browser against a real instance, through the four flows
+// So this drives a real browser against a real instance, through the flows
 // that have actually broken. It is not a tour of the app.
 //
 // USAGE
@@ -126,6 +126,27 @@ async function api(pathname, { method = 'GET', token, body } = {}) {
   }
 
   return json;
+}
+
+/**
+ * A text fetch helper.
+ *
+ * It is for the SHELL, whose boot payload is embedded in the markup: the
+ * admin application reads `app.data.settings` from there, and there is no
+ * `GET /api/settings` to ask instead.
+ */
+async function fetchText(pathname, { token } = {}) {
+  const response = await fetch(pathname.startsWith('http') ? pathname : `${baseUrl}${pathname}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+
+  const text = await response.text();
+
+  if (!response.ok) {
+    throw new Error(`GET ${pathname} answered ${response.status}: ${text.slice(0, 400)}`);
+  }
+
+  return text;
 }
 
 /**
@@ -284,6 +305,51 @@ async function listTags(auth) {
   }));
 }
 
+/**
+ * Read the forum's settings.
+ *
+ * There is NO `GET /api/settings` — upstream has none, and the settings
+ * reach the admin application through the BOOT PAYLOAD the admin shell
+ * embeds. So they are read from there, which is the same place the admin
+ * app reads them.
+ */
+async function adminSettings(auth) {
+  const html = await fetchText(`${baseUrl}/forum/admin`, { token: auth.token });
+
+  const match = html.match(/<script id="flarum-json-payload" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!match) throw new Error('the admin shell carries no boot payload');
+
+  const payload = JSON.parse(match[1]);
+
+  // The admin data is EMBEDDED in the payload — the admin application
+  // reads `app.data.settings`, at the TOP level, not under `admin`.
+  return payload.settings ?? {};
+}
+
+/**
+ * Wait for a condition to hold.
+ *
+ * A save is a request the browser fires and the server answers, so the
+ * check has to be a POLL: the page may not have redrawn yet, and the
+ * setting is what the NEXT page load reads.
+ */
+async function waitFor(condition, message, timeout = TIMEOUT) {
+  const deadline = Date.now() + timeout;
+  let last;
+
+  while (Date.now() < deadline) {
+    try {
+      if (await condition()) return;
+    } catch (error) {
+      last = error;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  throw new Error(`${message}${last ? ` (${last.message})` : ''}`);
+}
+
 /** Find a tag by name, failing with the list when it is absent. */
 function tagNamed(tags, name) {
   const tag = tags.find((candidate) => candidate.name === name);
@@ -294,7 +360,8 @@ function tagNamed(tags, name) {
 }
 
 /**
- * The flows: composer, drag, parent select, branding.
+ * The flows: composer, drag, parent select, home page, branding, notifications,
+ * leaderboard, polls.
  *
  * Each receives the page (signed in by cookie) and the auth token, and throws
  * with a message that says what a reader would have seen.
@@ -468,6 +535,54 @@ const flows = [
       if (!child.isChild || child.parent !== primary.id) {
         throw new Error(`the child is not under its primary: isChild=${child.isChild} parent=${child.parent}`);
       }
+    },
+  },
+  {
+    // The "Tags" home-page option must OFFER the taxonomy and, once picked,
+    // make the tags page the forum's front page.
+    //
+    // The option is a PATH: the Basics page stores it in `default_route`,
+    // the forum document publishes it as `defaultRoute`, and the application
+    // matches it against the routes to decide which one becomes the front
+    // page. A path that names no route is a DEAD OPTION — the page offers it,
+    // the administrator picks it, and the forum serves the index page with
+    // no error anywhere. So the flow checks BOTH halves: the option is
+    // offered, and the forum's root then serves the tags page.
+    name: 'admin: the tags page can be the forum\'s front page',
+    async run({ page, auth }) {
+      await page.goto(`${baseUrl}/forum/admin#/basics`, { waitUntil: 'networkidle' });
+
+      // The option is offered on the Basics page, as a radio whose VALUE is
+      // the route's path — the value is what the setting stores, so it is
+      // the thing to check.
+      const option = page.locator('.BasicsPage-homePage input[type="radio"][value="/tags"]');
+      await option.waitFor({ timeout: TIMEOUT });
+
+      // Pick it and save.
+      await option.check();
+      await page.locator('button[type="submit"]', { hasText: 'Save Changes' }).first().click();
+
+      // The setting reached the server.
+      await waitFor(async () => {
+        const settings = await adminSettings(auth);
+        return settings['default_route'] === '/tags';
+      }, 'the default_route setting did not become /tags');
+
+      // AND the forum's root now serves the tags page — which is the half a
+      // dead path fails at: the option was accepted and the forum still
+      // serves the index.
+      await page.goto(`${baseUrl}/forum/`, { waitUntil: 'networkidle' });
+      await page.locator('.TagsPage-title').first().waitFor({ timeout: TIMEOUT });
+
+      // Put it back, so the next flow starts from the ordinary index.
+      await page.goto(`${baseUrl}/forum/admin#/basics`, { waitUntil: 'networkidle' });
+      await page.locator('.BasicsPage-homePage input[type="radio"][value="/all"]').check();
+      await page.locator('button[type="submit"]', { hasText: 'Save Changes' }).first().click();
+
+      await waitFor(async () => {
+        const settings = await adminSettings(auth);
+        return settings['default_route'] === '/all';
+      }, 'the default_route setting did not go back to /all');
     },
   },
   {
