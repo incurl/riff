@@ -829,6 +829,66 @@ const flows = [
     },
   },
   {
+    // The operator can CHOOSE the driver.
+    //
+    // The Basics page renders its display-name select only when the server
+    // announces MORE THAN ONE driver, and it takes each option's label from
+    // its own table. Both halves broke here: the payload named the core's
+    // driver alone, so there was no select at all and the extension could
+    // never take effect; and an unlabelled option reads lower-case
+    // "nickname".
+    name: 'admin: the Basics page offers the nickname display-name driver',
+    async run({ page, auth }) {
+      // From a known state, so the flow does not depend on another's.
+      await api('/forum/api/settings', {
+        method: 'POST',
+        token: auth.token,
+        body: { display_name_driver: 'username' },
+      });
+
+      await page.goto(`${baseUrl}/forum/admin#/basics`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(2500);
+
+      const select = page.locator('select').filter({ has: page.locator('option[value="nickname"]') });
+
+      if ((await select.count()) === 0) {
+        throw new Error('the Basics page offers no nickname driver: the payload announces one driver only, so no select is rendered');
+      }
+
+      const labels = await select.locator('option').evaluateAll((options) => options.map((option) => `${option.value}=${option.textContent.trim()}`));
+
+      if (!labels.includes('nickname=Nickname')) {
+        throw new Error(`the nickname driver is not labelled: ${labels.join(', ')}`);
+      }
+
+      await select.selectOption('nickname');
+      await page.locator('button').filter({ hasText: /save changes/i }).first().click();
+      await page.waitForTimeout(2500);
+
+      // It STUCK: a reload asks the server again.
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForTimeout(2500);
+
+      const after = page.locator('select').filter({ has: page.locator('option[value="nickname"]') });
+
+      if ((await after.inputValue()) !== 'nickname') {
+        throw new Error(`the chosen driver did not persist: ${await after.inputValue()}`);
+      }
+
+      // And the forum agrees.
+      const driver = await page.evaluate(() => window.app.data.displayNameDrivers);
+
+      if (!driver.includes('nickname')) throw new Error(`the admin payload lost the driver: ${JSON.stringify(driver)}`);
+
+      // Back to the shipped state, so the next flow starts from it.
+      await api('/forum/api/settings', {
+        method: 'POST',
+        token: auth.token,
+        body: { display_name_driver: 'username' },
+      });
+    },
+  },
+  {
     // The nickname is the name the forum shows.
     //
     // The extension is a DISPLAY-NAME DRIVER: the nickname is a column,

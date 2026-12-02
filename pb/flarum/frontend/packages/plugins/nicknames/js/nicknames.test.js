@@ -95,6 +95,17 @@ describe('the nicknames front end', () => {
     expect(source).not.toMatch(/trans\(\s*'flarum-nicknames\.admin/);
   });
 
+  it('labels the driver on the Basics page', () => {
+    const source = readSource('admin.js');
+
+    // The Basics page lists a driver for every identifier the server
+    // publishes and labels each from its own `driverLocale()` table,
+    // falling back to the raw identifier — so without this the operator's
+    // new option reads lower-case `nickname`.
+    expect(source).toMatch(/extendMethod\(BasicsPage, 'driverLocale'/);
+    expect(source).toMatch(/display_name\.nickname = 'Nickname'/);
+  });
+
   it('the admin page registers the permission', () => {
     const source = readSource('admin.js');
 

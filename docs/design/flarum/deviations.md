@@ -1303,6 +1303,13 @@ profile table already carries a display-name override, and the nickname IS
 that column under the nickname driver — so no column is added, and the two
 features share one field rather than shadowing each other.
 
+**THE DRIVER IS ON THE BASICS PAGE, BECAUSE THE SERVER ANNOUNCES IT.** The
+admin payload builds `displayNameDrivers` from the registry, and the page
+renders its select only when that list holds more than one driver. The
+option's label comes from the extension's own admin bundle, which extends
+`BasicsPage.driverLocale` — the vendored table falls back to the identifier,
+so an unlabelled option reads lower-case `nickname`.
+
 **THE WRITE IS REFUSED WHILE THE DRIVER IS OFF.** A nickname stored
 invisibly would appear as a display name the moment the operator switched
 the driver on, which is a change nobody asked for. Upstream's admin page

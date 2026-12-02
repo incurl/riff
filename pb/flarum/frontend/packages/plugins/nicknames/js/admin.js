@@ -21,6 +21,8 @@ import Extend from 'flarum/common/extenders';
 import app from 'flarum/admin/app';
 import Alert from 'flarum/common/components/Alert';
 import Link from 'flarum/common/components/Link';
+import BasicsPage from 'flarum/admin/components/BasicsPage';
+import { extend as extendMethod } from 'flarum/common/extend';
 
 export const extend = [
   new Extend.Admin()
@@ -79,4 +81,25 @@ export const extend = [
       }),
       'start'
     ),
+
+  // The driver's LABEL on the Basics page.
+  //
+  // The Basics page lists a driver for every identifier the server
+  // publishes (`app.data.displayNameDrivers`) and labels each from its own
+  // `driverLocale()` table, falling back to the raw identifier. So without
+  // this the operator's new option reads lower-case `nickname` — and the
+  // select only appears at all because the server now PUBLISHES more than
+  // one driver (upstream renders it only when there is a choice to make).
+  //
+  // It is the same seam the tags extension uses to add its home-page
+  // option: `extend` rewrites the method on the CLASS, which is how a
+  // STATIC method is extended, and `driverLocale()` builds a fresh object
+  // per call so mutating it is enough.
+  {
+    extend() {
+      extendMethod(BasicsPage, 'driverLocale', (locale) => {
+        locale.display_name.nickname = 'Nickname';
+      });
+    },
+  },
 ];

@@ -5,6 +5,33 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A DRIVER THE SERVER REGISTERS IS NOT A DRIVER THE OPERATOR CAN CHOOSE (2026-12-02)
+
+`adminPayload` published `displayNameDrivers: ["username"]`, written out by
+hand. `BasicsPage.register` renders the display-name select **only when the
+payload announces more than one driver** (`if (Object.keys(displayNameOptions).length > 1)`),
+so the Basics page had no select at all: the nicknames extension was
+installed, its driver worked, its settings page explained the rules, and the
+operator had no way to switch it on.
+
+The list is now built from the REGISTRY (`Module.displayNameDriverIDs`) — the
+core's `username` first, then every `ID` a plugin's `DisplayNameDriver`
+declares, de-duplicated.
+
+**THE LABEL IS THE EXTENSION'S OWN.** `BasicsPage.driverLocale()` is a table
+of labels keyed by identifier with a fallback to the identifier itself
+(`driverLocale.display_name[identifier] || identifier`), so a driver this port
+publishes and does not name renders as lower-case `nickname` in the select.
+The nicknames admin bundle extends that STATIC method
+(`extend(BasicsPage, 'driverLocale', …)` — the same seam the tags plugin uses
+for `homePageItems`, which works because `extend` rewrites the method on the
+object it is given) and adds `Nickname`.
+
+Nothing in the Go suite could see either half: the payload was *valid*, the
+driver *worked*, and the page simply had no control. The browser smoke flow
+`admin: the Basics page offers the nickname display-name driver` pins both —
+it fails on the old payload (no select) and on an unlabelled option.
+
 ## A DISPLAY-NAME DRIVER CACHES ITS SETTING, AND THE CACHE IS REFRESHED BY A RECORD HOOK (2026-12-02)
 
 The display-name derivation runs for EVERY account: `userFromRecordWith`

@@ -150,6 +150,29 @@ func TestNicknames_SwitchingTheDriverOffTakesEffectWithoutARestart(t *testing.T)
 		"switching the driver off must take effect without a restart")
 }
 
+// The Basics page OFFERS the driver.
+//
+// The admin application lists a driver for every identifier the server
+// publishes (`app.data.displayNameDrivers`) and renders the select only when
+// there is MORE THAN ONE. So a list that named the core's driver alone left
+// the operator with no select at all: the extension was installed, its
+// driver worked, and the setting could not be chosen.
+func TestNicknames_TheBasicsPayloadOffersTheDriver(t *testing.T) {
+	app, handler := newTestForum(t)
+
+	admin := testSuperuser(t, app)
+
+	recorder := do(t, handler, http.MethodGet, "/forum/admin", "", sessionCookies(admin[0].Value, admin[1].Value))
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	payload := bootPayloadOf(t, recorder)
+
+	require.Contains(t, payload.DisplayNameDrivers, "username",
+		"the core's own driver must still be offered")
+	require.Contains(t, payload.DisplayNameDrivers, "nickname",
+		"a driver a plugin registered must be offered: without it the Basics page renders no select at all")
+}
+
 // The nickname's rules are the operator's.
 //
 // Upstream applies them in one validator: the link-syntax characters are

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -809,6 +810,38 @@ func (m *Module) bootPayload(e *core.RequestEvent, admin bool) (frontend.BootPay
 // Everything riff has no equivalent for (composer packages, editable
 // instance settings, the php-side dashboard counts) is left empty, so a
 // page shows nothing rather than something invented.
+// displayNameDriverIDs returns the display-name drivers the admin
+// application offers.
+//
+// The core's own `username` driver comes first, then every driver a plugin
+// registered, in registration order. The ID is upstream's spelling — the
+// admin application looks it up in its own label table and falls back to
+// the identifier, so a driver this port does not name still gets an option
+// rather than being silently absent.
+//
+// **A DUPLICATE IS DROPPED**, because two entries with one value is a
+// select with two identical rows: a plugin that names `username` would
+// otherwise list the core driver twice.
+func (m *Module) displayNameDriverIDs() []string {
+	ids := []string{"username"}
+
+	for _, extenders := range m.plugins.PluginExtenders() {
+		if extenders == nil {
+			continue
+		}
+
+		for _, driver := range extenders.DisplayNameDrivers() {
+			if driver.ID == "" || slices.Contains(ids, driver.ID) {
+				continue
+			}
+
+			ids = append(ids, driver.ID)
+		}
+	}
+
+	return ids
+}
+
 func (m *Module) adminPayload() *frontend.Admin {
 	extensions := map[string]any{}
 	for _, manifest := range m.plugins.Manifests() {
@@ -847,9 +880,14 @@ func (m *Module) adminPayload() *frontend.Admin {
 		InstalledPackages: []string{},
 		Settings:          m.adminSettings(),
 		ModelStatistics:   m.adminModelStatistics(),
-		// The display name is the username, and the avatar is PocketBase's
-		// own file — upstream's `default` driver.
-		DisplayNameDrivers: []string{"username"},
+		// The drivers a PLUGIN registered, beside the core's own.
+		//
+		// **THE BASICS PAGE RENDERS ITS DRIVER SELECT ONLY WHEN THERE IS
+		// MORE THAN ONE**, so a list that names the core's driver alone is a
+		// list with no select on it: the nicknames extension was installed,
+		// its driver worked, and the operator had no way to choose it. The
+		// list is therefore built from the REGISTRY rather than written out.
+		DisplayNameDrivers: m.displayNameDriverIDs(),
 		AvatarDrivers:      []string{"default"},
 		SlugDrivers: map[string][]string{
 			"users":       {"username"},

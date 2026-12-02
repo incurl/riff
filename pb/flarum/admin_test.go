@@ -71,7 +71,14 @@ func TestAdmin_PayloadCarriesWhatTheAdminAppReadsAtBoot(t *testing.T) {
 	// A local first: the field is an EMBEDDED pointer, so reading a
 	// promoted field before this nil check would panic.
 	require.NotNil(t, admin, "the admin shell should carry the admin data")
-	require.Equal(t, []string{"username"}, admin.DisplayNameDrivers)
+	// The FIRST driver is the core's own; the rest are the plugins'. The
+	// list is built from the REGISTRY rather than written out, because
+	// `BasicsPage.register` renders its select only when the payload
+	// announces more than one driver — a hand-written list naming
+	// `username` alone is a list with no select on it.
+	require.NotEmpty(t, admin.DisplayNameDrivers)
+	require.Equal(t, "username", admin.DisplayNameDrivers[0],
+		"the core's own driver must come first")
 	require.Equal(t, []string{"default"}, admin.AvatarDrivers)
 	require.NotEmpty(t, admin.SlugDrivers, "the boot walks Object.keys(slugDrivers)")
 	require.NotEmpty(t, payload.Locales, "the boot walks Object.keys(locales)")
