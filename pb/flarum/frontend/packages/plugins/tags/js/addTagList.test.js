@@ -69,6 +69,29 @@ describe('the sidebar tag list', () => {
     expect(source).toMatch(/items\.add\('moreTags'/);
   });
 
+  it('uses upstream\'s labels, character for character', () => {
+    const list = readSource('addTagList.js');
+    const link = readSource('components/TagLinkButton.js');
+
+    // Upstream's catalogue (flarum/tags 2.x, locale/en.yml):
+    //
+    //   index:
+    //     more_link: More...
+    //     tags_link: => flarum-tags.ref.tags   (which is "Tags")
+    //     untagged_link: Untagged
+    //
+    // "More..." is THREE ASCII DOTS, not the single ellipsis character
+    // "…" — a Unicode ellipsis is a different string to a reader, and the
+    // live forum renders the ASCII one.
+    expect(list).toMatch(/>More\.\.\.<\/LinkButton>/);
+    expect(list).not.toMatch(/More…/);
+
+    // The "Tags" label sits on its own line, so the match is
+    // whitespace-tolerant.
+    expect(list).toMatch(/>\s*Tags\s*<\/LinkButton>/);
+    expect(link).toMatch(/'Untagged'/);
+  });
+
   it('suppresses the list on the taxonomy page', () => {
     const list = readSource('addTagList.js');
     const page = readSource('components/TagsIndexPage.js');

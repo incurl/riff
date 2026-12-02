@@ -15,9 +15,9 @@ reachable only by knowing a slug or the `/tags` URL.
 
 **THE SIDEBAR CARRIES FOUR THINGS.** A "Tags" link to the taxonomy page,
 a separator, the POSITIONED tags (the primary ones), and a cloud of up to
-three UNPLACED ones by discussion count — plus a "More…" link when there
+three UNPLACED ones by discussion count — plus a "More..." link when there
 are more than three. Upstream's `more.splice(0, 3)` REMOVES the three it
-returns, so the "More…" test is on what is LEFT; a port that tested the
+returns, so the "More..." test is on what is LEFT; a port that tested the
 array BEFORE the splice would offer the link on every forum with an
 unplaced tag.
 
@@ -27,6 +27,14 @@ a discussion and the `/tags` page are ONE list and ONE request.
 **THE TAXONOMY PAGE SUPPRESSES THE LIST.** Upstream sets
 `app.current.set('noTagsList', true)` on `/tags`, because the page IS the
 list and the sidebar would say the same thing twice.
+
+**THE LABELS ARE UPSTREAM'S, CHARACTER FOR CHARACTER.** Upstream's
+catalogue (`flarum/tags` 2.x, `locale/en.yml`) says `more_link: More...`
+— THREE ASCII DOTS — and the live forum at discuss.flarum.org renders
+"More...". A Unicode ellipsis "…" is a different string to a reader and
+to a test that compares the label, so the port uses the ASCII one.
+`tags_link` resolves to "Tags" and `untagged_link` to "Untagged"; the
+port's labels are the same three words.
 
 **THREE DEFECTS THE BROWSER FOUND, NONE OF THEM VISIBLE IN A GO TEST:**
 

@@ -644,7 +644,7 @@ honest about what a reader can expect to find in the code):
   the taxonomy as NAVIGATION rather than a page the reader has to know the
   URL of: the index sidebar carries a "Tags" link, a separator, the
   POSITIONED tags and a cloud of up to three UNPLACED ones (by discussion
-  count), plus a "More…" link when there are more. The list reads the
+  count), plus a "More..." link when there are more. The list reads the
   shared `app.tagList`, so the sidebar, the labels and the `/tags` page
   are one list and one request.
   **THE TAXONOMY PAGE SUPPRESSES THE LIST**: upstream sets

@@ -10,7 +10,7 @@
 //   - a "Tags" link to the taxonomy page;
 //   - a separator;
 //   - the POSITIONED tags (the primary ones), sorted;
-//   - up to three UNPLACED tags, by discussion count, with a "More…" link.
+//   - up to three UNPLACED tags, by discussion count, with a "More..." link.
 //
 // **THE LIST IS THE SHARED ONE.** It reads `app.tagList` — the state this
 // port now shares — so the sidebar, the labels on a discussion and the
@@ -93,7 +93,12 @@ export default function addTagList() {
 
     // And the link to the rest.
     if (more.length) {
-      items.add('moreTags', <LinkButton href={app.route('tags')}>More…</LinkButton>, -16);
+      // **THE LABEL IS UPSTREAM'S, CHARACTER FOR CHARACTER.** Upstream's
+      // catalogue says `more_link: More...` — THREE ASCII DOTS, not the
+      // single ellipsis character `…`. The live forum renders "More...",
+      // and a Unicode ellipsis is a different string to a reader (and to
+      // a test that compares the label).
+      items.add('moreTags', <LinkButton href={app.route('tags')}>More...</LinkButton>, -16);
     }
   });
 }
