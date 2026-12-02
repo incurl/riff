@@ -586,6 +586,61 @@ const flows = [
     },
   },
   {
+    // The homepage's tag list.
+    //
+    // The taxonomy is navigation, not a page the reader has to know the
+    // URL of: the index sidebar carries a "Tags" link, a separator, the
+    // POSITIONED tags and a cloud of the unplaced ones.
+    //
+    // The two halves that a Go test cannot see are the ones that break:
+    // the link's HREF (an empty one renders the name and goes nowhere)
+    // and the HERO on the page it opens (a tag page with no title).
+    name: 'member: the homepage lists the tags, and one opens its page',
+    as: 'member',
+    async run({ page, admin }) {
+      const primary = unique('Smoke Primary');
+      const secondary = unique('Smoke Secondary');
+
+      // The tags are SEEDED by the administrator (a member may not create
+      // tags) and READ by the member — the list is the member's.
+      await createTag(admin, { name: primary, slug: `smoke-p-${RUN_ID}`, isPrimary: true, position: 0 });
+      await createTag(admin, { name: secondary, slug: `smoke-s-${RUN_ID}`, isPrimary: false });
+
+      await page.goto(`${baseUrl}/forum/`, { waitUntil: 'networkidle' });
+
+      // The link to the taxonomy page.
+      const tagsLink = page.locator('.IndexPage-nav a[href$="/tags"]').first();
+      await tagsLink.waitFor({ timeout: TIMEOUT });
+
+      // The tags themselves, as LINKS — a name without an href is the
+      // failure mode: the sidebar looked right and nothing went anywhere.
+      const tagLink = page.locator('.IndexPage-nav a[href*="/t/"]', { hasText: primary }).first();
+      await tagLink.waitFor({ timeout: TIMEOUT });
+
+      const href = await tagLink.getAttribute('href');
+      if (!href || !href.includes('/t/')) {
+        throw new Error(`the tag link has no href: ${JSON.stringify(href)}`);
+      }
+
+      // The separator divides the list from the ordinary navigation.
+      const separators = await page.locator('.IndexPage-nav .Dropdown-separator').count();
+      if (separators < 1) throw new Error('the tag list has no separator');
+
+      // And the link opens the tag's page — with its HERO, which is the
+      // other half: a tag page whose hero throws comes up with no title
+      // and no count.
+      await tagLink.click();
+      await page.waitForURL(/\/t\//, { timeout: TIMEOUT });
+
+      await page.locator('.TagHero-title').first().waitFor({ timeout: TIMEOUT });
+
+      const title = await page.locator('.TagHero-title').first().innerText();
+      if (!title.includes(primary)) {
+        throw new Error(`the tag page does not name its tag: ${JSON.stringify(title)}`);
+      }
+    },
+  },
+  {
     // The notification grid's checkboxes must be ENABLED, and a change must
     // persist.
     //

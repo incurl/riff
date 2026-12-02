@@ -22,6 +22,13 @@ export default class TagsIndexPage extends Page {
     this.bodyClass = 'App--tags';
     this.loading = true;
 
+    // **THE TAXONOMY PAGE SUPPRESSES THE SIDEBAR LIST.** Upstream sets
+    // `app.current.set('noTagsList', true)` here, and `addTagList` reads
+    // it: the page IS the list of tags, so listing them in the sidebar as
+    // well would say the same thing twice — and the sidebar's list is
+    // what a reader uses to REACH a tag, so on this page it is noise.
+    app.current.set('noTagsList', true);
+
     loadTags()
       .catch(() => {
         // A failed load is not fatal: the page renders its empty state, and

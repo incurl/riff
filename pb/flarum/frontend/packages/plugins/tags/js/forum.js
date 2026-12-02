@@ -53,6 +53,7 @@ import addTagControl from './addTagControl';
 import TagHero from './components/TagHero';
 import TagsIndexPage from './components/TagsIndexPage';
 import TagListState from './states/TagListState';
+import addTagList from './addTagList';
 
 export const extend = [
   // The store needs to know the `tags` type, or it refuses the payload:
@@ -98,6 +99,7 @@ export const extend = [
       // admin application is a different application with its own `window.app`.
       app.tagList = new TagListState();
 
+      addTagList();
       addTagLabels();
       addTagFilter();
       addTagComposer();

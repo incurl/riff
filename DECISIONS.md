@@ -5,6 +5,47 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE TAXONOMY IS NAVIGATION: THE INDEX SIDEBAR CARRIES THE TAG LIST (2026-12-02)
+
+Upstream's `flarum/tags` puts a list of the tags in the HOMEPAGE's
+sidebar. This port did not — the extension's own source comment claimed
+it did (`addTagList()` was listed among the six ported behaviours, and
+`grep` found the name in nothing but the comment), so the taxonomy was
+reachable only by knowing a slug or the `/tags` URL.
+
+**THE SIDEBAR CARRIES FOUR THINGS.** A "Tags" link to the taxonomy page,
+a separator, the POSITIONED tags (the primary ones), and a cloud of up to
+three UNPLACED ones by discussion count — plus a "More…" link when there
+are more than three. Upstream's `more.splice(0, 3)` REMOVES the three it
+returns, so the "More…" test is on what is LEFT; a port that tested the
+array BEFORE the splice would offer the link on every forum with an
+unplaced tag.
+
+**THE LIST READS THE SHARED `app.tagList`**, so the sidebar, the labels on
+a discussion and the `/tags` page are ONE list and ONE request.
+
+**THE TAXONOMY PAGE SUPPRESSES THE LIST.** Upstream sets
+`app.current.set('noTagsList', true)` on `/tags`, because the page IS the
+list and the sidebar would say the same thing twice.
+
+**THREE DEFECTS THE BROWSER FOUND, NONE OF THEM VISIBLE IN A GO TEST:**
+
+- **THE TAG LINK'S ROUTE MUST BE COMPUTED IN A STATIC `initAttrs`.** The
+  core calls the STATIC `Component.initAttrs(attrs)` when a component is
+  created. An INSTANCE method of the same name is never called, so the
+  route was never computed and every tag link rendered with an EMPTY
+  href: the names appeared in the sidebar and none of them went
+  anywhere.
+- **THE LINK'S CONTENTS ARE AN `ItemList`, NOT AN ARRAY.** The view calls
+  `.toArray()` on the result, and an array has no such method — so the
+  whole sidebar render threw, and the tag list never appeared at all.
+- **THE HERO'S `bodyItems()` IS AN `ItemList` TOO.** The core's `Hero`
+  calls `this.bodyItems().toArray()`. `TagHero` returned a plain array,
+  so EVERY tag page threw while rendering its hero and came up with no
+  title, no description and no count — with a clean console, because the
+  throw was inside Mithril's render. That one was pre-existing (from
+  `012a977ff`), and it was found only by driving the page in a browser.
+
 ## THE TAG LIST IS THE APPLICATION'S, AND THE HOME-PAGE OPTION IS A PATH THAT MUST NAME A ROUTE (2026-12-02)
 
 Two upstream `flarum/tags` surfaces are now ported: `app.tagList` (the

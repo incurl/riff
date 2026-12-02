@@ -23,6 +23,7 @@ green. This script is that hand, automated.
 | Composer: pick a tag → post → see it on the discussion | the picker's confirm control, the `relationships.tags` payload, and the `included` resource that used to wipe the tag out of the store |
 | Admin: drag one primary tag above another | the lazily chunked `sortable` library, the nested `{order:[{id, children}]}` payload, the 204, and the store mirror that stops the tag snapping back |
 | Admin: the tag modal's "Parent tag" select, then a child created under a primary | that the select is PRESENT (present-but-hidden is indistinguishable from absent) and that the child lands in the tree |
+| Member: the homepage lists the tags, and one opens its page | that the index sidebar carries the taxonomy as LINKS (an empty href renders the name and goes nowhere), that the list is separated from the ordinary navigation, and that the tag page it opens renders its HERO — a tag page whose hero throws comes up with no title and no count |
 | Wiki: rename the site | that `PUT /wiki/api/branding` answers the configuration rather than a bodyless 200, and that the served shell carries the new name |
 | Admin: make the tags page the forum's front page | that the Basics page OFFERS the taxonomy as a home page, that the choice reaches the `default_route` setting, and that the forum's root then serves the tags page — a path that names no route is a dead option: the page offers it, the administrator picks it, and the forum serves the index page with no error anywhere |
 

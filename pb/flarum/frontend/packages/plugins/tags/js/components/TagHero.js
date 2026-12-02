@@ -10,6 +10,7 @@
 import Hero from 'flarum/forum/components/Hero';
 import classList from 'flarum/common/utils/classList';
 import textContrastClass from 'flarum/common/helpers/textContrastClass';
+import ItemList from 'flarum/common/utils/ItemList';
 
 import { tagIcon } from '../helpers';
 
@@ -27,24 +28,45 @@ export default class TagHero extends Hero {
     return color ? { '--hero-bg': color } : undefined;
   }
 
+  /**
+   * The hero's contents.
+   *
+   * It is an ItemList, because that is the contract: the core's `Hero`
+   * calls `this.bodyItems().toArray()`, and an ARRAY has no `toArray`
+   * method — so every tag page threw while rendering its hero, and the
+   * page came up with no title, no description and no count.
+   */
   bodyItems() {
     const tag = this.attrs.model;
+    const items = new ItemList();
 
-    return [
+    items.add(
+      'title',
       <h1 className="TagHero-title">
         {tagIcon(tag, { className: 'TagHero-icon' })}
         {tag.name()}
       </h1>,
-      tag.description() ? <div className="TagHero-description">{tag.description()}</div> : null,
-      // The count is upstream's: how many discussions the tag holds, which is
-      // what makes a tag page feel populated before the list scrolls in.
-      //
-      // A PLAIN STRING rather than `app.translator.trans(...)`: this port
-      // vendors no extension locale file, and core's catalogue has no
-      // discussion-count key — a translation call would render the raw key.
+      100
+    );
+
+    if (tag.description()) {
+      items.add('description', <div className="TagHero-description">{tag.description()}</div>, 90);
+    }
+
+    // The count is upstream's: how many discussions the tag holds, which is
+    // what makes a tag page feel populated before the list scrolls in.
+    //
+    // A PLAIN STRING rather than `app.translator.trans(...)`: this port
+    // vendors no extension locale file, and core's catalogue has no
+    // discussion-count key — a translation call would render the raw key.
+    items.add(
+      'meta',
       <div className="TagHero-meta">
         {tag.discussionCount()} {tag.discussionCount() === 1 ? 'discussion' : 'discussions'}
       </div>,
-    ];
+      80
+    );
+
+    return items;
   }
 }

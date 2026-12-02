@@ -640,6 +640,24 @@ filtering, and still open for authoring.
 **Now built** (they were listed here as gaps, and are recorded so the list stays
 honest about what a reader can expect to find in the code):
 
+- `addTagList` (`js/addTagList.js` and `js/components/TagLinkButton.js`) —
+  the taxonomy as NAVIGATION rather than a page the reader has to know the
+  URL of: the index sidebar carries a "Tags" link, a separator, the
+  POSITIONED tags and a cloud of up to three UNPLACED ones (by discussion
+  count), plus a "More…" link when there are more. The list reads the
+  shared `app.tagList`, so the sidebar, the labels and the `/tags` page
+  are one list and one request.
+  **THE TAXONOMY PAGE SUPPRESSES THE LIST**: upstream sets
+  `app.current.set('noTagsList', true)` on it, because the page IS the
+  list and the sidebar would say the same thing twice.
+  **THE TAG LINK'S ROUTE IS COMPUTED IN A STATIC `initAttrs`**: the core
+  calls the STATIC `Component.initAttrs(attrs)` when a component is
+  created, so an instance method of the same name is never called — the
+  route was never computed and every tag link rendered with an EMPTY
+  href (the names appeared in the sidebar and none of them went
+  anywhere). **THE LINK'S CONTENTS ARE AN `ItemList`, NOT AN ARRAY**:
+  the view calls `.toArray()` on the result, and an array has no such
+  method, so the whole sidebar render threw.
 - `app.tagList` (`js/states/TagListState.js`) — upstream's
   `js/src/common/states/TagListState.ts`. The state hangs on the application
   (`app.tagList = new TagListState()`) in BOTH the forum and the admin
