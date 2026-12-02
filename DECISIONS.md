@@ -5,6 +5,78 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A RE-READ THAT PICKS UP A PLUGIN'S WRITE MUST NOT DISCARD THE REQUEST'S OWN FIELDS (2026-12-02)
+
+The notification grid's save did not persist. The checkbox cleared, the request
+answered 200, and after a reload it was ticked again — measured by the smoke:
+`the notification preference did not persist (checked=true, after reload=true)`.
+
+`updateUserHandler` applied the request's `preferences` (and `displayName`) to
+its in-memory profile, then RE-READ the profile row to pick up a plugin
+attribute writer's value — the nicknames extension saves `display_name` itself
+and re-reading was how the handler avoided overwriting it. The replacement was
+wholesale, so the fields the request carried were dropped before the save: the
+preferences written were the ones already stored.
+
+A FRESH account has no profile row, so `FindUserProfile` returned nil and the
+re-read changed nothing — which is why the defect hid from the existing
+`displayName` test. Any reader who has opened the settings page (or set a
+nickname) has a row, and for them every preference save was a no-op.
+
+**THE ORDER IS THE FIX.** The plugin writer runs FIRST — it saves the row
+itself — and the handler reads the row AFTERWARDS and applies its own fields to
+it. There is no re-read, so there is nothing to discard.
+
+Pinned by `TestForum_TheNotificationPreferencesSaveIsStored`, which seeds the
+profile row before the save (without it the test passes against the broken
+handler, as the original bug did) and mutation-checked by reinstating the
+re-read.
+
+**AND THE SMOKE'S INBOX FLOW NEEDED THE NICKNAME DRIVER.** The flow writes a
+profile `display_name` and expects the notification row to name the author by
+it, but `displayName()` derives from `display_name_driver`, whose default is
+`username` — with that driver off the row correctly shows the HANDLE, so the
+flow failed for a reason that is not the defect it pins. It now turns the
+nickname driver on for its own assertion and puts `username` back afterwards.
+
+## A BADGE IS DRAWN FROM A GROUP RESOURCE, AND THE GROUP MUST TRAVEL WITH THE PAGE (2026-12-02)
+
+The third fault of the empty-badge report: the chip above an author's avatar on
+a DISCUSSION page was still empty after the seed and the user list were fixed.
+`PostUser` renders `PostUser-badges` from `user.badges()`, and `badges()` is
+`this.groups().map(g => <GroupBadge group={g} />)` — each group resolved
+through the STORE, which is filled from `included`.
+
+Neither endpoint the discussion page loads sent the group RESOURCES: the
+discussion's default include was `["user", "lastPostedUser", "firstPost",
+"lastPost"]` and the post's was `["user", "discussion"]`. So `user.groups()`
+answered with identifiers the store had never seen, `getById` returned
+undefined, and the chip rendered as a transparent 16px box beside the avatar —
+payload valid, 200 on the wire, console clean.
+
+Upstream's own comment on the discussion index include names this exactly
+("Without it a user arrives with no groups, which means no badges — and the
+frontend keeps that record, so their profile stays badge-less until the page
+is reloaded"), and its `DiscussionResource`/`PostResource` declare
+`user.groups`, `lastPostedUser.groups`, `firstPost.user.groups`.
+
+**THE CHAINS ARE AFFORDABLE BECAUSE THE PREFETCH ALREADY READ THE ACCOUNTS.**
+`included_prefetch.go` reads every account the first hop names, every author
+named by the posts and discussions it just read (the second hop), and their
+memberships in one query (`groupIDsOfAccounts` → `GroupsByIDs`). The chains
+therefore resolve out of maps the walk already holds, not one query per
+account — which is why `TestIncluded_ThePageCostsOneReadPerTable` still passes.
+
+`firstPost.discussion` is deliberately NOT added: the listing IS the
+discussion, so the relation would cost a read per first post and resolve to the
+resource the client already has. Upstream keeps it on the post SHOW endpoint.
+
+Pinned by `TestForum_TheDiscussionCarriesItsAuthorsGroups`, which asks for no
+`include` parameter — the default set is what the SPA receives — and asserts
+the group resource (with its `#B72A2A`) on both the discussion show and the
+post stream. The browser flow's second half pins it where it is visible: the
+chip above the avatar is painted and carries the wrench glyph.
+
 ## A GROUP BADGE IS AN ICON OVER A COLOUR, AND BOTH COME FROM THE SEED (2026-12-02)
 
 The "Admin" chip beside a username was an EMPTY badge. Two independent

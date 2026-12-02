@@ -64,9 +64,37 @@ import (
 func defaultIncludesFor(resourceType string) []string {
 	switch resourceType {
 	case TypeDiscussion:
-		return []string{"user", "lastPostedUser", "firstPost", "lastPost"}
+		// Upstream's `DiscussionResource`, index and show together
+		// (`Endpoint\Index` / `Endpoint\Show`).
+		//
+		// **THE `.groups` CHAINS ARE NOT DECORATION.** Upstream's own
+		// comment on the index include says it: "Without it a user
+		// arrives with no groups, which means no badges — and the frontend
+		// keeps that record, so their profile stays badge-less until the
+		// page is reloaded." That is exactly what happened here: the
+		// discussion page rendered an EMPTY badge beside the author's
+		// avatar, because `user.groups()` resolved to an identifier the
+		// store had never seen.
+		//
+		// The groups are read in ONE query: the prefetch collects the
+		// accounts the first hop names and then reads their memberships
+		// with `groupIDsOfAccounts` (see `included_prefetch.go`).
+		// `firstPost.discussion` is deliberately NOT here: the listing IS
+		// the discussion, so the relation costs a read per first post and
+		// resolves to the resource the client already has. Upstream keeps it
+		// on the post SHOW endpoint, not on the discussion listing.
+		return []string{
+			"user", "user.groups",
+			"lastPostedUser", "lastPostedUser.groups",
+			"firstPost", "firstPost.user", "firstPost.user.groups",
+			"lastPost",
+		}
 	case TypePost:
-		return []string{"user", "discussion"}
+		// Upstream's post SHOW endpoint includes `user.groups`; this port
+		// renders the author's badges in the stream too, so the post index
+		// needs it as well — and the prefetch makes it cost the same one
+		// query for the whole page.
+		return []string{"user", "user.groups", "discussion"}
 	case TypeUser:
 		return []string{"groups"}
 	case TypeNotification:

@@ -4,7 +4,10 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/incurl/riff/pb/flarum/repository"
 )
 
 // The frontend rewrites every method it cannot send into a POST with
@@ -59,6 +62,58 @@ func TestForum_TheUserPreferencesSaveReachesTheServer(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.Equal(t, "Renamed", stored.DisplayName)
+}
+
+// The notification grid's save STORES the preferences it sends.
+//
+// The grid is a PATCH of the user resource carrying `preferences`, and the
+// handler used to apply them to its in-memory profile and then RE-READ the
+// row (to pick up a plugin attribute writer's display name), replacing that
+// profile with the stored one before saving. The preferences written were
+// therefore the PREVIOUS ones: the save answered 200, the checkbox cleared,
+// and it came back ticked after a reload.
+//
+// Pinned here rather than only in the browser: the defect is a whole
+// round-trip through the profile row, and the smoke flow is the layer above
+// (`member: the notification grid is enabled and a change persists`).
+func TestForum_TheNotificationPreferencesSaveIsStored(t *testing.T) {
+	app, handler := newTestForum(t)
+
+	user := testUser(t, app, "prefs_writer")
+	token, err := user.NewAuthToken()
+	require.NoError(t, err)
+
+	// **THE ROW MUST ALREADY EXIST.** The handler re-read it to pick up a
+	// plugin writer's display name and replaced its copy with that row; on a
+	// fresh account with NO row the re-read found nothing and the defect
+	// hid. A reader who has opened the settings page (or set a nickname)
+	// always has one.
+	require.NoError(t, testRepo(t, app).SaveUserProfile(&repository.UserProfile{
+		UserID:      user.Id,
+		IsActive:    true,
+		DisplayName: "Existing",
+	}))
+
+	body := `{"data":{"type":"users","id":"` + user.Id + `","attributes":{"preferences":` +
+		`{"notify_newPost_alert":false,"colorScheme":"dark"}}}}`
+
+	recorder := doWithHeaders(t, handler, http.MethodPost, "/forum/api/users/"+user.Id,
+		body,
+		sessionCookies(token, "csrf-token"),
+		map[string]string{"X-HTTP-Method-Override": "PATCH"})
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	stored, err := testRepo(t, app).FindUserProfile(user.Id)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+
+	alert, ok := stored.Preferences["notify_newPost_alert"]
+	require.True(t, ok, "the preference must be stored: %v", stored.Preferences)
+	assert.Equal(t, false, alert, "the value the request sent must be the value written")
+
+	// The whole map is written, so an unrelated preference travels with it —
+	// a write that kept only the notification keys would drop it.
+	assert.Equal(t, "dark", stored.Preferences["colorScheme"])
 }
 
 // TestForum_TheDiscussionUpdateReachesTheServer pins the update.

@@ -177,3 +177,57 @@ func TestForum_AnExistingGroupIsBackfilled(t *testing.T) {
 	assert.Equal(t, "#123456", kept["color"], "an operator's own colour must not be overwritten")
 	assert.Equal(t, "fas fa-bolt", kept["icon"], "the missing icon is still filled in")
 }
+
+// The discussion page's author badge has its GROUP.
+//
+// `PostUser` renders `postUser-badges` from `user.badges()`, and `badges()`
+// resolves each group through the STORE — so the group RESOURCES have to
+// travel with the page. Upstream says this in its own comment on the
+// discussion index include: "Without it a user arrives with no groups, which
+// means no badges — and the frontend keeps that record, so their profile
+// stays badge-less until the page is reloaded."
+//
+// The port shipped neither chain, so the chip above the avatar rendered with
+// `class="Badge text-contrast--unchanged"` and a non-breaking space inside it.
+func TestForum_TheDiscussionCarriesItsAuthorsGroups(t *testing.T) {
+	app, handler := newTestForum(t)
+
+	admin := testSuperuser(t, app)
+	cookies := sessionCookies(admin[0].Value, admin[1].Value)
+
+	member, _ := memberSession(t, app, "grouped_author")
+
+	// An administrator, so the account has a group with a badge.
+	recorder := doWithHeaders(t, handler, http.MethodPatch, "/forum/api/users/"+member.Id,
+		`{"data":{"type":"users","id":"`+member.Id+`","relationships":{"groups":{"data":[{"type":"groups","id":"forumgroupadmin"}]}}}}`,
+		cookies, map[string]string{"X-CSRF-Token": "csrf-token"})
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	// The discussion is authored by the GROUPED account: `seedDiscussion`
+	// creates a fresh author of its own, which is the wrong thing here.
+	discussionID, _ := seedDiscussionWithAuthor(t, app, member.Id, "Grouped thread", "Hello")
+
+	// The discussion page loads the discussion and its post stream.
+	for _, path := range []string{
+		"/forum/api/discussions/" + discussionID,
+		"/forum/api/posts?filter[discussion]=" + discussionID,
+	} {
+		recorder := do(t, handler, http.MethodGet, path, "", cookies)
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+		found := false
+		for _, resource := range decodeDocument(t, recorder).Included {
+			if resource.Type != api.TypeGroup || resource.ID != "forumgroupadmin" {
+				continue
+			}
+
+			found = true
+			assert.Equal(t, "#B72A2A", resource.Attributes["color"],
+				"the badge is painted with the group's colour")
+			assert.Equal(t, "fas fa-wrench", resource.Attributes["icon"],
+				"and draws the group's glyph — a chip with neither is an empty box")
+		}
+
+		assert.True(t, found, "%s must carry the author's group resources", path)
+	}
+}

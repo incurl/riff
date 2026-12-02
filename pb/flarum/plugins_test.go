@@ -275,8 +275,9 @@ func TestTags_AFreshDiscussionCarriesTheChosenTags(t *testing.T) {
 // TestTags_AnIncludedDiscussionCarriesItsTags pins the INCLUDED copy.
 //
 // A discussion also travels as an `included` resource: the posts endpoint
-// carries it (`defaultIncludesFor(TypePost)` is `["user", "discussion"]`),
-// and so does every other response that names a discussion as a relation.
+// carries it (`defaultIncludesFor(TypePost)` names it beside the author and
+// the author's groups), and so does every other response that names a
+// discussion as a relation.
 // The store does not keep two copies — `Model.pushData` MERGES an included
 // resource into the model it already holds, and a relationship the included
 // copy names is taken from it verbatim.

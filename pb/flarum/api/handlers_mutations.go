@@ -510,6 +510,28 @@ func (s *Server) updateUserHandler(e *core.RequestEvent) error {
 		return fail(e, err)
 	}
 
+	// **THE PLUGIN WRITER RUNS FIRST, AND THE ORDER IS LOAD-BEARING.**
+	//
+	// Upstream's `flarum/nicknames` sets the nickname through the user
+	// resource's own PATCH (`data.attributes.nickname`), with no route of
+	// its own — so the core needs the seam, exactly as it does for a
+	// discussion's subscription.
+	//
+	// The writer saves the profile row ITSELF, so it is run BEFORE the row
+	// is read: a copy read beforehand does not contain what the writer
+	// wrote, and saving that copy would revert the nickname — a 200 that
+	// changed nothing.
+	//
+	// Reading the row AFTERWARDS is the other half: `preferences` and
+	// `displayName` belong to THIS handler, so they are applied to the
+	// stored row. The handler used to apply them to a copy and then re-read
+	// the row to pick up the writer's value, which discarded both — the
+	// settings page's save answered 200 and the checkbox came back ticked
+	// after a reload, because the preferences written were the stored ones.
+	if err := s.writeAttributes(e, TypeUser, id, false, body.Data.Attributes); err != nil {
+		return fail(e, err)
+	}
+
 	profile, err := s.repo.FindUserProfile(id)
 	if err != nil {
 		return fail(e, errInternal("The profile could not be loaded.", err))
@@ -523,29 +545,6 @@ func (s *Server) updateUserHandler(e *core.RequestEvent) error {
 	}
 	if preferences, ok := body.Data.Attributes["preferences"].(map[string]any); ok {
 		profile.Preferences = preferences
-	}
-
-	// A PLUGIN's own writable attributes on the account.
-	//
-	// Upstream's `flarum/nicknames` sets the nickname through the user
-	// resource's own PATCH (`data.attributes.nickname`), with no route
-	// of its own — so the core needs the seam, exactly as it does for a
-	// discussion's subscription.
-	//
-	// The writer runs BEFORE the profile is saved, so a plugin that owns
-	// the display name writes the column the profile carries.
-	//
-	// **THE PROFILE IS RE-READ AFTERWARD, because the writer's value is
-	// the authoritative one.** The writer wrote the row the handler
-	// holds a COPY of, so saving the handler's copy would overwrite it
-	// with the pre-write value — and the write would answer 200 having
-	// changed nothing.
-	if err := s.writeAttributes(e, TypeUser, id, false, body.Data.Attributes); err != nil {
-		return fail(e, err)
-	}
-
-	if written, err := s.repo.FindUserProfile(id); err == nil && written != nil {
-		profile = written
 	}
 
 	// The group membership is an ADMIN's business: it is what makes an

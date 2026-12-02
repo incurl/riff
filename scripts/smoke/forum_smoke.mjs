@@ -746,6 +746,25 @@ const flows = [
     name: 'member: the inbox row names the author by display name',
     as: 'member',
     async run({ page, auth, admin }) {
+      // **THE DISPLAY NAME IS THE NICKNAME ONLY WHEN THAT DRIVER IS ON.**
+      //
+      // `displayName()` derives from the `display_name_driver` setting, and
+      // its default is `username` — so an account whose profile carries a
+      // `display_name` still reads as its HANDLE while the driver is off (the
+      // nickname extension's rule: a nickname written behind the driver's back
+      // would become a name nobody chose). Without this switch the row
+      // correctly showed the handle and the flow failed for a reason that is
+      // not the defect it pins.
+      //
+      // Put back to `username` at the end; the next flow manages its own
+      // state, but leaving the driver on would change what every later
+      // assertion sees.
+      await api('/forum/api/settings', {
+        method: 'POST',
+        token: admin.token,
+        body: { display_name_driver: 'nickname' },
+      });
+
       const uniqueNumber = unique('Name');
       const displayName = `Ada ${uniqueNumber}`;
 
@@ -831,6 +850,14 @@ const flows = [
       if (!text.includes(displayName)) {
         throw new Error(`the inbox row does not name the author by display name: ${JSON.stringify(text)}`);
       }
+
+      // Back to the built-in driver, so the flows after this one see the
+      // default display name.
+      await api('/forum/api/settings', {
+        method: 'POST',
+        token: admin.token,
+        body: { display_name_driver: 'username' },
+      });
     },
   },
   {
@@ -898,6 +925,47 @@ const flows = [
       }
       if (painted.label !== 'Admin') {
         throw new Error(`the group badge's accessible name is ${JSON.stringify(painted.label)}`);
+      }
+
+      // **AND THE SAME BADGE ABOVE THE USER'S AVATAR ON A POST.**
+      //
+      // `PostUser` renders `postUser-badges` from the POST's author, whose
+      // groups only travel because the discussion and the post stream ask
+      // for them (`user.groups`, `firstPost.user.groups`). Without those
+      // chains the chip rendered with no colour and no glyph — an empty
+      // 16px box beside the avatar.
+      const discussion = await api('/forum/api/discussions', {
+        method: 'POST',
+        token: member.token,
+        body: {
+          data: {
+            type: 'discussions',
+            attributes: { title: unique('Smoke badge thread'), content: 'First post' },
+          },
+        },
+      });
+
+      await page.goto(`${baseUrl}/forum/d/${discussion.data.attributes.slug}`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(2500);
+
+      // **THE SELECTOR IS SCOPED TO A POST**, because `ReplyPlaceholder`
+      // renders its own `PostUser-badges` for the READER — an unscoped
+      // `.Badge` on this page can match the signed-in administrator's chip
+      // rather than the author's, and the assertion would pass for the wrong
+      // element. `.Post` is the class `AbstractPost` puts on a real post.
+      const onPost = page.locator('.Post .PostUser-badges .Badge').first();
+      await onPost.waitFor({ timeout: TIMEOUT });
+
+      const paintedOnPost = await onPost.evaluate((element) => ({
+        background: getComputedStyle(element).backgroundColor,
+        glyph: element.querySelector('i')?.className ?? null,
+      }));
+
+      if (paintedOnPost.background !== 'rgb(183, 42, 42)') {
+        throw new Error(`the post's author badge is painted ${paintedOnPost.background}, not the group's colour`);
+      }
+      if (!paintedOnPost.glyph || !paintedOnPost.glyph.includes('fa-wrench')) {
+        throw new Error(`the post's author badge has no glyph: ${JSON.stringify(paintedOnPost.glyph)}`);
       }
     },
   },
