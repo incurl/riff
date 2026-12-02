@@ -1,14 +1,17 @@
 # Handoff: the `flarum/subscriptions` extension
 
-**Status: research COMPLETE, design DECIDED, implementation PARTIAL.**
-The upstream contract is fully read and recorded below. Two Go files are
-written (`collection.go`, `store.go`); the plugin file, the API seams, the
-notification and the frontend are NOT. §8 says exactly what remains.
+**Status: research COMPLETE, design DECIDED, implementation COMPLETE.**
 
-**Read §1 and §2 before writing any code.** They are the two facts that
+The upstream contract is fully read and recorded below. The extension is
+ported: the plugin (`pb/flarum/plugins/subscriptions/`), the two new core
+seams it needed (`plugin.AttributeWriter` and `plugin.ListFilterContributor`),
+the notification and the frontend bundle. §8 says what was built and
+§8.4 what is still NOT ported.
+
+**Read §1 and §2 before changing any code.** They are the two facts that
 shape every decision below, and both are easy to get wrong from memory:
 
-1. **riff's forum has NO read-state table.** Upstream's notification rule
+1. **riff's forum had NO read-state table.** Upstream's notification rule
    depends on one. §2 explains what this port does instead.
 2. **Upstream's `subscription` is a WRITABLE ATTRIBUTE on the discussion
    resource**, not a route. §3 explains why that matters here.
@@ -667,100 +670,134 @@ grant.
 | --- | --- |
 | The next-unread-post notification rule | §2.3 — the rule needs read-state arithmetic; this port notifies every follower |
 | `flarum-subscriptions.notify_for_all_posts` | it is the only behaviour, so a switch for it toggles nothing — **the dead-affordance rule** |
-| `followAfterReply` / `followAfterCreate` | **portable, and worth doing** — they are per-user preferences and the event bus already fires `EventPostCreated`. They were dropped only because upstream's are registered as preferences rather than settings |
+| `followAfterReply` / `followAfterCreate` | **THE SERVER READS THEM; THE UI DOES NOT WRITE THEM.** A reader who asks for them is subscribed to the discussion they write in, and the event bus fires `EventPostCreated` / `EventDiscussionCreated`. The settings-page SWITCH is not ported: upstream's lives in the `SettingsPage` component, and a switch nobody can flip is a control that changes nothing |
 | `markedAllAsReadAt` (the user's "mark all as read") | the frontend's `unreadCount()` needs it and riff does not send it; **option D does not close this gap** — `unreadCount()` stays 0 |
 | `flarum/deck` integration (`extendDeck.ts`) | riff does not port the deck extension at all |
 | The email templates (`views/emails/*`) | riff's forum email builder is kind-agnostic (§4.3) and builds its own message |
 | `PostWasApproved` (the approval extension) | riff does not port `flarum/approval` |
 | The `Hidden`/`Restored`/`Deleted` notification cleanup | **the event vocabulary has no post-hidden event** — `EventPostDeleted` covers "hidden or deleted" (`pb/flarum/core/events.go:30-31`), but there is no "restored" event, so a restored post's notification cannot be restored. Upstream's `RestoreNotificationWhenPostIsRestored` has no counterpart here |
+| The `/following` index page | upstream's `Extend\Routes()->add('following', '/following', IndexPage)`, with the sidebar link and the `filter[subscription]=following` request behind it. The FILTER is ported and answers `following` — the page and its link are not, so the route would answer the index page with a listing the reader cannot reach |
+| The `SubscriptionMenu` dropdown | upstream's sidebar menu with its three options. The follow BUTTON in the discussion controls is ported and does the same job with one click instead of a dropdown |
+| The `subscription:` search gambit | upstream's `SubscriptionGambit`. The FILTER is ported and answers `filter[subscription]=follow` — the gambit is not, so the search bar has no `subscription:` keyword |
 
 ---
 
-## 8. The state of the work, and what remains
+## 8. The state of the work
 
-### 8.1 DONE (committed as `6c0cad03e`)
+### 8.1 What was built
 
-**`pb/flarum/plugins/subscriptions/collection.go`**
-- `createStatesCollection(app, physical)` — the `discussion_user`
-  equivalent: `discussion` (relation), `user` (relation), `subscription`
-  (text, values `follow`/`ignore`), `last_read_post_number` (number),
-  timestamps; open read rules, closed write rules, a unique index on
-  `(discussion, user)`.
-- `allowNotificationKind(app)` — widens `forum_notifications.type` to
-  accept `newPost`. Idempotent.
-- `saveCollection(app, collection)`.
+**The plugin — `pb/flarum/plugins/subscriptions/`**
 
-**`pb/flarum/plugins/subscriptions/store.go`**
-- `type State` — `DiscussionID`, `UserID`, `Subscription`,
-  `LastReadPostNumber`, with `Follows()` / `Ignores()`.
-- `stateFor(app, discussionID, userID)` — one reader's state; an absent row
-  is the zero value, not an error.
-- `statesForDiscussion(app, discussionIDs, userID)` — the BATCHED read (one
-  query per page, not one per row). **Currently unused — wire it into the
-  relations cache (§4.4).**
-- `saveState(app, state)` — the one write path; an upsert on the pair; a
-  state with neither a subscription nor a read position DELETES the row.
-- `followers(app, discussionID)` — the notification's recipient set.
-- `followedDiscussionIDs(app, userID, subscription)` /
-  `ignoredDiscussionIDs(app, userID)` — the filter's id sets.
-- `itoa(value)` — unique bound-parameter names.
-- `preference(app, userID, key)` — reads a user preference, accepting every
-  shape the JSON column can arrive in.
+| File | What it holds |
+| --- | --- |
+| `subscriptions.go` | the plugin: the manifest, `Register` (the two migrations, the two attributes, the two attribute writers, the notification kind, the listing filter, the listing mutator, the asset bundle), `Boot`, `Shutdown` |
+| `collection.go` | the `discussion_user` equivalent and the notification-kind widening |
+| `store.go` | the state reads and writes (`State`, `readState`, `statesForDiscussion`, `saveState`, `followers`, `preference`) |
+| `attributes.go` | the read side of the two attributes and the write side of both |
+| `batch.go` | the batched read, the listing filter's clauses and the mutator's clause |
+| `notifications.go` | the `newPost` notification and the two follow-after preferences |
+| `locale/flarum-subscriptions.yml`, `build-locale.cjs` | the extension's own catalogue |
+| `subscriptions_internal_test.go` | the pure half (the filter's value resolution, the read position's reader) |
 
-**THESE TWO FILES DO NOT COMPILE YET** — they reference `SubscriptionFollow`,
-`SubscriptionIgnore`, `NotificationType`, `p.physical` and `p.repo`, none of
-which exist. They are written to be completed by `subscriptions.go`.
+**The two new core seams**
 
-### 8.2 TODO, in dependency order
-
-1. **`subscriptions.go`** — the plugin: `PluginID = "flarum/subscriptions"`,
-   `Version`, the manifest, `Register` (the two migrations, the attributes,
-   the notification type, the asset bundle), `Boot`, `Shutdown`. **This
-   unblocks the build.**
-2. **The constants** — `SubscriptionFollow = "follow"`,
-   `SubscriptionIgnore = "ignore"`, `NotificationType = "newPost"`, the
-   preference keys (`followAfterReply`, `followAfterCreate`).
-3. **The attribute seam** — `subscription` (and `lastReadPostNumber`) on
-   the `discussions` resource. Read from the batched state (§4.4).
-4. **The write seam** — the new `plugin.AttributeWriter` (§3), the module's
-   adapter in `pb/flarum/register.go`, and the call in
-   `api.Server.updateDiscussionHandler`. **This is the biggest new piece of
-   core.**
-5. **The listing filter** — `filter[subscription]`, plus hiding ignored
-   discussions from the all-discussions page. **The shape is an open
-   decision (§4.5).**
-6. **The notification** — `notifications.go`: on `EventPostCreated`, find
-   the followers, drop the poster, write one `newPost` notification each.
-   Mind the `excerpt`/`subject` the row carries.
-7. **The frontend** — the plugin package, the badge, the controls, the
-   `SubscriptionMenu`, the `/following` page, the gambit, the settings
-   switches, the locale catalogue and `build-locale.cjs`.
-8. **The build script** — add the plugin to the `PLUGINS` list in
-   `scripts/build_flarum_spa.sh`, and register it in
-   `pb/flarum/plugins.go::defaultPlugins`.
-9. **The tests** — Go tests beside the plugin (the upstream cases in §5),
-   and the Jest suite for the frontend parts.
-
-### 8.3 The open decisions
-
-| Question | The options | The recommendation |
+| Seam | Where | What it is |
 | --- | --- | --- |
-| How does a plugin write an ATTRIBUTE? | (a) a new `plugin.AttributeWriter` seam; (b) a plugin route | **(a)** — it matches upstream's wire format (§3) |
-| How does `filter[subscription]` reach the repository? | (a) a resolved id set on `DiscussionFilter`; (b) generic dbx expressions on the filter; (c) a new plugin list-filter seam | **(c)** if the id set can get large, **(a)** otherwise — **undecided** |
-| Where does the per-page state live? | (a) the core's relations cache (`discussion_relations.go`); (b) the plugin's `plugin.RequestCache` | **(a)** — the plugin cannot know the page's ids when the first row's attribute is computed |
-| Is upstream's exact notification rule reproduced? | — | **NO** (§2.3) — every follower is notified |
+| `plugin.AttributeWriter` | `pb/flarum/plugin/extenders.go`, `pb/flarum/api/api.go`, `pb/flarum/register.go` | the WRITE side of a plugin-contributed attribute — upstream's subscription is set through the discussion resource's own PATCH, with no route of its own |
+| `plugin.ListFilterContributor` + `plugin.ListMutatorContributor` | the same three files | the plugin's own listing filter and its change to the UNFILTERED listing — upstream's `Extend\SearchDriver(...)->addFilter(...)` and `->addMutator(...)` |
 
----
+**The frontend — `pb/flarum/frontend/packages/plugins/subscriptions/`**
+- `composer.json` (the name MUST be `flarum/subscriptions`, so the derived
+  id is `flarum-subscriptions` — the translation namespace with it),
+  `js/forum.js` (the badge, the follow button, the notification
+  component, the settings row), `js/admin.js` (nothing — upstream has no
+  admin setting), `js/utils/subscriptionState.js` (the three states),
+  `style.css`.
+
+**The wiring**
+- `pb/flarum/plugins.go::defaultPlugins` — the plugin is registered.
+- `scripts/build_flarum_spa.sh` — the plugin is in the `PLUGINS` list.
+- `pb/flarum/frontend/packages/core/jest.config.local.cjs` — the plugin's
+  JS tree is a Jest root.
+- `pb/flarum/frontend/packages/core/src/forum/pluginBundles.test.ts` and
+  `src/clientTranslationKeys.test.js` — the bundle and its catalogue are
+  pinned.
+
+### 8.2 The decisions that were OPEN, and how they were settled
+
+| Question | The options | What was chosen, and why |
+| --- | --- | --- |
+| How does a plugin write an ATTRIBUTE? | (a) a new `plugin.AttributeWriter` seam; (b) a plugin route | **(a)** — it matches upstream's wire format (§3), and upstream's own integration tests drive `PATCH /api/discussions/{id}` |
+| How does `filter[subscription]` reach the repository? | (a) a resolved id set on `DiscussionFilter`; (b) generic dbx expressions on the filter; (c) a new plugin list-filter seam | **(c)** — a subquery over the extension's own table, so the statement grows with the PAGE and not with the ACCOUNT. A member following five hundred discussions sends five hundred ids under (a) |
+| Where does the per-page state live? | (a) the core's relations cache; (b) the plugin's own request cache | **(b)**, with the page's ids coming from the core — the plugin cannot know the page's ids when the first row's attribute is computed, so the core HANDS them over (`plugin.Batch`, `pb/flarum/plugin/request_batch.go`) and the plugin reads the whole page in ONE query |
+| Is upstream's exact notification rule reproduced? | — | **NO** (§2.3) — every follower is notified |
+| Does the extension have a permission of its own? | — | **NO** — upstream's extension has none, and a key the administrator's grid cannot grant is a control that changes nothing |
+
+### 8.3 The traps this port walked into, and what they teach
+
+Each of these cost a debugging session, and each is a trap a reader of
+this file can fall into again.
+
+1. **A dbx EXPRESSION REACHES THE DRIVER AS WRITTEN.** The `&&`
+   spelling is PocketBase's FILTER grammar, and
+   `app.RecordQuery(...).AndWhere(dbx.NewExp("user = {:user} && …"))`
+   puts it in the SQL — where SQLite answers `near "&": syntax error`.
+   The two clauses are joined with SQL's `AND`.
+2. **dbx BINDS A PARAMETER NAME ONCE.** The filter's `follow` clause and
+   the mutator's `ignore` clause both named their parameters
+   `subscription_user` and `subscription_value`, so the SECOND clause
+   rebound them and the filter silently became the mutator's. The
+   listing answered with the wrong discussions — and the wrong answer
+   was "no discussions at all", which reads as an empty subscription
+   list rather than as a bug. **The parameter names carry the
+   subscription.**
+3. **AN ABSENT ROW IS NOT A ROW.** The batched read returns the rows
+   that EXIST, so a discussion the reader has no row for fell through
+   to a direct read — one query per discussion, which is the exact
+   shape the batch exists to avoid. The batch therefore carries the
+   set of discussions it COVERED, and a covered discussion with no row
+   is answered from the batch.
+4. **THE COLLECTION IS THE AUTHORITY ON WHAT A NOTIFICATION MAY BE.**
+   `forum_notifications.type` is a `SelectField`, and it refuses a
+   value it does not list — so `newPost` had to be added to it, or the
+   notification was silently lost.
+5. **THE `subscription` COLUMN CANNOT BE A `SelectField`.** A
+   `SelectField` requires one of its values, so a reader with NO
+   subscription could not be stored at all — and "no subscription" is
+   every reader's state before they touch anything. The column is a
+   TEXT field and the two values are validated in GO, which is where
+   upstream validates them too.
+6. **A PLUGIN'S ADMIN BUNDLE MUST EXPORT A NAMED `extend`.** The boot
+   shell reads `flarum.extensions[id].extend`, so a default export
+   sits behind a `default` key and is never seen.
+
+### 8.4 What is NOT ported, and why
+
+Upstream's `/following` index page, the `SubscriptionMenu` dropdown in
+the discussion sidebar, the `subscription:` search gambit, the
+settings-page switches for `followAfterReply` and `followAfterCreate`,
+and the `flarum/deck` integration are NOT ported.
+
+**THE TWO FOLLOW-AFTER PREFERENCES ARE READ BY THE SERVER BUT NOT
+WRITTEN BY THE UI.** `followAfterReply` and `followAfterCreate` are
+honoured — a reader who asked for them is subscribed to the discussion
+they wrote in — but there is no switch on the settings page, because
+upstream's switch lives in the `SettingsPage` component and this
+port's settings page does not carry it. **A SWITCH NOBODY CAN FLIP IS
+A CONTROL THAT CHANGES NOTHING**, so the settings-page half is left out
+rather than shipped as a dead checkbox.
 
 ## 9. Verification commands
 
 ```bash
-# The plugin package.
+# The plugin package (the pure half: the filter's values, the reader).
 go build ./pb/flarum/plugins/subscriptions/
 go test -count=1 ./pb/flarum/plugins/subscriptions/
 
 # The forum package (the plugin is registered in defaultPlugins, so this
-# exercises the migration, the attributes and the routes).
+# exercises the migration, the attributes, the write path, the filter and
+# the notification).
+go test -count=1 -run 'TestSubscriptions_' ./pb/flarum/
 go test -count=1 ./pb/flarum/
 go test -race -count=1 ./pb/flarum/
 
@@ -769,10 +806,20 @@ go test -race -count=1 ./pb/flarum/
 bash scripts/build_flarum_spa.sh
 cd pb/flarum/frontend/packages/core && npx jest --config jest.config.local.cjs
 
-# The translation keys (every `trans()` call must exist in a catalogue the
-# client loads).
-cd pb/flarum/frontend/packages/core && npx jest --config jest.config.local.cjs --testPathPattern clientTranslationKeys
+# The bundle's own pure half, and the two suites that pin the bundle and
+# its catalogue.
+cd pb/flarum/frontend/packages/core && npx jest --config jest.config.local.cjs --testPathPattern 'subscriptionState|pluginBundles|clientTranslationKeys'
 ```
+
+**THE GO TEST NAMES CARRY THE PREFIX `TestSubscriptions_`.** The upstream
+cases in §5 are mirrored one for one, and the prefix is what makes them
+findable — the whole surface is `go test -run 'TestSubscriptions_'`.
+
+**THE QUERY-COUNT GUARD IS ONE OF THEM.**
+`TestSubscriptions_ThePageCostsOneReadOfTheStateTable` counts the reads
+of `forum_discussion_states` and bounds them: the page's states are ONE
+question asked twice, and the bound rules out the shape that GROWS WITH
+THE PAGE.
 
 **A PLUGIN'S BUNDLE IS `//go:embed`-ED, SO A STAGED-BUNDLE EDIT CHANGES
 NOTHING UNTIL `go build` RE-RUNS.** This has bitten the forum before.
@@ -789,6 +836,9 @@ A 200, NOT A 404.** Every path the frontend calls must exist.
 | The plugin framework's vocabulary | `pb/flarum/plugin/extenders.go` |
 | The plugin manager | `pb/flarum/plugin/manager.go` |
 | The per-request cache | `pb/flarum/plugin/request_cache.go` |
+| The per-page batch of resource ids | `pb/flarum/plugin/request_batch.go` |
+| The attribute WRITE seam | `pb/flarum/plugin/extenders.go::AttributeWriter` and `pb/flarum/api/api.go::writeAttributes` |
+| The listing filter and mutator seams | `pb/flarum/plugin/extenders.go::ListFilterContributor` / `::ListMutatorContributor` and `pb/flarum/api/api.go::listFilterClauses` / `::listMutatorClauses` |
 | The module's wiring of extenders into the API server | `pb/flarum/register.go` (the `boot` function, ~line 456) |
 | The plugin list | `pb/flarum/plugins.go` |
 | The API server | `pb/flarum/api/api.go` |
@@ -805,5 +855,6 @@ A 200, NOT A 404.** Every path the frontend calls must exist.
 | The event bus | `pb/flarum/core/events.go` |
 | The domain model | `pb/flarum/domain/models.go` |
 | A full plugin example | `pb/flarum/plugins/polls/` |
+| **THIS PLUGIN** | `pb/flarum/plugins/subscriptions/` |
 | The frontend's plugin package layout | `pb/flarum/frontend/packages/plugins/mentions/` |
 | The build script | `scripts/build_flarum_spa.sh` |

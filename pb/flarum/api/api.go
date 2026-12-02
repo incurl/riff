@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
 
@@ -51,6 +52,26 @@ type Server struct {
 	// attributes holds the plugin-contributed attributes, keyed by
 	// resource type.
 	attributes map[string][]AttributeSource
+	// attributeWriters holds the plugin-contributed WRITE sides of the
+	// attributes.
+	//
+	// They are how a WRITABLE attribute reaches the database: upstream's
+	// subscriptions extension sets the subscription through the
+	// discussion resource's own PATCH, with no route of its own.
+	attributeWriters map[string][]AttributeWriterSource
+	// listFilters holds the plugin-contributed listing filters.
+	//
+	// They are how a plugin's own filter reaches the listing: the
+	// subscriptions extension's `filter[subscription]` is a clause over
+	// the extension's own table, and the core does not know that table.
+	listFilters map[string][]ListFilterSource
+	// listMutators holds the plugin-contributed changes to the
+	// UNFILTERED listing.
+	//
+	// They are upstream's `addMutator`: the subscriptions extension drops
+	// the discussions the reader has ignored from the all-discussions
+	// page.
+	listMutators map[string][]ListMutatorSource
 	// relationships holds the plugin-contributed relationships.
 	relationships map[string][]RelationshipSource
 	// relationshipWriters holds the plugin-contributed WRITE sides of
@@ -280,6 +301,9 @@ func NewServer(opts Options) *Server {
 		bus:                 opts.Bus,
 		renderer:            opts.Renderer,
 		attributes:          map[string][]AttributeSource{},
+		attributeWriters:    map[string][]AttributeWriterSource{},
+		listFilters:         map[string][]ListFilterSource{},
+		listMutators:        map[string][]ListMutatorSource{},
 		relationships:       map[string][]RelationshipSource{},
 		relationshipWriters: map[string][]RelationshipWriterSource{},
 		resourceSerializers: map[string]ResourceSerializer{},
@@ -360,6 +384,48 @@ func (s *Server) AddRelationship(resourceType, name, relatedType string, many bo
 func (s *Server) AddRelationshipWriter(resourceType, name string, write func(ctx context.Context, req RelationshipWriteRequest) error) {
 	s.relationshipWriters[resourceType] = append(s.relationshipWriters[resourceType], RelationshipWriterSource{
 		Name: name, Write: write,
+	})
+}
+
+// AddAttributeWriter registers the write side of a plugin-contributed
+// attribute.
+//
+// The core does not know which attributes are writable — that is the
+// extension's business — so a plugin declares it here and the core
+// calls it when a request carries the attribute.
+//
+// It is the attribute twin of [Server.AddRelationshipWriter]: upstream's
+// subscriptions extension writes the subscription through the discussion
+// resource's own PATCH, with no route of its own.
+func (s *Server) AddAttributeWriter(resourceType, name string, write func(ctx context.Context, req AttributeWriteRequest) error) {
+	s.attributeWriters[resourceType] = append(s.attributeWriters[resourceType], AttributeWriterSource{
+		Name: name, Write: write,
+	})
+}
+
+// AddListFilter registers a plugin-contributed listing filter.
+//
+// The core does not know which filters exist — that is the extension's
+// business — so a plugin declares one here and the core asks it for a
+// clause when the request carries the filter.
+//
+// It is upstream's `Extend\SearchDriver(...)->addFilter(...)`: the
+// subscriptions extension's `filter[subscription]` is a clause over the
+// extension's own table.
+func (s *Server) AddListFilter(resourceType, name string, clause func(ctx context.Context, req ListFilterRequest) (dbx.Expression, error)) {
+	s.listFilters[resourceType] = append(s.listFilters[resourceType], ListFilterSource{
+		Name: name, Clause: clause,
+	})
+}
+
+// AddListMutator registers a plugin's change to the UNFILTERED listing.
+//
+// It is upstream's `Extend\SearchDriver(...)->addMutator(...)`: the
+// subscriptions extension's `HideIgnoredFromAllDiscussionsPage` drops the
+// discussions the reader has ignored from the all-discussions page.
+func (s *Server) AddListMutator(resourceType string, mutate func(ctx context.Context, req ListMutatorRequest) (dbx.Expression, error)) {
+	s.listMutators[resourceType] = append(s.listMutators[resourceType], ListMutatorSource{
+		Mutate: mutate,
 	})
 }
 
@@ -511,6 +577,67 @@ type RelationshipWriterSource struct {
 	Write func(ctx context.Context, req RelationshipWriteRequest) error
 }
 
+// AttributeWriterSource is a plugin's write side of an attribute.
+type AttributeWriterSource struct {
+	// Name is the attribute name.
+	Name string
+	// Write applies the attribute's value to the record.
+	Write func(ctx context.Context, req AttributeWriteRequest) error
+}
+
+// ListFilterSource is a plugin's own listing filter.
+type ListFilterSource struct {
+	// Name is the filter's name, e.g. "subscription".
+	Name string
+	// Clause builds the filter's clause.
+	//
+	// It returns nil when the request carries no such filter.
+	Clause func(ctx context.Context, req ListFilterRequest) (dbx.Expression, error)
+}
+
+// ListFilterRequest is what a list filter receives.
+type ListFilterRequest struct {
+	// ActorID is the acting user's id, empty for anonymous.
+	ActorID string
+	// Values are the filter's values, as the request carried them.
+	Values []string
+	// Negated reports whether the request carried the NEGATED spelling.
+	Negated bool
+}
+
+// ListMutatorSource is a plugin's change to the unfiltered listing.
+type ListMutatorSource struct {
+	// Mutate builds the mutator's clause.
+	//
+	// It returns nil when the mutator has nothing to say.
+	Mutate func(ctx context.Context, req ListMutatorRequest) (dbx.Expression, error)
+}
+
+// ListMutatorRequest is what a list mutator receives.
+type ListMutatorRequest struct {
+	// ActorID is the acting user's id, empty for anonymous.
+	ActorID string
+}
+
+// AttributeWriteRequest is what an attribute writer receives.
+type AttributeWriteRequest struct {
+	// ActorID is the acting user's id, empty for anonymous.
+	ActorID string
+	// RecordID is the id of the record the attribute belongs to.
+	RecordID string
+	// Type is the JSON:API resource type.
+	Type string
+	// Value is the value the client sent.
+	//
+	// It is `any`, because the client sent JSON: an attribute may be a
+	// string, a number, a boolean or null, and the plugin decides what
+	// its own attribute means. A nil value is an EXPLICIT null — the
+	// client sent it — and not an absent attribute.
+	Value any
+	// Creating reports whether the record is being created.
+	Creating bool
+}
+
 // PostContributor contributes to a post as it is CREATED.
 //
 // It is upstream's `Post\Event\Saving` listener, adapted to a seam: a
@@ -570,6 +697,142 @@ type RelationshipWriteRequest struct {
 	IDs []string
 	// Creating reports whether the record is being created.
 	Creating bool
+}
+
+// listMutatorClauses builds the clauses the plugins' own mutators ask for.
+//
+// It is upstream's `Extend\SearchDriver(...)->addMutator(...)`: the
+// subscriptions extension's `HideIgnoredFromAllDiscussionsPage` drops the
+// discussions the reader has ignored, and it does so ONLY on the
+// all-discussions page.
+//
+// **THE CORE DECIDES WHEN THE LISTING IS UNFILTERED.** The mutator does
+// not get to decide: a plugin that dropped the ignored discussions from
+// a FILTERED listing would hide a discussion the reader asked for by
+// name — and the reader's own "show me what I follow" filter would
+// answer with the ignored discussions in it.
+func (s *Server) listMutatorClauses(ctx context.Context, e *core.RequestEvent, resourceType string, unfiltered bool) ([]dbx.Expression, error) {
+	sources := s.listMutators[resourceType]
+	if len(sources) == 0 || !unfiltered {
+		return nil, nil
+	}
+
+	actorID := s.actor(e).ID()
+
+	var clauses []dbx.Expression
+	for _, source := range sources {
+		clause, err := source.Mutate(ctx, ListMutatorRequest{
+			ActorID: actorID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if clause == nil {
+			continue
+		}
+
+		clauses = append(clauses, clause)
+	}
+
+	return clauses, nil
+}
+
+// listFilterClauses builds the clauses the plugins' own filters ask for.
+// It is upstream's `Extend\SearchDriver(...)->addFilter(...)`: the
+// subscriptions extension adds `filter[subscription]` to the discussion
+// searcher, and the core does not know that filter or the table it reads.
+//
+// **THE NEGATED SPELLING IS A SEPARATE FILTER.** A request may carry
+// `filter[subscription]=follow` AND `filter[-subscription]=ignore`, and
+// they are two questions with two answers — so each is asked separately
+// and both clauses apply.
+//
+// **A FILTER THE REQUEST DOES NOT CARRY IS NOT ASKED FOR.** The plugin
+// returns nil for it, and the listing is the core's listing.
+func (s *Server) listFilterClauses(ctx context.Context, e *core.RequestEvent, resourceType string) ([]dbx.Expression, error) {
+	sources := s.listFilters[resourceType]
+	if len(sources) == 0 {
+		return nil, nil
+	}
+
+	query := e.Request.URL.Query()
+	actorID := s.actor(e).ID()
+
+	var clauses []dbx.Expression
+	for _, source := range sources {
+		for _, spelling := range []struct {
+			key     string
+			negated bool
+		}{
+			{key: "filter[" + source.Name + "]"},
+			{key: "filter[-" + source.Name + "]", negated: true},
+		} {
+			values := query[spelling.key]
+			if len(values) == 0 {
+				continue
+			}
+
+			clause, err := source.Clause(ctx, ListFilterRequest{
+				ActorID: actorID,
+				Values:  values,
+				Negated: spelling.negated,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if clause == nil {
+				continue
+			}
+
+			clauses = append(clauses, clause)
+		}
+	}
+
+	return clauses, nil
+}
+
+// writeAttributes applies the writable attributes a request carries.
+//
+// It is the attribute twin of [Server.writeRelationships], and it exists
+// for the same reason: upstream's subscriptions extension sets the
+// subscription through the discussion resource's own PATCH
+// (`data.attributes.subscription`), with no route of its own, so the core
+// needs a seam for a plugin to consume a scalar attribute.
+//
+// **AN ATTRIBUTE THE REQUEST DOES NOT CARRY IS LEFT ALONE.** Upstream's
+// own test `updating_a_discussion_without_attributes_leaves_the_
+// subscription_alone` pins this: a PATCH may carry only relationships
+// (moving a discussion to another tag, for instance), and it must not
+// clear the reader's subscription.
+//
+// **AN EXPLICIT NULL IS NOT AN ABSENT ATTRIBUTE.** The client sent the
+// null, and upstream's nullable attribute is cleared by it — which is how
+// a reader unfollows a discussion.
+func (s *Server) writeAttributes(e *core.RequestEvent, resourceType, recordID string, creating bool, attributes map[string]any) error {
+	writers := s.attributeWriters[resourceType]
+	if len(writers) == 0 || len(attributes) == 0 {
+		return nil
+	}
+
+	for _, writer := range writers {
+		value, present := attributes[writer.Name]
+		if !present {
+			continue
+		}
+
+		request := AttributeWriteRequest{
+			ActorID:  s.actor(e).ID(),
+			RecordID: recordID,
+			Type:     resourceType,
+			Value:    value,
+			Creating: creating,
+		}
+		if err := writer.Write(s.serverContext(), request); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // writeRelationships applies the writable relationships a request

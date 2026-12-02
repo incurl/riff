@@ -1,0 +1,20 @@
+/* The subscription badges on a discussion. */
+
+/*
+ * The badges are the core's `Badge` component with a `type` of
+ * `following` or `ignoring`, so the colours come from the forum's own
+ * theme variables. The rule below only fixes the ICON's baseline, which
+ * the core's badge does not carry: a `fa-eye-slash` sits lower than a
+ * `fa-star` beside it, and the two badges on one discussion would sit at
+ * different heights.
+ */
+.Badge-following,
+.Badge-ignoring {
+  align-items: center;
+  display: inline-flex;
+}
+
+.Badge-following .icon,
+.Badge-ignoring .icon {
+  line-height: 1;
+}

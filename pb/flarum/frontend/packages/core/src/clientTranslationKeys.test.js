@@ -175,6 +175,24 @@ describe('the client translation keys', () => {
     expect(have.has('flarum-mentions.forum.notifications.user_mentioned_text')).toBe(true);
   });
 
+  it('the subscriptions extension has a catalogue of its own', () => {
+    // An extension's keys reach the client only through its own `Locale`
+    // bundle. The subscriptions extension ships one, because its badge,
+    // its follow button and its notification all ask for
+    // `flarum-subscriptions.forum.…` keys — and the shell adds the core
+    // catalogue plus the ACTIVE locale's, neither of which carries an
+    // extension's namespace.
+    const have = clientCatalogues();
+
+    expect(have.has('flarum-subscriptions.forum.badge.following_tooltip')).toBe(true);
+    expect(have.has('flarum-subscriptions.forum.badge.ignoring_tooltip')).toBe(true);
+    expect(have.has('flarum-subscriptions.forum.discussion_controls.follow_button')).toBe(true);
+    expect(have.has('flarum-subscriptions.forum.discussion_controls.unfollow_button')).toBe(true);
+    expect(have.has('flarum-subscriptions.forum.discussion_controls.unignore_button')).toBe(true);
+    expect(have.has('flarum-subscriptions.forum.notifications.new_post_text')).toBe(true);
+    expect(have.has('flarum-subscriptions.forum.settings.notify_new_post_label')).toBe(true);
+  });
+
   it('the posts sort control has the accessible label it asks for', () => {
     const have = clientCatalogues();
 

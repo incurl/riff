@@ -47,6 +47,7 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/incurl/riff/markdown"
@@ -533,6 +534,51 @@ func (m *Module) boot(ctx context.Context) error {
 						Creating:  req.Creating,
 						Can:       m.pluginCan(ctx, req.ActorID),
 						CanScoped: m.pluginCanScoped(ctx, req.ActorID),
+					})
+				})
+		}
+		// The WRITE side of a plugin-contributed attribute: upstream's
+		// subscriptions extension sets the subscription through the
+		// discussion resource's own PATCH, with no route of its own, so
+		// the core needs a seam for a plugin to consume a scalar
+		// attribute.
+		for _, writer := range extenders.AttributeWriters() {
+			m.api.AddAttributeWriter(writer.Resource, writer.Name,
+				func(ctx context.Context, req api.AttributeWriteRequest) error {
+					return writer.Write(ctx, &plugin.AttributeWriteRequest{
+						App:      m.app,
+						ActorID:  req.ActorID,
+						RecordID: req.RecordID,
+						Type:     req.Type,
+						Value:    req.Value,
+						Creating: req.Creating,
+					})
+				})
+		}
+		// The plugin's own listing filters: upstream's
+		// `Extend\SearchDriver(...)->addFilter(...)`. The subscriptions
+		// extension's `filter[subscription]` is a clause over the
+		// extension's own table, and the core does not know that table.
+		for _, filter := range extenders.ListFilters() {
+			m.api.AddListFilter(filter.Resource, filter.Name,
+				func(ctx context.Context, req api.ListFilterRequest) (dbx.Expression, error) {
+					return filter.Clause(ctx, &plugin.ListFilterRequest{
+						App:     m.app,
+						ActorID: req.ActorID,
+						Values:  req.Values,
+						Negated: req.Negated,
+					})
+				})
+		}
+		// The plugins' own changes to the UNFILTERED listing: upstream's
+		// `addMutator`. The subscriptions extension drops the discussions
+		// the reader has ignored from the all-discussions page.
+		for _, mutator := range extenders.ListMutators() {
+			m.api.AddListMutator(mutator.Resource,
+				func(ctx context.Context, req api.ListMutatorRequest) (dbx.Expression, error) {
+					return mutator.Mutate(ctx, &plugin.ListMutatorRequest{
+						App:     m.app,
+						ActorID: req.ActorID,
 					})
 				})
 		}

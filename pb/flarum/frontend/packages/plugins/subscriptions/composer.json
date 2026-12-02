@@ -1,0 +1,10 @@
+{
+  "name": "flarum/subscriptions",
+  "description": "Follow discussions in the riff forum and be notified of their replies.",
+  "type": "flarum-extension",
+  "version": "1.0.0",
+  "license": "MIT",
+  "require": {
+    "flarum/core": "^2.0.0"
+  }
+}

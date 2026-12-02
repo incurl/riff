@@ -5,6 +5,85 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE SUBSCRIPTIONS EXTENSION WRITES THROUGH THE DISCUSSION'S OWN PATCH, NOT A ROUTE (2026-12-02)
+
+The `flarum/subscriptions` extension is ported: a reader FOLLOWS a
+discussion to be told about its replies, or IGNORES it to keep it out of
+the way.
+
+**UPSTREAM HAS NO ROUTE FOR IT.** The whole write path is
+`PATCH /api/discussions/{id}` with `data.attributes.subscription`, and the
+frontend calls it with `discussion.save({ subscription: 'follow' })`. A
+plugin route would have been cheaper — the likes, polls and gamification
+extensions all have one — and it would have DIVERGED from the contract:
+upstream's own integration tests drive the PATCH, and a client written
+against upstream would answer 404 on a route riff does not have.
+
+**SO THE CORE NEEDED A NEW SEAM.** `plugin.AttributeWriter` is the write
+side of a plugin-contributed attribute — the twin of the existing
+`plugin.AttributeContributor`, which is the read side. The core does not
+know which attributes are writable: that is the extension's business, so
+a plugin declares it and the core calls it when the request carries the
+attribute.
+
+**AN ATTRIBUTE THE REQUEST DOES NOT CARRY IS LEFT ALONE, AND AN EXPLICIT
+NULL IS NOT AN ABSENT ONE.** A PATCH may carry only relationships, and it
+must not clear the reader's subscription; a reader unfollows by sending
+an explicit null. Upstream's setter draws the same line, and so does the
+core: the writer is called only for an attribute the request actually
+carried.
+
+**THE NOTIFICATION RULE IS UPSTREAM'S `notify_for_all_posts` BEHAVIOUR,
+APPLIED UNCONDITIONALLY.** Upstream notifies a follower only when the new
+post is EXACTLY the next one they have not read (`last_read_post_number
+=== lastPostNumber - 1`), which needs read-state arithmetic and is a rate
+limiter on the notification. This port keeps the read-state — the
+frontend's existing `markAsRead` UI needs it — but notifies every follower
+of every reply.
+
+**THE TWO HALVES HAVE TO MOVE TOGETHER.** A port that had read-state but
+kept upstream's exact rule would be faithful; a port that dropped
+read-state but kept the rule would notify NOBODY, because nothing would
+ever set `last_read_post_number` to exactly `lastPostNumber - 1`. The
+cost is stated plainly: a member following a busy discussion gets one
+notification per reply. The `notify_for_all_posts` preference is therefore
+always effectively ON here, and the switch is NOT ported — a control that
+toggles nothing is worse than no control.
+
+**THE LISTING FILTER IS A SUBQUERY, NOT A RESOLVED ID SET.** The
+alternative — the handler resolves `filter[subscription]` to the ids the
+reader follows and the repository adds `id IN (…)` — puts every id the
+reader follows into the statement, so a member following five hundred
+discussions sends five hundred ids and the statement grows with the
+ACCOUNT rather than with the PAGE. The subquery over the extension's own
+table is upstream's own shape (`whereIn('discussions.id', …)`), and it
+grows with neither.
+
+**AND THE PARAMETER NAMES CARRY THE SUBSCRIPTION.** dbx binds a parameter
+name ONCE: a repeated name binds every clause to the later value. The
+filter's `follow` clause and the mutator's `ignore` clause both name the
+same table, so with the same parameter names the SECOND clause rebound
+them and the filter silently became the mutator's — the listing answered
+with the wrong discussions, and the wrong answer was "no discussions at
+all", which reads as an empty subscription list rather than as a bug.
+
+**THE PAGE'S STATES ARE ONE QUERY, AND THE CORE HANDS OVER THE PAGE'S
+IDS.** An attribute is computed for EVERY discussion on a page, so a
+per-discussion read is one query per row. The plugin cannot know the
+page's ids when the first row's attribute is computed, so the core hands
+them over (`plugin.Batch`) and the plugin reads the whole page at once.
+The batch also carries the set of discussions it COVERED: a reader with no
+row for a discussion the batch spoke about is answered from the batch, and
+not read again.
+
+**THE EXTENSION HAS NO PERMISSION OF ITS OWN.** Upstream's extension has
+none either, because every member may subscribe to any discussion they can
+see. A permission key the administrator's grid cannot grant is a control
+that changes nothing.
+
+See `docs/handoff/subscriptions-extension.md` for the upstream contract in
+full, and `pb/flarum/plugins/subscriptions/` for the port.
+
 ## A CLIENT `trans()` KEY THAT NO CATALOGUE CARRIES RENDERS THE RAW KEY (2026-12-02)
 
 A reader reported:

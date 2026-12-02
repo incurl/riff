@@ -33,7 +33,12 @@ import (
 //
 // The polls extension is in the list because it shipped one FIRST — it is the
 // reference implementation, and the four below had the same gap.
-var localePlugins = []string{"polls", "lock", "sticky", "suspend", "likes"}
+//
+// The subscriptions extension is here for the same reason: its bundle asks
+// for `flarum-subscriptions.forum.…` keys, and the shell adds the core
+// catalogue plus the ACTIVE locale's — neither of which carries an
+// extension's namespace.
+var localePlugins = []string{"polls", "lock", "sticky", "suspend", "likes", "subscriptions"}
 
 // TestFrontendBundles_EveryPluginWithLabelsShipsItsCatalogue pins that the
 // catalogue is embedded and advertised.

@@ -1,13 +1,9 @@
 package subscriptions
 
 import (
-	"strings"
-
 	"github.com/pkg/errors"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
-
-	"github.com/incurl/riff/pb/flarum/repository"
 )
 
 // State is one reader's relationship with one discussion.
@@ -38,12 +34,12 @@ func (s State) Follows() bool { return s.Subscription == SubscriptionFollow }
 // Ignores reports whether the state is an `ignore`.
 func (s State) Ignores() bool { return s.Subscription == SubscriptionIgnore }
 
-// stateFor returns the reader's state for one discussion.
+// readState returns the reader's state for one discussion.
 //
 // A reader with no row is not an error: it is a reader with no
 // subscription and nothing read, which is every reader's state before they
 // touch anything. The zero value is the answer.
-func (p *Plugin) stateFor(app core.App, discussionID, userID string) (State, error) {
+func (p *Plugin) readState(app core.App, discussionID, userID string) (State, error) {
 	if discussionID == "" || userID == "" {
 		return State{}, nil
 	}
@@ -92,16 +88,18 @@ func (p *Plugin) statesForDiscussion(app core.App, discussionIDs []string, userI
 		return states, errors.Wrap(err, "subscriptions: the state collection is missing")
 	}
 
-	placeholders := make([]string, 0, len(discussionIDs))
-	params := dbx.Params{"user": userID}
-	for index, id := range discussionIDs {
-		placeholders = append(placeholders, "{:discussion"+itoa(index)+"}")
-		params["discussion"+itoa(index)] = id
-	}
+	placeholders, params := discussionIDList(discussionIDs)
+	params["user"] = userID
 
 	var records []*core.Record
+	// **THE CLAUSE IS SQL, NOT POCKETBASE'S FILTER GRAMMAR.** The `&&`
+	// spelling is the filter grammar's, and dbx expressions reach the
+	// driver as written — so `user = {:user} && discussion IN (…)`
+	// reached SQLite as `WHERE user = ? && discussion IN (?)` and
+	// answered "near \"&\": syntax error". The two clauses are joined
+	// with SQL's `AND`.
 	err = app.RecordQuery(collection).
-		AndWhere(dbx.NewExp("user = {:user} && discussion IN ("+strings.Join(placeholders, ", ")+")", params)).
+		AndWhere(dbx.NewExp("user = {:user} AND discussion IN ("+placeholders+")", params)).
 		All(&records)
 	if err != nil {
 		return states, errors.Wrap(err, "subscriptions: the states could not be read")
@@ -213,71 +211,6 @@ func (p *Plugin) followers(app core.App, discussionID string) ([]string, error) 
 	return followers, nil
 }
 
-// followedDiscussionIDs returns the ids of the discussions a reader
-// follows.
-//
-// It answers the `filter[subscription]=follow` listing: the reader's own
-// followed discussions, as a SET, so the listing can ask for "these ids"
-// rather than for a join.
-//
-// The set is read as ids and not as rows because the listing only needs to
-// know WHICH discussions, and a `find` on a page of twenty is twenty rows
-// the listing will read anyway.
-func (p *Plugin) followedDiscussionIDs(app core.App, userID, subscription string) ([]string, error) {
-	if userID == "" || subscription == "" {
-		return nil, nil
-	}
-
-	collection, err := app.FindCollectionByNameOrId(p.physical)
-	if err != nil {
-		return nil, errors.Wrap(err, "subscriptions: the state collection is missing")
-	}
-
-	var records []*core.Record
-	err = app.RecordQuery(collection).
-		AndWhere(dbx.HashExp{"user": userID, "subscription": subscription}).
-		All(&records)
-	if err != nil {
-		return nil, errors.Wrap(err, "subscriptions: the subscriptions could not be read")
-	}
-
-	ids := make([]string, 0, len(records))
-	for _, record := range records {
-		if id := record.GetString("discussion"); id != "" {
-			ids = append(ids, id)
-		}
-	}
-
-	return ids, nil
-}
-
-// ignoredDiscussionIDs returns the ids of the discussions a reader
-// ignores.
-//
-// It answers upstream's `HideIgnoredFromAllDiscussionsPage`: the
-// all-discussions page drops the discussions the reader has muted.
-func (p *Plugin) ignoredDiscussionIDs(app core.App, userID string) ([]string, error) {
-	return p.followedDiscussionIDs(app, userID, SubscriptionIgnore)
-}
-
-// itoa formats a small integer, for the bound parameter names.
-//
-// The names have to be UNIQUE per clause: dbx binds a name once, and a
-// repeated name binds every clause to the later value — which is how a
-// filter that should match two different discussions matches neither.
-func itoa(value int) string {
-	if value == 0 {
-		return "0"
-	}
-
-	digits := make([]byte, 0, 8)
-	for value > 0 {
-		digits = append([]byte{byte('0' + value%10)}, digits...)
-		value /= 10
-	}
-	return string(digits)
-}
-
 // preference reads one of the reader's subscription preferences.
 //
 // The preferences live in the account's forum profile, and they are the
@@ -290,7 +223,7 @@ func itoa(value int) string {
 // every shape the column can carry. A reader that only handled a map would
 // read EVERY account as having no preferences, so every switch would read
 // as off.
-func (p *Plugin) preference(app core.App, userID, key string) bool {
+func (p *Plugin) preference(_ core.App, userID, key string) bool {
 	if userID == "" || key == "" {
 		return false
 	}

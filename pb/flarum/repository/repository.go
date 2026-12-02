@@ -764,6 +764,21 @@ type DiscussionFilter struct {
 	// `DiscussionResource::sorts()` names the same set. An unknown sort
 	// falls back to the most recent activity.
 	Sort string
+	// ExtraExpressions are the plugin-contributed listing clauses.
+	//
+	// They are the plugin's own question about the listing — the
+	// subscriptions extension's `filter[subscription]`, which is a
+	// subquery over the extension's own table.
+	//
+	// **THEY ARE CLAUSES, NOT A POST-FILTER.** A post-filter only ever
+	// sees the page that was already fetched: with a page size of 20 and
+	// a subscription on 3 of 50 discussions, filtering the page in
+	// memory shows the subscribed discussions only when they happen to be
+	// among the 20 most recent — and the COUNT query, which cannot see
+	// the page at all, reports the unfiltered total. Expressing it as a
+	// clause makes the rows, their count and the pagination offsets
+	// agree.
+	ExtraExpressions []dbx.Expression
 }
 
 // discussionOrderBy maps a sort name to the database ordering.
@@ -869,6 +884,12 @@ func (r *Repository) ListDiscussions(filter DiscussionFilter, limit, offset int)
 		}
 		extra = append(extra, membership)
 	}
+
+	// The plugins' own clauses about the listing (the subscriptions
+	// extension's `filter[subscription]`). They are appended to the
+	// core's, so a listing that combines a plugin filter with a tag
+	// filter asks for BOTH.
+	extra = append(extra, filter.ExtraExpressions...)
 
 	// The clauses are joined with SQL's `AND`, not PocketBase's filter
 	// `&&`: `CountRecords` and `RecordQuery` take dbx expressions, which

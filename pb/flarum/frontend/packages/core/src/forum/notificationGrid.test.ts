@@ -65,6 +65,13 @@ describe('the notification grid', () => {
     const mentions = readSource('../../../plugins/mentions/js/forum.js');
     expect(mentions).toMatch(/notificationTypes/);
     expect(mentions).toMatch(/items\.add\('userMentioned'/);
+
+    // The subscriptions extension's kind is upstream's `newPost` — the
+    // name the SERVER sends, because the SPA looks the component up by
+    // it.
+    const subscriptions = readSource('../../../plugins/subscriptions/js/forum.js');
+    expect(subscriptions).toMatch(/notificationTypes/);
+    expect(subscriptions).toMatch(/items\.add\('newPost'/);
   });
 
   it('names the grid by PATH, because it lives in a lazy chunk', () => {
@@ -76,5 +83,8 @@ describe('the notification grid', () => {
 
     const mentions = readSource('../../../plugins/mentions/js/forum.js');
     expect(mentions).toMatch(/extendMethod\('flarum\/forum\/components\/NotificationGrid', 'notificationTypes'/);
+
+    const subscriptions = readSource('../../../plugins/subscriptions/js/forum.js');
+    expect(subscriptions).toMatch(/extendMethod\('flarum\/forum\/components\/NotificationGrid', 'notificationTypes'/);
   });
 });

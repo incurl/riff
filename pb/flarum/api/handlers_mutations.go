@@ -318,8 +318,21 @@ func (s *Server) updateDiscussionHandler(e *core.RequestEvent) error {
 		}
 	}
 
-	// A plugin may own a writable relationship on the discussion (the
-	// tags extension owns `tags`).
+	// A plugin may own a writable ATTRIBUTE on the discussion (the
+	// subscriptions extension owns `subscription` and
+	// `lastReadPostNumber`), and a writable RELATIONSHIP (the tags
+	// extension owns `tags`).
+	//
+	// **THE ATTRIBUTES COME FIRST**, because upstream's subscription
+	// setter and its read-state setter share one row: upstream defers
+	// the subscription write to the discussion's `afterSave` callback
+	// precisely so that the read-state write — which may create the row
+	// first — is not overwritten. Writing the read state first and the
+	// subscription second keeps that order.
+	if err := s.writeAttributes(e, TypeDiscussion, discussion.ID, false, body.Data.Attributes); err != nil {
+		return fail(e, errValidation(err.Error()))
+	}
+
 	if err := s.writeRelationships(e, TypeDiscussion, discussion.ID, false, body.Data.Relationships); err != nil {
 		return fail(e, errValidation(err.Error()))
 	}

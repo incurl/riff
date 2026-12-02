@@ -13,6 +13,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/plugins/sitemap"
 	"github.com/incurl/riff/pb/flarum/plugins/statistics"
 	"github.com/incurl/riff/pb/flarum/plugins/sticky"
+	"github.com/incurl/riff/pb/flarum/plugins/subscriptions"
 	"github.com/incurl/riff/pb/flarum/plugins/suspend"
 	"github.com/incurl/riff/pb/flarum/plugins/tags"
 	"github.com/incurl/riff/pb/flarum/plugins/uploads"
@@ -47,6 +48,7 @@ func defaultPlugins() []plugin.Plugin {
 		mentions.New(),
 		gamification.New(),
 		polls.New(),
+		subscriptions.New(),
 		statistics.New(),
 		sitemap.New(),
 		chinese.New(),

@@ -102,6 +102,11 @@ func withRequestCaches(e *core.RequestEvent) error {
 	ctx := e.Request.Context()
 	ctx = domain.WithPermissionCache(ctx)
 	ctx = plugin.WithRequestCache(ctx)
+	// The page's resource ids, handed to the plugins so their
+	// per-resource reads can be batched. The batch is primed by the
+	// handler that knows the page — the listing handler — so the first
+	// discussion that asks for its subscription gets the whole page's.
+	ctx = plugin.WithBatch(ctx)
 	// The batched relations of the discussions a page holds. The batch is
 	// primed by the handler that knows the page, so the first discussion
 	// that asks for its posts or its tags gets the whole page's.

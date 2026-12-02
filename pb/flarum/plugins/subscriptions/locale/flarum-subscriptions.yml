@@ -1,0 +1,46 @@
+# The Subscriptions extension's English catalogue.
+#
+# Upstream's namespace is `flarum-subscriptions:`, and this port keeps it:
+# the frontend's `trans()` calls name upstream's keys, so a reader
+# comparing the catalogues sees the same thing.
+#
+# **THE CATALOGUE IS LOAD-BEARING, NOT DECORATION.** The shell adds the
+# core catalogue plus the ACTIVE locale's, and neither carries an
+# extension's namespace. Without this file every `trans()` call in the
+# bundle renders the raw key — the badge's tooltip reads
+# "flarum-subscriptions.forum.badge.following_tooltip" instead of
+# "Following", and the follow button reads
+# "flarum-subscriptions.forum.discussion_controls.follow_button" instead
+# of "Follow".
+#
+# **THE `=>` REFERENCES ARE WRITTEN OUT.** Upstream's own catalogue uses
+# them heavily (`follow_button: => flarum-subscriptions.ref.follow`), but
+# this port's compiler resolves a reference against ONE file — so a
+# cross-file reference fails the build rather than rendering. The
+# repeated words are therefore spelled out.
+#
+# Only the keys THIS PORT renders are carried. Upstream's catalogue also
+# holds the `/following` index page, the `SubscriptionMenu` dropdown, the
+# settings-page switches and the email templates — surfaces this port
+# does not have (see `docs/handoff/subscriptions-extension.md` §7), and
+# a key for a surface that does not exist is a key nothing reads.
+flarum-subscriptions:
+  forum:
+    # The tooltips on the discussion badges.
+    badge:
+      following_tooltip: Following
+      ignoring_tooltip: Ignoring
+
+    # The labels on the discussion control buttons.
+    discussion_controls:
+      follow_button: Follow
+      unfollow_button: Unfollow
+      unignore_button: Unignore
+
+    # The text of the notification a reply produces.
+    notifications:
+      new_post_text: '{username} posted'
+
+    # The labels on the settings page's notification grid.
+    settings:
+      notify_new_post_label: Someone posts in a discussion I'm following

@@ -239,7 +239,7 @@ func TestForum_ExtensionManifestIsServed(t *testing.T) {
 	want := []string{
 		"riff/tags", "riff/likes", "riff/uploads",
 		"flarum/lock", "flarum/sticky", "flarum/suspend", "flarum/markdown", "flarum/mentions",
-		"flarum/statistics",
+		"flarum/statistics", "flarum/subscriptions",
 		"fof/gamification", "fof/polls", "fof/sitemap",
 	}
 
@@ -255,7 +255,7 @@ func TestForum_ExtensionManifestIsServed(t *testing.T) {
 func TestForum_PluginCollectionsAreCreated(t *testing.T) {
 	app, _ := newTestForum(t)
 
-	for _, name := range []string{"forum_tags", "forum_likes", "forum_files"} {
+	for _, name := range []string{"forum_tags", "forum_likes", "forum_files", "forum_discussion_states"} {
 		_, err := app.FindCollectionByNameOrId(name)
 		require.NoErrorf(t, err, "the %q collection should exist", name)
 	}

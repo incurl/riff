@@ -11,6 +11,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/incurl/riff/pb/flarum/domain"
+	"github.com/incurl/riff/pb/flarum/plugin"
 	"github.com/incurl/riff/pb/flarum/repository"
 	"github.com/incurl/riff/pb/umbrella"
 )
@@ -42,14 +43,42 @@ func (s *Server) listDiscussionsHandler(e *core.RequestEvent) error {
 		Sort: strings.TrimSpace(query.Get("sort")),
 	}
 
-	// A hidden tag hides its discussions from the ALL-DISCUSSIONS page only —
-	// upstream's `HideHiddenTagsFromAllDiscussionsPage`, which does nothing
-	// once any filter (or a full-text search) is in play.
+	// The plugins' own filters (the subscriptions extension's
+	// `filter[subscription]`). They are CLAUSES, so the rows, their count
+	// and the pagination offsets agree.
+	pluginClauses, err := s.listFilterClauses(e.Request.Context(), e, TypeDiscussion)
+	if err != nil {
+		return fail(e, errInternal("The discussions could not be loaded.", err))
+	}
+	filter.ExtraExpressions = pluginClauses
+
+	// The listing is UNFILTERED when the reader asked for no tag, no user,
+	// no state and no search term.
 	//
-	// The tag filter is what makes this load-bearing: a tag page must keep
-	// showing a hidden tag's discussions, or the page an operator is looking
-	// at goes blank the moment they hide the tag.
-	filter.ExcludeHiddenTags = filter.UserID == "" && len(filter.TagFilters) == 0 && filter.State == "" && filter.Search == ""
+	// **THE QUESTION IS ASKED ONCE.** A hidden tag hides its discussions
+	// from the ALL-DISCUSSIONS page only (upstream's
+	// `HideHiddenTagsFromAllDiscussionsPage`, which does nothing once any
+	// filter — or a full-text search — is in play), and a plugin's own
+	// mutator applies to the same page. Two copies of this question would
+	// drift, and a listing that hid the hidden tags on one page and the
+	// ignored discussions on another would be two different rules for one
+	// idea.
+	unfiltered := filter.UserID == "" && len(filter.TagFilters) == 0 && filter.State == "" && filter.Search == ""
+
+	// The tag filter is what makes the hidden-tag rule load-bearing: a tag
+	// page must keep showing a hidden tag's discussions, or the page an
+	// operator is looking at goes blank the moment they hide the tag.
+	filter.ExcludeHiddenTags = unfiltered
+
+	// The plugins' own changes to the UNFILTERED listing — upstream's
+	// `addMutator`. The subscriptions extension drops the discussions the
+	// reader has ignored, and it does so ONLY here: once any filter is in
+	// play, the reader is asking for something specific.
+	mutatorClauses, err := s.listMutatorClauses(e.Request.Context(), e, TypeDiscussion, unfiltered)
+	if err != nil {
+		return fail(e, errInternal("The discussions could not be loaded.", err))
+	}
+	filter.ExtraExpressions = append(filter.ExtraExpressions, mutatorClauses...)
 
 	// Pinned discussions float to the top, which is upstream's
 	// `PinStickiedDiscussionsToTop`.
@@ -72,6 +101,16 @@ func (s *Server) listDiscussionsHandler(e *core.RequestEvent) error {
 		discussionIDs = append(discussionIDs, discussion.ID)
 	}
 	s.primeDiscussionRelations(e.Request.Context(), discussionIDs)
+
+	// The page's ids go to the plugins too, so a plugin whose attribute
+	// is per-discussion (the subscriptions extension's subscription and
+	// read position) reads the WHOLE PAGE in one query instead of one
+	// query per row.
+	//
+	// **THE PLUGIN CANNOT KNOW THE PAGE'S IDS BY ITSELF** — its
+	// attribute is computed for the first discussion before this
+	// handler has rendered any of them.
+	plugin.BatchFrom(e.Request.Context()).Set(plugin.BatchDiscussions, discussionIDs)
 
 	for _, discussion := range discussions {
 		resource, err := s.discussionResource(e, discussion)

@@ -67,8 +67,20 @@ func createStatesCollection(app core.App, physical string) error {
 		// shape, and it keeps the "no subscription" state an ABSENT
 		// value rather than a third option — which is what upstream's
 		// nullable enum means.
-		Values: []string{SubscriptionFollow, SubscriptionIgnore},
-		Max:    20,
+		//
+		// **A SELECT FIELD CANNOT BE THE COLUMN.** A PocketBase
+		// `SelectField` requires one of its values, so a reader with no
+		// subscription could not be stored at all — and "no
+		// subscription" is every reader's state before they touch
+		// anything.
+		//
+		// **THE TWO VALUES ARE VALIDATED IN GO, NOT BY THE COLUMN.**
+		// That is where upstream validates them too: its setter checks
+		// `if (! in_array($subscription, ['follow', 'ignore']))` and
+		// falls back to null, so an unrecognised value CLEARS the
+		// subscription rather than being refused. The column stores
+		// what the write path decided.
+		Max: 20,
 	})
 	collection.Fields.Add(&core.NumberField{
 		Name: "last_read_post_number",

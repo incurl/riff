@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 
 	flarumcore "github.com/incurl/riff/pb/flarum/core"
@@ -266,6 +267,65 @@ type RelationshipRequest struct {
 // passes the TRANSACTION-BOUND app, and a contributor must write through
 // it and nothing else.
 //
+// AttributeWriter is the WRITE side of a plugin-contributed attribute.
+//
+// It is the counterpart of [AttributeContributor]: that one adds a field to
+// a resource, this one consumes a field the client sent alongside it.
+//
+// **UPSTREAM'S SUBSCRIPTIONS EXTENSION NEEDS THIS EXACTLY.** Upstream has
+// NO route for the subscription: the whole write path is
+// `PATCH /api/discussions/{id}` with `data.attributes.subscription`, and
+// the frontend calls it with `discussion.save({ subscription: 'follow' })`.
+// A plugin route would diverge from upstream's wire format, and upstream's
+// own integration tests exercise the PATCH.
+//
+// The core does not know which attributes are writable — that is the
+// extension's business — so a plugin declares it here and the core calls
+// it when a request carries the attribute.
+//
+// **A WRITER THAT IS NOT CALLED IS A CONTROL THAT CHANGES NOTHING.** The
+// core calls the writers of the resource type the request acts on, and
+// only for the attributes the request actually carried: a PATCH with no
+// attributes leaves every writable attribute alone.
+type AttributeWriter struct {
+	// Resource is the JSON:API resource type, e.g. "discussions".
+	Resource string
+	// Name is the attribute name.
+	Name string
+	// Write applies the attribute's value to the record.
+	//
+	// It returns an error when the value cannot be honoured, and the
+	// request is refused rather than answering 200 for a write that
+	// was silently dropped.
+	Write func(ctx context.Context, req *AttributeWriteRequest) error
+}
+
+// AttributeWriteRequest is what an attribute writer receives.
+type AttributeWriteRequest struct {
+	// App is the PocketBase app.
+	App core.App
+	// ActorID is the id of the acting user, empty for anonymous.
+	//
+	// It is the READER's own state that is written: upstream's setter
+	// takes `$context->getActor()` and writes `$discussion->stateFor(
+	// $actor)`, so a subscription is always the caller's own.
+	ActorID string
+	// RecordID is the id of the record the attribute belongs to.
+	RecordID string
+	// Type is the JSON:API resource type.
+	Type string
+	// Value is the value the client sent.
+	//
+	// It is `any`, because the client sent JSON: an attribute may be a
+	// string, a number, a boolean or null, and the plugin decides what
+	// its own attribute means. A null is NOT the same as an absent
+	// attribute: upstream's nullable attribute is cleared by an explicit
+	// null, and left alone by an absent one.
+	Value any
+	// Creating reports whether the record is being created.
+	Creating bool
+}
+
 // The counterpart of [AttributeContributor]: that one ADDS a field to a
 // resource, this one consumes a field the client sent alongside it.
 type PostContributor struct {
@@ -502,6 +562,93 @@ type PermissionRequest struct {
 	SubjectID string
 }
 
+// ListFilterContributor declares a plugin's own listing filter.
+//
+// It is upstream's `Extend\SearchDriver(...)->addFilter(...)`: the
+// subscriptions extension adds `filter[subscription]` to the discussion
+// searcher, and the searcher turns it into a clause over the extension's
+// OWN table.
+//
+// The core does not know which filters exist — that is the extension's
+// business — so a plugin declares one here and the core asks it for a
+// clause when the request carries the filter.
+//
+// **THE CLAUSE IS A CLAUSE, NOT A POST-FILTER.** A post-filter only ever
+// sees the page that was already fetched, and the COUNT query — which
+// cannot see the page at all — would report the unfiltered total. The
+// rows, their count and the pagination offsets have to agree.
+//
+// The contributor returns nil when the request carries no such filter:
+// the listing is then the core's listing, unchanged.
+type ListFilterContributor struct {
+	// Resource is the JSON:API resource type the filter applies to,
+	// e.g. "discussions".
+	Resource string
+	// Name is the filter's name, e.g. "subscription".
+	//
+	// It is the name the request carries it under — the core reads
+	// `filter[subscription]` and `filter[-subscription]` for a filter
+	// named `subscription`.
+	Name string
+	// Clause builds the filter's clause.
+	//
+	// It returns nil when the request carries no such filter, and an
+	// error when the request carries one the plugin cannot honour.
+	Clause func(ctx context.Context, req *ListFilterRequest) (dbx.Expression, error)
+}
+
+// ListFilterRequest is what a list filter contributor receives.
+type ListFilterRequest struct {
+	// App is the PocketBase app.
+	App core.App
+	// ActorID is the id of the acting user, empty for anonymous.
+	ActorID string
+	// Values are the filter's values, as the request carried them.
+	//
+	// A filter may arrive more than once (`filter[tag]=a&filter[tag]=b`),
+	// and each occurrence is one value.
+	Values []string
+	// Negated reports whether the request carried the NEGATED spelling
+	// (`filter[-subscription]`).
+	Negated bool
+}
+
+// ListMutatorContributor declares a plugin's change to the UNFILTERED
+// listing.
+//
+// It is upstream's `Extend\SearchDriver(...)->addMutator(...)`: the
+// subscriptions extension's `HideIgnoredFromAllDiscussionsPage` drops the
+// discussions the reader has ignored, and it does so ONLY on the
+// all-discussions page — once any filter is in play, the reader is asking
+// for something specific and the mutator steps aside.
+//
+// The core does not know which mutators exist — that is the extension's
+// business — so a plugin declares one here and the core asks it for a
+// clause when the listing is unfiltered.
+//
+// **THE CORE DECIDES WHEN THE LISTING IS UNFILTERED.** The mutator does
+// not get to decide: a plugin that dropped the ignored discussions from
+// a FILTERED listing would hide a discussion the reader asked for by
+// name.
+type ListMutatorContributor struct {
+	// Resource is the JSON:API resource type the mutator applies to,
+	// e.g. "discussions".
+	Resource string
+	// Mutate builds the mutator's clause.
+	//
+	// It returns nil when the mutator has nothing to say, which is the
+	// ordinary case.
+	Mutate func(ctx context.Context, req *ListMutatorRequest) (dbx.Expression, error)
+}
+
+// ListMutatorRequest is what a list mutator receives.
+type ListMutatorRequest struct {
+	// App is the PocketBase app.
+	App core.App
+	// ActorID is the id of the acting user, empty for anonymous.
+	ActorID string
+}
+
 // Extenders is the accumulator a plugin registers into.
 //
 // It is the Go equivalent of Flarum's extender objects: each method
@@ -525,6 +672,14 @@ type Extenders struct {
 	settings []SettingsSchema
 	// attributes collects the plugin's attribute contributions.
 	attributes []AttributeContributor
+	// attributeWriters collects the plugin's attribute WRITE
+	// contributions.
+	attributeWriters []AttributeWriter
+	// listFilters collects the plugin's listing filters.
+	listFilters []ListFilterContributor
+	// listMutators collects the plugin's changes to the UNFILTERED
+	// listing.
+	listMutators []ListMutatorContributor
 	// relationships collects the plugin's relationship contributions.
 	relationships []RelationshipContributor
 	// relationshipWriters collects the plugin's relationship write
@@ -650,6 +805,34 @@ func (e *Extenders) AddAttribute(contributor AttributeContributor) {
 	e.attributes = append(e.attributes, contributor)
 }
 
+// AddAttributeWriter declares the write side of an attribute contribution.
+//
+// It is the write half of [AddAttribute], and it exists because some
+// attributes are WRITABLE: upstream's subscriptions extension sets the
+// subscription through the discussion resource's own PATCH, with no route
+// of its own.
+func (e *Extenders) AddAttributeWriter(writer AttributeWriter) {
+	e.attributeWriters = append(e.attributeWriters, writer)
+}
+
+// AddListFilter declares a plugin's own listing filter.
+//
+// It is upstream's `Extend\SearchDriver(...)->addFilter(...)`: the
+// subscriptions extension's `filter[subscription]` is a clause over the
+// extension's own table, and the core does not know that table.
+func (e *Extenders) AddListFilter(filter ListFilterContributor) {
+	e.listFilters = append(e.listFilters, filter)
+}
+
+// AddListMutator declares a plugin's change to the UNFILTERED listing.
+//
+// It is upstream's `Extend\SearchDriver(...)->addMutator(...)`: the
+// subscriptions extension's `HideIgnoredFromAllDiscussionsPage` drops the
+// discussions the reader has ignored from the all-discussions page.
+func (e *Extenders) AddListMutator(mutator ListMutatorContributor) {
+	e.listMutators = append(e.listMutators, mutator)
+}
+
 // AddRelationship declares a relationship contribution.
 func (e *Extenders) AddRelationship(contributor RelationshipContributor) {
 	e.relationships = append(e.relationships, contributor)
@@ -723,6 +906,15 @@ func (e *Extenders) Settings() []SettingsSchema { return e.settings }
 
 // Attributes returns the declared attribute contributions.
 func (e *Extenders) Attributes() []AttributeContributor { return e.attributes }
+
+// AttributeWriters returns the declared attribute write contributions.
+func (e *Extenders) AttributeWriters() []AttributeWriter { return e.attributeWriters }
+
+// ListFilters returns the declared listing filters.
+func (e *Extenders) ListFilters() []ListFilterContributor { return e.listFilters }
+
+// ListMutators returns the declared changes to the unfiltered listing.
+func (e *Extenders) ListMutators() []ListMutatorContributor { return e.listMutators }
 
 // Relationships returns the declared relationship contributions.
 func (e *Extenders) Relationships() []RelationshipContributor { return e.relationships }
