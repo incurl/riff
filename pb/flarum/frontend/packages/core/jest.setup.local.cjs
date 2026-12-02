@@ -26,4 +26,21 @@ global.app = {
   forum: { attribute: () => null },
   translator: { trans: (key) => key },
   session: { user: null },
+
+  // `Application.route` builds a URL from the route table, and a tag's label
+  // goes through it (`helpers.js::tagPath`) because the PREFIXED url is what
+  // the real application produces. The stub therefore carries the route the
+  // tags extension registers, so the helper behaves as it does in the app.
+  routes: { tag: { path: '/t/:tags' } },
+
+  route(name, params = {}) {
+    const route = this.routes[name];
+
+    if (!route) throw new Error(`Route '${name}' does not exist`);
+
+    const url = route.path.replace(/:([^/]+)/g, (match, key) => `${params[key]}`);
+    const prefix = this.forum.attribute('basePath') ?? '';
+
+    return prefix + url;
+  },
 };

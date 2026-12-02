@@ -12,6 +12,13 @@
 
 const DiscussionTaggedPost = require('./DiscussionTaggedPost').default;
 
+// The component imports `flarum/forum/app`, so the REAL application is the
+// one `helpers.js` reaches through the common proxy. Its route table is empty
+// until `bootExtensions` runs — which no unit test does — so the route the
+// tags extension registers is declared here. Without it `tagPath` throws
+// "Route 'tag' does not exist".
+require('flarum/forum/app').default.routes.tag = { path: '/t/:tags' };
+
 // Only the accessors `sortTags`, `tagLabel` and `tagIcon` read.
 function tag(id, name, options = {}) {
   return {
@@ -24,6 +31,8 @@ function tag(id, name, options = {}) {
     position: () => ('position' in options ? options.position : 0),
     discussionCount: () => 0,
     parent: () => null,
+    // `tagLabel` reads this to add upstream's `TagLabel--child` class.
+    isChild: () => options.isChild || false,
   };
 }
 

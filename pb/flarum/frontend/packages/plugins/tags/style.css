@@ -1,38 +1,107 @@
-/* The tag badges shown on a discussion in the list. */
+/* --- tag labels ------------------------------------------------------
+   Upstream's `less/common/root.less` and `less/common/TagLabel.less`, in
+   flat CSS. A tag is a filled pill: the tag's colour is the BACKGROUND
+   (`--tag-bg`, set inline by `tagLabel`), and the name takes the contrast
+   colour (`text-contrast--*` sets `--contrast-color`).
 
-.TagsLabel {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+   THE DEFAULTS ARE LOAD-BEARING: a tag with NO colour still gets the
+   control background and the control text colour, because `root.less`
+   defines them on `:root`. Without these two lines an uncoloured tag
+   renders as invisible text on no background. */
+:root {
+  --tag-bg: var(--control-bg);
+  --tag-color: var(--control-color);
 }
 
-.TagsLabel-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.05rem 0.4rem;
-  border-radius: var(--border-radius, 4px);
-  background: var(--control-bg, rgba(0, 0, 0, 0.05));
-  color: var(--muted-color, #777);
-  font-size: 0.85em;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-.TagsLabel-dot {
+.TagLabel {
+  font-weight: 600;
+  border-radius: var(--border-radius);
+  background: var(--tag-bg);
+  color: var(--tag-color);
+  text-transform: none;
+  text-decoration: none !important;
+  font-size: 85%;
   display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
+  padding: 0.1em 0.5em;
+  vertical-align: bottom;
 }
 
-/* The list item's info row is a horizontal list; keep the badges on one
-   line with the other metadata. */
-.DiscussionListItem-tags {
-  display: inline-flex;
+.TagLabel.untagged {
+  --tag-bg: transparent;
+  --tag-color: var(--muted-color);
+  border: 1px dotted;
+}
+
+.TagLabel.colored,
+.TagLabel--colored {
+  --tag-color: var(--contrast-color, var(--body-bg));
+}
+
+.TagLabel.colored .TagLabel-text,
+.TagLabel--colored .TagLabel-text {
+  color: var(--tag-color) !important;
+}
+
+.TagLabel-icon {
+  margin-right: 2px;
+}
+
+/* Inside a discussion's hero the pills are transparent and the tag's
+   colour becomes the TEXT colour. */
+.DiscussionHero .TagsLabel .TagLabel {
+  background: transparent;
+  border-radius: var(--border-radius) !important;
+  font-size: 14px;
+}
+
+.DiscussionHero .TagsLabel .TagLabel.colored,
+.DiscussionHero .TagsLabel .TagLabel--colored {
+  --tag-color: var(--tag-bg);
+  margin-right: 5px;
+  background-color: var(--contrast-color, var(--body-bg));
+}
+
+.DiscussionHero--colored,
+.DiscussionHero--colored a {
+  color: var(--contrast-color, var(--body-bg));
+}
+
+/* Adjacent labels JOIN into one segmented bar: only the outer corners are
+   rounded. */
+.TagsLabel .TagLabel {
+  border-radius: 0;
+}
+
+.TagsLabel .TagLabel:first-child {
+  border-radius: var(--border-radius) 0 0 var(--border-radius);
+}
+
+.TagsLabel .TagLabel:last-child {
+  border-radius: 0 var(--border-radius) var(--border-radius) 0;
+}
+
+.TagsLabel .TagLabel:first-child:last-child {
+  border-radius: var(--border-radius);
+}
+
+.DiscussionTaggedPost .TagsLabel {
+  margin: 0 2px;
+}
+
+/* The square a tag renders when it has NO icon, and the square an
+   icon-less tag shows in the admin tree. Upstream's `TagIcon.less`. */
+.TagIcon {
+  border-radius: var(--border-radius);
+  width: 16px;
+  height: 16px;
+  display: inline-block;
+  vertical-align: middle;
+  background: var(--color, var(--control-bg));
+}
+
+.TagIcon.untagged {
+  border: 1px dotted var(--muted-color);
+  background: transparent;
 }
 
 /* --- the admin page's tag tree -------------------------------------

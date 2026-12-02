@@ -640,6 +640,17 @@ filtering, and still open for authoring.
 **Now built** (they were listed here as gaps, and are recorded so the list stays
 honest about what a reader can expect to find in the code):
 
+- A tag's LABEL in a discussion list item is upstream's `TagLabel`, markup for
+  markup (`helpers.js::tagLabel` / `tagsLabel`, `style.css`): the tag's colour
+  is the label's BACKGROUND (`--tag-bg`), the name sits in
+  `TagLabel-text > TagLabel-name`, and `text-contrast--dark`/`--light` picks
+  the reading colour. The port drew a `.TagsLabel-dot` beside the text
+  instead, and lost the wrappers. The `:root` defaults from upstream's
+  `root.less` (`--tag-bg: var(--control-bg)`, `--tag-color:
+  var(--control-color)`) are what give an UNCOLOURED tag its background.
+  `tagPath` now builds a PREFIXED url through `app.route` — the unprefixed
+  `/t/<slug>` made the hero labels and the `/tags` tiles land on the index on
+  a `/forum` mount.
 - `addTagList` (`js/addTagList.js` and `js/components/TagLinkButton.js`) —
   the taxonomy as NAVIGATION rather than a page the reader has to know the
   URL of: the index sidebar carries a "Tags" link, a separator, the

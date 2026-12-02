@@ -5,6 +5,59 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A TAG'S LABEL IS A FILLED PILL, AND ITS LINK MUST BE PREFIXED (2026-12-02)
+
+A discussion's tags now render as upstream `flarum/tags` renders them. I
+diffed the live forum (discuss.flarum.org) against this port in a browser,
+and the labels disagreed on both the markup and the colour.
+
+**THE MARKUP IS UPSTREAM'S, ELEMENT FOR ELEMENT:**
+
+```html
+<span class="TagLabel  colored text-contrast--dark" style="--tag-bg: #4B93D1;">
+  <span class="TagLabel-text">
+    <i class="icon fa-regular fa-life-ring TagLabel-icon text-colored"></i>
+    <span class="TagLabel-name">Support</span>
+  </span>
+</span>
+```
+
+**THE TAG'S COLOUR IS THE LABEL'S BACKGROUND.** The port drew its own
+`.TagsLabel-item` with a `.TagsLabel-dot` beside the text: the colour
+appeared, and the label was not upstream's. It also lost the
+`TagLabel-text` / `TagLabel-name` wrappers, which the stylesheet and any
+extension reaching for `linkItems` depend on.
+
+**`text-contrast--dark` / `--light` IS THE PAIR, NAMED FOR THE TEXT.**
+A dark fill takes `--light` (light text); a white fill still takes `--dark`.
+An inverted expectation in the first draft of the test caught exactly that.
+
+**THE `:root` DEFAULTS ARE LOAD-BEARING.** Upstream's
+`less/common/root.less` is four lines:
+
+```less
+:root {
+  --tag-bg: var(--control-bg);
+  --tag-color: var(--control-color);
+}
+```
+
+Without them an UNCOLOURED tag has no background at all (a custom
+property with no fallback is invalid at computed-value time), so the pill
+disappears and only the text is left. Measured on the live forum, an
+uncoloured tag is `hsl(212.6, 32.2%, 93%)` on `hsl(212.6, 20%, 50%)` —
+the control colours.
+
+**AND A THIRD BUG FELL OUT OF IT: `tagPath` WAS UNPREFIXED.** It returned
+`/t/<slug>`, and every caller used it as a real URL — the `/tags` tiles in
+an `<a href>` and in `m.route.set`, the hero's labels in a `Link`. On a
+`/forum` mount the browser asked for `/t/<slug>` (the SPA catch-all) and
+`m.route.set('/t/<slug>')` matched NO route, because `mapRoutes` registers
+`basePath + path`; the tile fell through to the default route and clicked
+through to the index. It now calls `app.route('tag', …)` — upstream's
+builder — which prepends `forum.basePath`. The unit test sets a `basePath`
+on the stub, because on a root mount the two forms are the same string.
+
 ## THE TAXONOMY IS NAVIGATION: THE INDEX SIDEBAR CARRIES THE TAG LIST (2026-12-02)
 
 Upstream's `flarum/tags` puts a list of the tags in the HOMEPAGE's

@@ -431,7 +431,23 @@ const flows = [
       // And the discussion SHOWS it. This is the half an `included` resource with
       // an empty `tags` relationship used to erase: the tag was saved, every
       // payload carried it, and the page rendered an untagged discussion.
-      await page.locator('.DiscussionHero .TagsLabel-item', { hasText: tagName }).first().waitFor({ timeout: TIMEOUT });
+      //
+      // The label is upstream's `TagLabel` — `TagLabel-text` wrapping the icon
+      // and the `TagLabel-name` — and it is a real LINK to the tag's page. The
+      // port used to draw its own `.TagsLabel-item` with a colour dot beside
+      // the text, and the hero's href was `/t/<slug>` with no `basePath`, so
+      // clicking it landed on the index.
+      const heroTag = page.locator('.DiscussionHero .TagsLabel .TagLabel', { hasText: tagName }).first();
+      await heroTag.waitFor({ timeout: TIMEOUT });
+
+      const heroHref = await heroTag.getAttribute('href');
+      if (!heroHref || !heroHref.includes('/t/')) {
+        throw new Error(`the hero's tag label is not a link to the tag page: ${JSON.stringify(heroHref)}`);
+      }
+
+      if ((await page.locator('.DiscussionHero .TagsLabel .TagLabel-name', { hasText: tagName }).count()) === 0) {
+        throw new Error('the tag label carries no TagLabel-name');
+      }
     },
   },
   {
@@ -638,6 +654,73 @@ const flows = [
       if (!title.includes(primary)) {
         throw new Error(`the tag page does not name its tag: ${JSON.stringify(title)}`);
       }
+    },
+  },
+  {
+    // A discussion in the LIST wears its tags the way upstream renders them.
+    //
+    // The label is a filled pill, not text with a dot beside it:
+    //
+    //   <span class="TagLabel colored text-contrast--dark" style="--tag-bg: #4B93D1">
+    //     <span class="TagLabel-text">…<span class="TagLabel-name">Support</span></span>
+    //   </span>
+    //
+    // and adjacent labels JOIN, so only the outer corners are rounded. Both
+    // halves are CSS plus markup, which is why neither a Go test nor a unit
+    // test sees them: the classes render and the colours are silently wrong.
+    name: 'member: a discussion in the list wears its tags like upstream',
+    as: 'member',
+    async run({ page, auth, admin }) {
+      const tagName = unique('Smoke Pill');
+      const slug = `smoke-pill-${RUN_ID}`;
+
+      // The tag is SEEDED by the administrator (a member may not create one).
+      const tag = await createTag(admin, { name: tagName, slug, isPrimary: true, position: 0, color: '#4B93D1' });
+
+      // The discussion is AUTHORED by the member: the author columns are
+      // relations to the `users` collection, and a PocketBase superuser is
+      // not a row there, so authoring as one is refused.
+      await api('/forum/api/discussions', {
+        method: 'POST',
+        token: auth.token,
+        body: {
+          data: {
+            type: 'discussions',
+            attributes: { title: unique('Pill discussion'), content: 'Created by the forum smoke.' },
+            relationships: { tags: { data: [{ type: 'tags', id: tag.id }] } },
+          },
+        },
+      });
+
+      await page.goto(`${baseUrl}/forum/`, { waitUntil: 'networkidle' });
+
+      const label = page.locator('.DiscussionListItem .TagsLabel .TagLabel', { hasText: tagName }).first();
+      await label.waitFor({ timeout: TIMEOUT });
+
+      // Upstream's wrappers, not the port's old `.TagsLabel-item`.
+      if ((await label.locator('.TagLabel-text .TagLabel-name', { hasText: tagName }).count()) === 0) {
+        throw new Error("the list item tag label has no TagLabel-text > TagLabel-name");
+      }
+
+      // The tag's colour is the label's BACKGROUND — the pill. A dot beside
+      // the text is the port's old look.
+      const style = await label.evaluate((el) => ({
+        tagBg: el.style.getPropertyValue('--tag-bg'),
+        background: getComputedStyle(el).backgroundColor,
+        radius: getComputedStyle(el).borderRadius,
+        display: getComputedStyle(el).display,
+        weight: getComputedStyle(el).fontWeight,
+        hasDot: !!el.querySelector('.TagsLabel-dot'),
+      }));
+
+      if (style.hasDot) throw new Error('the label still renders a TagsLabel-dot');
+      if (style.tagBg.trim().toLowerCase() !== '#4b93d1') {
+        throw new Error(`the label does not carry --tag-bg (got ${JSON.stringify(style.tagBg)})`);
+      }
+      if (style.background === 'rgba(0, 0, 0, 0)') throw new Error('the label has no background: the colour is not filling it');
+      if (style.display !== 'inline-block') throw new Error(`the label is not upstream's inline-block pill (got ${style.display})`);
+      if (style.weight !== '600') throw new Error(`the label is not upstream's 600 weight (got ${style.weight})`);
+      if (!style.radius.startsWith('4px')) throw new Error(`the label is not rounded (got ${style.radius})`);
     },
   },
   {

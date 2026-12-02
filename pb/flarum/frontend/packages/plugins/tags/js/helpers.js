@@ -16,6 +16,16 @@ import app from 'flarum/common/app';
 import classList from 'flarum/common/utils/classList';
 import Icon from 'flarum/common/components/Icon';
 import Link from 'flarum/common/components/Link';
+import textContrastClass from 'flarum/common/helpers/textContrastClass';
+
+/**
+ * What a tag the store does not have is called.
+ *
+ * It is upstream's `flarum-tags.lib.deleted_tag_text` ("Deleted" in `en.yml`),
+ * kept as a plain string: this port vendors no upstream extension locale file,
+ * so a `trans()` call would render the raw key.
+ */
+const DELETED_TAG_TEXT = 'Deleted';
 
 /**
  * A tag's icon.
@@ -90,52 +100,86 @@ export function sortTags(tags) {
 }
 
 /**
- * A tag's page path.
+ * A tag's page URL.
  *
- * It is the ROUTE PATH, not `app.route('tag', ...)`: the Link component renders
- * through `m.route.Link`, which prepends the router's own prefix. Passing the
- * already-prefixed URL would double the base path on a sub-path deploy.
+ * It is `app.route('tag', …)` — upstream's builder — and it returns the
+ * PREFIXED url (`/forum/t/support` on a `/forum` mount, `/t/support` at the
+ * root), because `Application.route` prepends `forum.basePath` whenever the
+ * router's prefix is empty, which this port sets it to.
+ *
+ * **THE UNPREFIXED FORM IS BROKEN ON A SUB-PATH MOUNT.** `/t/<slug>` was
+ * returned here, and every caller used it as a URL: the `/tags` tiles put it
+ * in an `<a href>` and in `m.route.set`, and the hero's tag labels put it in
+ * a `Link`. On `/forum` the browser asked for `/t/<slug>` (the SPA catch-all),
+ * and `m.route.set('/t/<slug>')` matched no route because `mapRoutes`
+ * registers `basePath + path` — so clicking a tag tile landed on the index.
  *
  * @param {object} tag
  * @returns {string}
  */
 export function tagPath(tag) {
-  return '/t/' + tag.slug();
+  return app.route('tag', { tags: tag.slug() });
 }
 
 /**
  * One tag, as a label.
  *
- * Upstream's `common/helpers/tagsLabel`:
+ * It is upstream `flarum/tags`'s `common/helpers/tagLabel`, MARKUP FOR MARKUP:
  *
- *	tagLabel(tag, { link }) -> <span class="TagsLabel-item">…</span>
+ *   <span class="TagLabel colored text-contrast--dark" style="--tag-bg: #4B93D1">
+ *     <span class="TagLabel-text">
+ *       <i class="icon fa-regular fa-life-ring TagLabel-icon text-colored"></i>
+ *       <span class="TagLabel-name">Support</span>
+ *     </span>
+ *   </span>
  *
- * The colour is a DOT rather than the text colour, so a pale tag colour stays
- * readable; the icon is the tag's own Font Awesome class.
+ * **THE TAG'S COLOUR IS THE LABEL'S BACKGROUND.** The port used to draw its
+ * own colour DOT beside the text, which is not upstream's look: a coloured tag
+ * is a filled pill, and `text-contrast--dark`/`--light` sets `--contrast-color`
+ * so the name flips to whatever reads on that fill.
  *
  * @param {object} tag
- * @param {{link?: boolean}} options
+ * @param {{link?: boolean, className?: string}} options
  * @returns {object}
  */
-export function tagLabel(tag, { link = false } = {}) {
-  const children = [
-    tag.color() ? <span className="TagsLabel-dot" style={{ background: tag.color() }} /> : null,
-    tagIcon(tag, { className: 'TagsLabel-icon' }),
-    tag.name(),
-  ];
+export function tagLabel(tag, { link = false, className } = {}) {
+  // Upstream builds the class as a STRING, not through `classList`, so an
+  // uncoloured label keeps its trailing space (`class="TagLabel "`) — the
+  // attribute is part of the markup upstream renders.
+  const attrs = { style: {} };
 
-  const attrs = {
-    className: 'TagsLabel-item',
-    title: tag.description() || null,
-    'data-tag-id': tag.id(),
-  };
+  attrs.className = 'TagLabel ' + (className || '');
 
-  return link ? (
-    <Link {...attrs} href={tagPath(tag)}>
-      {children}
-    </Link>
-  ) : (
-    <span {...attrs}>{children}</span>
+  if (tag) {
+    const color = tag.color();
+
+    if (color) {
+      attrs.style['--tag-bg'] = color;
+      attrs.className = classList(attrs.className, 'colored', textContrastClass(color));
+    }
+
+    // The description is the tooltip, and only a LINKED label carries it:
+    // upstream sets `title` and `href` together.
+    if (link) {
+      attrs.title = tag.description() || '';
+      attrs.href = tagPath(tag);
+    }
+
+    if (tag.isChild()) {
+      attrs.className += ' TagLabel--child';
+    }
+  } else {
+    // A tag the store does not have renders as upstream's "Deleted".
+    attrs.className += ' untagged';
+  }
+
+  return m(
+    link ? Link : 'span',
+    attrs,
+    <span className="TagLabel-text">
+      {tag && tag.icon() ? tagIcon(tag, { className: 'TagLabel-icon' }, { useColor: false }) : null}
+      <span className="TagLabel-name">{tag ? tag.name() : DELETED_TAG_TEXT}</span>
+    </span>
   );
 }
 
@@ -146,15 +190,28 @@ export function tagLabel(tag, { link = false } = {}) {
  * what makes the first tag's colour the hero's colour.
  *
  * @param {object[]} tags
- * @param {{link?: boolean}} options
+ * @param {{link?: boolean, className?: string}} options
  * @returns {object}
  */
 export function tagsLabel(tags, { link = false, className } = {}) {
-  return (
-    <span className={classList('TagsLabel', className)}>
-      {sortTags(tags).map((tag) => tagLabel(tag, { link }))}
-    </span>
-  );
+  const children = [];
+
+  if (tags) {
+    sortTags(tags).forEach((tag) => {
+      // Upstream keeps an UNRESOLVED identifier when it is the only tag, so
+      // a discussion whose tag the store never received still renders a
+      // "Deleted" badge rather than an empty gap. `sortTags` drops falsy
+      // entries here (a `hasMany` does not filter), so in practice this
+      // keeps the shape without ever passing `undefined` to `tagLabel`.
+      if (tag || tags.length === 1) {
+        children.push(tagLabel(tag, { link }));
+      }
+    });
+  } else {
+    children.push(tagLabel());
+  }
+
+  return <span className={classList('TagsLabel', className)}>{children}</span>;
 }
 
 /**
