@@ -314,6 +314,56 @@ func newModule(app core.App, opts Options) (*Module, error) {
 		realtime:    realtime,
 	}
 
+	// The caller's DISPLAY NAME, derived by the same driver the
+	// repository uses.
+	//
+	// The resolver's projection is a SEPARATE one from the repository's
+	// — it is what the boot payload's caller resource is built from — so
+	// a driver installed only on the repository would leave the account
+	// shown by its handle on the page it signed in on, while every other
+	// account was shown by its nickname.
+	//
+	// The lookup reads the driver LAZILY: the plugins have not
+	// registered yet at this point, and the driver is installed once
+	// they have.
+	module.sessions = module.sessions.WithDisplayName(func(userID, username string) string {
+		driver := module.displayNameDriver()
+		if driver == nil {
+			return username
+		}
+
+		user, err := repo.UserByID(userID)
+		if err != nil || user == nil {
+			return username
+		}
+
+		return driver(user, username)
+	})
+
+	// A SETTINGS WRITE re-reads the display-name driver, whichever path
+	// performed it.
+	//
+	// The driver's state IS a setting, and the derivation is a cached flag
+	// (reading the setting per account would be a query per account). The
+	// hook is bound HERE rather than in the OnServe closure for the reason
+	// `newRealtimeHub` binds its own here: a test builds the module and
+	// boots it WITHOUT triggering OnServe, so a hook bound there would
+	// never fire under test — and the cache would read stale in the one
+	// place its behaviour is pinned.
+	//
+	// The record hook, not the API's save handler, because a migration, a
+	// script, a direct database edit and the REST surface all write the
+	// setting and none of them goes through that handler.
+	refreshDriver := func(e *core.RecordEvent) error {
+		if e.Record.GetString("key") == "display_name_driver" {
+			module.refreshDisplayNameDriver()
+		}
+
+		return e.Next()
+	}
+	app.OnRecordAfterCreateSuccess("forum_settings").BindFunc(refreshDriver)
+	app.OnRecordAfterUpdateSuccess("forum_settings").BindFunc(refreshDriver)
+
 	// The core services are bound first, so a plugin's binding (which
 	// carries a higher priority) can override them.
 	flarumcore.Bind[domain.PermissionChecker](container, permissions)
@@ -671,7 +721,82 @@ func (m *Module) boot(ctx context.Context) error {
 		m.repo.SetNotificationDefaults(m.notificationDefaults())
 	}
 
+	// The DISPLAY-NAME DRIVER, when a plugin registers one.
+	//
+	// Upstream's `Extend\User()->displayNameDriver('nickname', …)` is how
+	// an extension makes a nickname the name the forum shows, and the
+	// driver is the WHOLE extension: the column and the form are the
+	// column's business.
+	//
+	// It is installed here, after the plugins have loaded, because a
+	// plugin is what registers it — and it is installed ONCE for the
+	// forum, because the display name is derived the same way for every
+	// account.
+	if m.repo != nil {
+		m.repo.SetDisplayNameDriver(m.displayNameDriver())
+	}
+	m.refreshDisplayNameDriver()
+
 	return nil
+}
+
+// displayNameDriver returns the display-name derivation a plugin
+// registered, or nil when none did.
+//
+// It is the seam upstream's `Extend\User()->displayNameDriver(...)`
+// provides.
+//
+// **THE DERIVATION IS INSTALLED WHENEVER A PLUGIN REGISTERS ONE**, and
+// whether it APPLIES is the derivation's own business. Gating the
+// installation on the driver's state would leave the nicknames plugin
+// unable to say "the driver is off, so show the username": with nothing
+// installed, the CORE derivation keeps using the account's display-name
+// override — and that override is the same column the nickname is stored
+// in.
+//
+// The state is therefore read through [Module.refreshDisplayNameDriver],
+// at boot and after every settings write.
+func (m *Module) displayNameDriver() func(user *domain.User, username string) string {
+	for _, extenders := range m.plugins.PluginExtenders() {
+		if extenders == nil {
+			continue
+		}
+
+		for _, driver := range extenders.DisplayNameDrivers() {
+			// The driver is installed whenever a plugin REGISTERED one —
+			// its Enabled check is the driver's own business, and the
+			// derivation is what applies it. Gating the installation
+			// here would leave the nicknames plugin unable to say
+			// "the driver is off, so show the username": with no driver
+			// installed, the CORE derivation would keep using the
+			// account's display-name override — which is the same column
+			// the nickname is stored in.
+			return driver.Derive
+		}
+	}
+
+	return nil
+}
+
+// refreshDisplayNameDriver re-reads every plugin's display-name state.
+//
+// A plugin's driver may CACHE the setting it applies (the nicknames plugin
+// does), so this is what makes the operator's choice take effect — at boot
+// and after every settings save, without a restart.
+func (m *Module) refreshDisplayNameDriver() {
+	for _, extenders := range m.plugins.PluginExtenders() {
+		if extenders == nil {
+			continue
+		}
+
+		for _, driver := range extenders.DisplayNameDrivers() {
+			if driver.Refresh == nil {
+				continue
+			}
+
+			driver.Refresh()
+		}
+	}
 }
 
 // Shutdown releases the module's resources.

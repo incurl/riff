@@ -12,6 +12,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/api"
 	"github.com/incurl/riff/pb/flarum/plugins/gamification"
 	"github.com/incurl/riff/pb/flarum/plugins/likes"
+	"github.com/incurl/riff/pb/flarum/plugins/nicknames"
 	"github.com/incurl/riff/pb/flarum/plugins/sitemap"
 	"github.com/incurl/riff/pb/flarum/plugins/tags"
 	"github.com/incurl/riff/pb/flarum/plugins/uploads"
@@ -133,6 +134,13 @@ func TestForum_ThePluginSettingsAreTheOnesTheServerReads(t *testing.T) {
 		sitemap.SettingTagThreshold:      true,
 		sitemap.SettingIncludePriority:   true,
 		sitemap.SettingIncludeChangeFreq: true,
+		// The nicknames plugin's validation rules, read by
+		// `readNicknameRules` (`plugins/nicknames/store.go`), which every
+		// nickname is checked against before it is stored.
+		nicknames.SettingUnique: true,
+		nicknames.SettingRegex:  true,
+		nicknames.SettingMin:    true,
+		nicknames.SettingMax:    true,
 	}
 
 	for _, schema := range module.PluginSettingSchemas() {
@@ -296,6 +304,13 @@ func TestForum_TheAdminBundlesCarryNoDeadSettings(t *testing.T) {
 		sitemap.SettingTagThreshold:      true,
 		sitemap.SettingIncludePriority:   true,
 		sitemap.SettingIncludeChangeFreq: true,
+		// The nicknames plugin's validation rules, read by
+		// `readNicknameRules` (`plugins/nicknames/store.go`), which every
+		// nickname is checked against before it is stored.
+		nicknames.SettingUnique: true,
+		nicknames.SettingRegex:  true,
+		nicknames.SettingMin:    true,
+		nicknames.SettingMax:    true,
 	}
 
 	// The setting key as it appears in a bundle: a quoted string.

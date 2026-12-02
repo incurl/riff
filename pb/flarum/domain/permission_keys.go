@@ -80,6 +80,8 @@ var upstreamPermissionKeys = map[string]string{
 	"discussion.lock":   PermissionLockDiscussion,
 	"discussion.sticky": PermissionStickyDiscussion,
 	"user.suspend":      PermissionSuspendUser,
+	// `flarum/nicknames` registers `user.editOwnNickname`.
+	"user.editOwnNickname": PermissionEditOwnNickname,
 
 	// The like powers. The likes extension registers
 	// `discussion.likePosts` and seeds it for the member group.

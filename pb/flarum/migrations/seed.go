@@ -158,6 +158,16 @@ var defaultPermissions = map[string][]string{
 		// deleting SOMEBODY ELSE's is a moderator power.
 		domain.PermissionUploadFiles,
 		domain.PermissionDeleteOwnUploads,
+		// Changing one's own NICKNAME is a member power: upstream's
+		// `flarum/nicknames` seeds `user.editOwnNickname` for the
+		// member group (`migrations/2020_12_02_000001_set_default_
+		// permissions.php`), and its `UserPolicy::editNickname` reads
+		// it for an account editing its own name.
+		//
+		// Without the seed here the "Change nickname" button could
+		// never appear on a fresh forum, because the account does not
+		// hold the permission the button is gated on.
+		domain.PermissionEditOwnNickname,
 	},
 	domain.GroupModeratorID: {
 		domain.PermissionViewForum,

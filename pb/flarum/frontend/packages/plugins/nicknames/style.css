@@ -1,0 +1,5 @@
+/* The Nicknames extension's styles.
+   The dialog is upstream's `NicknameModal`, and the core's modal styles
+   already cover it — this file exists because the build stages a
+   stylesheet for every plugin, and a plugin without one is a plugin whose
+   `CSS:` entry names a file that is not there. */

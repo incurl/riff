@@ -525,6 +525,29 @@ func (s *Server) updateUserHandler(e *core.RequestEvent) error {
 		profile.Preferences = preferences
 	}
 
+	// A PLUGIN's own writable attributes on the account.
+	//
+	// Upstream's `flarum/nicknames` sets the nickname through the user
+	// resource's own PATCH (`data.attributes.nickname`), with no route
+	// of its own — so the core needs the seam, exactly as it does for a
+	// discussion's subscription.
+	//
+	// The writer runs BEFORE the profile is saved, so a plugin that owns
+	// the display name writes the column the profile carries.
+	//
+	// **THE PROFILE IS RE-READ AFTERWARD, because the writer's value is
+	// the authoritative one.** The writer wrote the row the handler
+	// holds a COPY of, so saving the handler's copy would overwrite it
+	// with the pre-write value — and the write would answer 200 having
+	// changed nothing.
+	if err := s.writeAttributes(e, TypeUser, id, false, body.Data.Attributes); err != nil {
+		return fail(e, err)
+	}
+
+	if written, err := s.repo.FindUserProfile(id); err == nil && written != nil {
+		profile = written
+	}
+
 	// The group membership is an ADMIN's business: it is what makes an
 	// account a moderator, and upstream manages it through the same
 	// user resource (`Schema\\Relationship\\ToMany::make('groups')` is

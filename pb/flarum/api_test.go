@@ -239,7 +239,7 @@ func TestForum_ExtensionManifestIsServed(t *testing.T) {
 	want := []string{
 		"riff/tags", "riff/likes", "riff/uploads",
 		"flarum/lock", "flarum/sticky", "flarum/suspend", "flarum/markdown", "flarum/mentions",
-		"flarum/statistics", "flarum/subscriptions",
+		"flarum/statistics", "flarum/subscriptions", "flarum/nicknames",
 		"fof/gamification", "fof/polls", "fof/sitemap",
 	}
 

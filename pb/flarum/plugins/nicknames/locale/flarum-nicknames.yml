@@ -1,0 +1,36 @@
+# The Nicknames extension's English catalogue.
+#
+# Upstream's namespace is `flarum-nicknames:`, and this port keeps it: the
+# forum bundle's `trans()` calls name upstream's keys, so a reader comparing
+# the catalogues sees the same thing.
+#
+# **THE CATALOGUE IS LOAD-BEARING FOR THE FORUM, AND ONLY THE FORUM.** The
+# shell adds the core catalogue plus the ACTIVE locale's, and neither carries
+# an extension's namespace — so without this file the "Change nickname"
+# button and the dialog's two labels render as their raw keys. The Go side
+# declares `Locale: "plugins/nicknames/forum-en.js"` and
+# `scripts/build_flarum_spa.sh` compiles this file with the core's shared
+# `locale-compile.cjs`.
+#
+# **THE ADMIN APP RECEIVES NO EXTENSION CATALOGUE**, which is why the admin
+# bundle's labels are PLAIN STRINGS: `Module.scriptURLs` loads
+# `bundle.Locale` (this file, the FORUM catalogue) for both frontends, and the
+# core's own `admin-en.js` carries only `core.*`. A `trans()` call in an admin
+# bundle therefore renders its raw key — the same convention the tags and
+# sitemap extensions follow, and the reason their admin pages have no `trans()`
+# calls either.
+#
+# **THE `=>` REFERENCES ARE WRITTEN OUT.** Upstream's catalogue uses them
+# heavily (`submit_button: => core.ref.save_changes`), but this port's compiler
+# resolves a reference against ONE file — so a cross-file reference fails the
+# build rather than rendering.
+flarum-nicknames:
+  forum:
+    change_nickname:
+      submit_button: Save changes
+      title: Change Nickname
+    edit_user:
+      nicknames_heading: Change Nickname
+      nicknames_text: Nickname
+    settings:
+      change_nickname_button: Change Nickname

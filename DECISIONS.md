@@ -5,6 +5,135 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A DISPLAY-NAME DRIVER CACHES ITS SETTING, AND THE CACHE IS REFRESHED BY A RECORD HOOK (2026-12-02)
+
+The display-name derivation runs for EVERY account: `userFromRecordWith`
+calls it once per user, and a page of twenty posts is twenty users. Reading
+`display_name_driver` inside the derivation would therefore be a settings
+query per account — an N+1 on every listing, on the busiest path in the
+forum.
+
+So the driver caches the flag (`atomic.Bool`) and the derivation only reads
+the cache. The state is re-read by `Module.refreshDisplayNameDriver`:
+
+* at boot, and
+* on `OnRecordAfterCreateSuccess` / `OnRecordAfterUpdateSuccess` of
+  `forum_settings` whose `key` is `display_name_driver`.
+
+**THE HOOK IS ON THE RECORD, NOT ON THE API'S SAVE HANDLER.** The handler is
+one of five writers: a migration, a script, a direct database edit and the
+REST surface (the upstream-Memos surface writes settings too) all bypass it.
+Binding only the handler left the cache stale for every other writer, which
+reads as "the switch did nothing".
+
+**AND IT IS BOUND IN `newModule`, NOT IN THE `OnServe` CLOSURE.** A test
+builds the module and calls `boot` directly, never triggering `OnServe` — so
+a hook bound there never fires under test, and the cache reads stale in the
+exact place its behaviour is pinned. `newRealtimeHub` binds its own hooks in
+`newModule` for the same reason.
+
+**THE DERIVATION IS INSTALLED EVEN WHEN DISABLED.** The nickname shares the
+`display_name` column with the account's display-name override, so with no
+driver installed the core derivation would keep showing the override — the
+nickname — after the operator switched the driver off. With the driver
+installed and disabled, the derivation answers the USERNAME, which is
+upstream's `display_name_driver: username`.
+
+## AN EXTENSION'S ADMIN CATALOGUE IS NEVER LOADED, SO ADMIN LABELS ARE PLAIN STRINGS (2026-12-02)
+
+`Module.scriptURLs` emits `bundle.Locale` — an extension's catalogue — for
+BOTH frontends, and that field always names the FORUM catalogue
+(`forum-en.js`). The core's own `admin-en.js` is resolved separately by
+`localeAssetName(locale, admin)` and carries only `core.*` keys.
+
+So an extension's admin bundle receives **no catalogue at all**: a
+`trans()` call there renders its raw key, exactly as an extension without a
+catalogue does in the forum. The nicknames extension shipped that way for
+one iteration — the extension page read
+`flarum-nicknames.admin.sections.validation.label` and
+`flarum-nicknames.admin.settings.unique_label` where "Validation" and
+"Require unique nicknames" belong, with a clean console and every route
+answering 200.
+
+The port's existing extensions already avoided it: the tags and sitemap
+admin bundles use PLAIN STRINGS and say so in their comments. The nicknames
+admin bundle now does the same, and a Jest test pins it
+(`expect(source).not.toMatch(/trans\(\s*'flarum-nicknames\.admin/)`) so a
+future `trans()` there fails the suite rather than shipping a raw key.
+
+**THE ASYMMETRY IS THE TRAP**: the FORUM bundle of the same extension uses
+`trans()` and works, so "the extension has a catalogue and it works" is true
+of one app and false of the other.
+
+## THE TRANSLATION-KEY CHECK SKIPPED EVERY HYPHENATED EXTENSION (2026-12-02)
+
+`clientTranslationKeys.test.js` asks the CATALOGUES what they carry and the
+SOURCE what it asks for, and requires the two to agree. Its key pattern was
+`[a-z0-9_.]+` — which matches `core.forum.discussion.viewing_count` and
+`flarum.mentions.…`, and matches **no namespace with a hyphen in it**.
+
+So every key in `flarum-nicknames`, `flarum-mentions` and
+`flarum-subscriptions` was SKIPPED: the check reported "every key the client
+asks for is in a catalogue the client loads" while never having looked at a
+third of the extensions. A misspelled key in one of them rendered as its raw
+key — the label reads
+`flarum-nicknames.forum.settings.change_nickname_buttn` instead of "Change
+nickname" — with the test green.
+
+The pattern now carries the hyphen (`[a-z0-9_.-]+`).
+
+**IT WAS FOUND BY MUTATION-CHECKING THE NEW EXTENSION'S OWN CATALOGUE**,
+not by the check failing: the misspelling was introduced deliberately, and
+the test passed. A test that cannot fail on the thing it names is not
+covering it.
+
+## THE NICKNAME IS A DISPLAY-NAME DRIVER, AND THE CALLER'S PROJECTION IS A SECOND ONE (2026-12-02)
+
+Upstream's `flarum/nicknames` extension is ported: an account carries a
+nickname, and when the operator chooses the "nickname" display-name driver
+that nickname is the name the forum shows.
+
+**THE DRIVER IS THE WHOLE EXTENSION.** Upstream's `NicknameDriver` is four
+lines — `$user->nickname ?: $user->username`, the link-syntax characters
+stripped, and a zero-width space after every dot — and everything else is
+the column's business. A forum that leaves the driver on "username" keeps
+the nickname as profile data nobody sees, which is why upstream's admin
+page warns about it.
+
+**TWO SANITISATIONS, BOTH ABOUT EMAIL.** The link-syntax characters
+(`[]()<>`) are stripped because an email client may render a display name
+as a hyperlink around them; a dot is followed by U+200B so an email client
+does not auto-link a dotted string as a domain name. The first covers the
+nicknames stored BEFORE the save-time validation rule existed, which is why
+upstream applies it to the DERIVED name and not only on write.
+
+**THE COLUMN IS THE PROFILE'S `display_name`, NOT A NEW ONE.** Upstream's
+`users` table IS its profile table; here the two are separate (see
+`docs/design/flarum/shared-users.md`) and the shared collection is
+read-only to the forum. The profile table already carries a display-name
+override, and the nickname IS that column under the nickname driver — so
+no column is added, and the two features share one field rather than
+shadowing each other.
+
+**THE WRITE IS REFUSED WHILE THE DRIVER IS OFF.** A nickname stored
+invisibly would appear as a display name the moment the operator switched
+the driver on — a change nobody asked for. Upstream's admin page warns
+instead; the write is the stricter half.
+
+**AND THE CALLER'S PROJECTION IS A SECOND ONE.** The frontend reads the
+signed-in account from the STORE, and the store is filled from the boot
+payload's resources. The payload's caller resource is built from the
+SESSION RESOLVER's projection, which is a separate one from the
+repository's — so a driver installed only on the repository left the
+account shown by its handle on the page it signed in on, while every
+OTHER account was shown by its nickname. The asymmetry is invisible to
+the API (which reads the repository) and visible only in a browser.
+
+That is why the display-name derivation is a SEAM in three places rather
+than one: the repository (`SetDisplayNameDriver`), the session resolver
+(`WithDisplayName`), and the module that installs both from the plugin's
+registration.
+
 ## A NOTIFICATION NAMES ITS AUTHOR BY DISPLAY NAME, AND THE ROW'S RELATIONS MUST TRAVEL (2026-12-02)
 
 Three notification components and one list endpoint.

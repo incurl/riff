@@ -45,11 +45,32 @@ type Repository struct {
 	// renders disabled — the checkbox asks for a preference the reader has
 	// no entry for.
 	notificationDefaults map[string]bool
+	// displayNameDriver derives an account's DISPLAY NAME from its
+	// username and its profile.
+	//
+	// It is the seam upstream's `Extend\User()->displayNameDriver(...)`
+	// provides, and it exists because the DERIVATION is the extension's
+	// business: upstream's `flarum/nicknames` registers a driver that
+	// shows the account's nickname, and the core has no opinion about
+	// what a nickname is.
+	//
+	// A nil driver means the core's own derivation: the account's
+	// display-name override when it has one, and its username otherwise.
+	displayNameDriver func(user *domain.User, username string) string
 }
 
 // New returns a repository.
 func New(app core.App, registry *Registry) *Repository {
 	return &Repository{app: app, registry: registry}
+}
+
+// SetDisplayNameDriver installs the display-name derivation.
+//
+// It is called once, after the plugins load, by the module that owns the
+// repository. A driver is installed for the WHOLE forum: the display name
+// is derived the same way for every account, which is what a driver is.
+func (r *Repository) SetDisplayNameDriver(driver func(user *domain.User, username string) string) {
+	r.displayNameDriver = driver
 }
 
 // App returns the underlying PocketBase app.
@@ -417,7 +438,7 @@ func (r *Repository) userFromRecord(record *core.Record) (*domain.User, error) {
 // profile and the memberships handed in rather than read: the batched form
 // reads them for the WHOLE SET at once, and the single form reads them for
 // the one account it has.
-func (*Repository) userFromRecordWith(record *core.Record, profile *UserProfile, groups []string) (*domain.User, error) {
+func (r *Repository) userFromRecordWith(record *core.Record, profile *UserProfile, groups []string) (*domain.User, error) {
 	username := strings.TrimSpace(record.GetString("username"))
 	if username == "" {
 		username = record.Email()
@@ -456,6 +477,16 @@ func (*Repository) userFromRecordWith(record *core.Record, profile *UserProfile,
 		if !profile.LastSeenAt.IsZero() {
 			user.LastSeenAt = profile.LastSeenAt
 		}
+	}
+
+	// The DISPLAY NAME is derived, not read: a driver is what makes a
+	// nickname the name the forum shows. Without one the account's own
+	// override (or its username) stands.
+	//
+	// The driver is applied LAST, so it sees the username and the
+	// override and decides which of them is the name.
+	if r.displayNameDriver != nil {
+		user.DisplayName = r.displayNameDriver(user, username)
 	}
 
 	user.Groups = groups

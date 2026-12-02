@@ -8,6 +8,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	flarumcore "github.com/incurl/riff/pb/flarum/core"
+	"github.com/incurl/riff/pb/flarum/domain"
 )
 
 // RouteDef declares an HTTP route a plugin owns.
@@ -675,6 +676,8 @@ type Extenders struct {
 	// attributeWriters collects the plugin's attribute WRITE
 	// contributions.
 	attributeWriters []AttributeWriter
+	// displayNameDriver is the plugin's display-name derivation.
+	displayNameDriver *DisplayNameDriver
 	// listFilters collects the plugin's listing filters.
 	listFilters []ListFilterContributor
 	// listMutators collects the plugin's changes to the UNFILTERED
@@ -803,6 +806,50 @@ func (e *Extenders) AddSettings(schema SettingsSchema) {
 // AddAttribute declares an attribute contribution.
 func (e *Extenders) AddAttribute(contributor AttributeContributor) {
 	e.attributes = append(e.attributes, contributor)
+}
+
+// DisplayNameDriver is a plugin's display-name derivation.
+//
+// It is upstream's `Extend\User()->displayNameDriver($id, $driver)`: an
+// extension that owns a name — upstream's `flarum/nicknames` owns the
+// NICKNAME — registers a driver that derives the name the forum shows.
+//
+// The driver is asked whether it is ENABLED, because a driver that does
+// not apply must not derive anything: the core's own derivation (the
+// account's display-name override, or its username) stands.
+type DisplayNameDriver struct {
+	// ID is the driver's name, upstream's own spelling ("nickname").
+	ID string
+	// Refresh re-reads the state the driver applies.
+	//
+	// The module calls it at boot and after every settings write, which is
+	// what makes a switch take effect without a restart. A driver with no
+	// cache leaves it nil.
+	Refresh func()
+	// Derive computes the display name for an account.
+	//
+	// It receives the account — whose DisplayName is the account's own
+	// override — and the username, so the driver can choose between
+	// them.
+	Derive func(user *domain.User, username string) string
+}
+
+// AddDisplayNameDriver declares a plugin's display-name derivation.
+//
+// Only ONE driver is in force at a time: the display name is derived the
+// same way for every account, so a second driver would silently
+// shadow the first.
+func (e *Extenders) AddDisplayNameDriver(driver DisplayNameDriver) {
+	e.displayNameDriver = &driver
+}
+
+// DisplayNameDrivers returns the declared display-name derivations.
+func (e *Extenders) DisplayNameDrivers() []DisplayNameDriver {
+	if e.displayNameDriver == nil {
+		return nil
+	}
+
+	return []DisplayNameDriver{*e.displayNameDriver}
 }
 
 // AddAttributeWriter declares the write side of an attribute contribution.

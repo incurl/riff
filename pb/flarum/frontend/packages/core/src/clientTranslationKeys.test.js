@@ -131,7 +131,14 @@ function askedKeys() {
     for (const line of withoutBlocks.split('\n')) {
       const code = line.split('//')[0];
 
-      for (const match of code.matchAll(/trans\(\s*'([a-z0-9_.]+)'\s*([+)])?/g)) {
+      // **THE KEY PATTERN CARRIES THE HYPHEN.** A namespace with one in it
+      // — `flarum-nicknames`, `flarum-mentions`, `flarum-subscriptions` —
+      // was matched by NO pattern that excluded it, so every key in those
+      // extensions was SKIPPED: the check reported "every key the client
+      // asks for is in a catalogue" while never having looked at a third
+      // of the extensions. A misspelled key in one of them rendered as its
+      // raw key with the test green.
+      for (const match of code.matchAll(/trans\(\s*'([a-z0-9_.-]+)'\s*([+)])?/g)) {
         const key = match[1];
         // A key built by concatenation (`'core.foo.' + bar`) is not a literal
         // key: the caller assembles the rest. The family's members are

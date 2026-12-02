@@ -266,7 +266,7 @@ async function createMember() {
   const email = `smoke-member-${RUN_ID}@example.com`;
   const password = `smoke-${RUN_ID}-passw0rd`;
 
-  await api('/api/collections/users/records', {
+  const created = await api('/api/collections/users/records', {
     method: 'POST',
     // The host's `users.username` is 3-30 chars of `[a-z0-9_]`, so the run id's
     // base36 characters are joined with an underscore, never a hyphen.
@@ -278,7 +278,9 @@ async function createMember() {
     body: { identity: email, password },
   });
 
-  return { email, token: session.token };
+  // The id is the account's: a flow that writes to the account's own
+  // resource needs it, and the token alone does not carry it.
+  return { email, token: session.token, id: created.id };
 }
 
 /** Create a tag through the forum API, and return its resource. */
@@ -824,6 +826,90 @@ const flows = [
       if (!text.includes(displayName)) {
         throw new Error(`the inbox row does not name the author by display name: ${JSON.stringify(text)}`);
       }
+    },
+  },
+  {
+    // The nickname is the name the forum shows.
+    //
+    // The extension is a DISPLAY-NAME DRIVER: the nickname is a column,
+    // and the driver is what makes it the name every reader sees. So the
+    // flow switches the driver on, sets a nickname, and checks that the
+    // ACCOUNT'S OWN NAME changed — the whole feature in one assertion.
+    //
+    // It also checks the gate: with the driver OFF the nickname is
+    // refused, because a nickname stored invisibly would appear as a
+    // display name the moment the operator switched the driver on.
+    name: 'member: the nickname is the name the forum shows',
+    as: 'member',
+    async run({ page, auth, admin }) {
+      const nickname = unique('Smoke Nickname');
+      const handle = `smoke${RUN_ID}`;
+
+      // The DRIVER OFF: the nickname is refused.
+      const refused = await api(`/forum/api/users/${auth.id}`, {
+        method: 'PATCH',
+        token: auth.token,
+        body: { data: { type: 'users', id: auth.id, attributes: { nickname: nickname } } },
+      }).catch((error) => error);
+
+      if (!String(refused).includes('driver')) {
+        throw new Error(`a nickname written while the driver is off must be refused: ${String(refused).slice(0, 200)}`);
+      }
+
+      // The driver ON.
+      await api('/forum/api/settings', {
+        method: 'POST',
+        token: admin.token,
+        body: { display_name_driver: 'nickname' },
+      });
+
+      // The nickname, through the account's own update.
+      await api(`/forum/api/users/${auth.id}`, {
+        method: 'PATCH',
+        token: auth.token,
+        body: { data: { type: 'users', id: auth.id, attributes: { nickname: nickname } } },
+      });
+
+      await page.goto(`${baseUrl}/forum/`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(2000);
+
+      // The forum document carries the driver, and the account's own name
+      // is the nickname.
+      const state = await page.evaluate(() => ({
+        driver: window.app.forum.attribute('displayNameDriver'),
+        displayName: window.app.session.user?.displayName(),
+        username: window.app.session.user?.username(),
+        canEdit: window.app.session.user?.canEditNickname?.(),
+      }));
+
+      if (state.driver !== 'nickname') throw new Error(`the driver is not in force: ${state.driver}`);
+      if (state.displayName !== nickname) {
+        throw new Error(`the account is shown by ${JSON.stringify(state.displayName)}, not its nickname`);
+      }
+      if (state.username === state.displayName) {
+        throw new Error('the nickname was not taken: the account still shows its handle');
+      }
+      if (!state.canEdit) {
+        throw new Error('the account may not edit its own nickname: the member permission is not seeded');
+      }
+
+      // The button is offered, and the dialog opens.
+      await page.goto(`${baseUrl}/forum/settings`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(2000);
+
+      const button = page.locator('button', { hasText: 'Change nickname' });
+      await button.first().waitFor({ timeout: TIMEOUT });
+
+      await button.first().click();
+      await page.locator('.NicknameModal').first().waitFor({ timeout: TIMEOUT });
+
+      // Put the driver back, so the next flow starts from the ordinary
+      // forum.
+      await api('/forum/api/settings', {
+        method: 'POST',
+        token: admin.token,
+        body: { display_name_driver: 'username' },
+      });
     },
   },
   {

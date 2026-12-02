@@ -355,6 +355,11 @@ const (
 	//
 	// It is upstream's `user.suspend`, registered by `flarum/suspend`.
 	PermissionSuspendUser = "suspendUser"
+	// PermissionEditOwnNickname allows changing one's own nickname.
+	//
+	// It is upstream's `user.editOwnNickname`, registered by
+	// `flarum/nicknames` and read by its `UserPolicy::editNickname`.
+	PermissionEditOwnNickname = "editOwnNickname"
 	// PermissionVotePost allows voting on a post.
 	//
 	// It is upstream's `discussion.votePosts`, which `fof/gamification`

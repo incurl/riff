@@ -1281,3 +1281,53 @@ Not ported from the four, and each is a surface rather than a label:
   likes' `like_own_post`), which are server-side settings this port reads
   directly; `sitemap` and `gamification` are the plugins that publish admin
   settings, and they do it through the payload.
+
+### 16g. What `nicknames` implements, and what it does not
+
+`flarum/nicknames` is ported: an account carries a nickname, and when the
+operator chooses the "nickname" display-name driver on the Basics page that
+nickname is the name the forum shows.
+
+**THE DRIVER IS THE WHOLE EXTENSION.** Upstream's `NicknameDriver` is four
+lines — the nickname, or the username when there is none; the link-syntax
+characters stripped; a zero-width space after every dot — and everything else
+is the column's business. The two sanitisations are about EMAIL: an email
+client may render a display name as a hyperlink around `[]()<>`, and it
+auto-links a dotted string as a domain name, which the zero-width space
+(U+200B) prevents.
+
+**THE COLUMN IS THE PROFILE'S `display_name`, NOT A NEW ONE.** Upstream's
+`users` table IS its profile table; here the two are separate (see
+`shared-users.md`) and the shared collection is read-only to the forum. The
+profile table already carries a display-name override, and the nickname IS
+that column under the nickname driver — so no column is added, and the two
+features share one field rather than shadowing each other.
+
+**THE WRITE IS REFUSED WHILE THE DRIVER IS OFF.** A nickname stored
+invisibly would appear as a display name the moment the operator switched
+the driver on, which is a change nobody asked for. Upstream's admin page
+warns instead; the write is the stricter half.
+
+Not ported:
+
+* **`ConvertLegacyUsernamesCommand`** (upstream's console command that copies
+  the old usernames into the nickname column). The forum's own accounts were
+  never migrated from a Flarum v1 install, and a command that rewrites every
+  account's nickname is not something to add by reflex.
+* **The `flarum-audit` integration** (upstream records a nickname change in
+  the audit log). The forum has no audit extension.
+* **The sign-up form's nickname field** (upstream's `SignUpModal` extension
+  and the `set_on_registration` / `random_username` switches that drive it).
+  The forum's sign-up is switched off — the forum document sets `allowSignUp`
+  to false — so the form is unreachable, and a control nobody can reach is a
+  control that cannot be tested. The switches are therefore NOT declared
+  either: a declared setting nothing reads is the "a control that changes
+  nothing" failure, and `settings_contract_test.go` fails the build on it.
+* **The random-username generator** (`RandomUsernameGenerator`), which is the
+  sign-up form's business for the same reason.
+* **`app.translator.trans()` in the ADMIN bundle.** The shell loads an
+  extension's catalogue for the FORUM app only (`Module.scriptURLs` emits
+  `bundle.Locale`, which is `forum-en.js`, for both frontends) and the core's
+  `admin-en.js` carries only `core.*` keys — so an admin bundle's `trans()`
+  renders its raw key. The admin labels are therefore plain strings, the same
+  convention the tags and sitemap extensions follow.

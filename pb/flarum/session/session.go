@@ -111,7 +111,24 @@ type Resolver struct {
 	// without it an account's groups are unknown, and only a superuser
 	// is an administrator.
 	groups GroupLookup
+	// displayName derives the caller's DISPLAY NAME.
+	//
+	// It is the seam upstream's `Extend\User()->displayNameDriver(...)`
+	// needs, and it exists because the caller's projection here is a
+	// SEPARATE one from the repository's — so a driver installed on the
+	// repository would not reach the boot payload's caller resource, and
+	// the account would be shown by its handle on the page it signed in
+	// on while every other account was shown by its nickname.
+	//
+	// It is optional: without it the account is shown by its username.
+	displayName DisplayNameLookup
 }
+
+// DisplayNameLookup derives an account's display name.
+//
+// It is asked for the account's id and its username, and returns the name
+// to show.
+type DisplayNameLookup func(userID, username string) string
 
 // NewResolver returns a session resolver.
 func NewResolver(app core.App, basePath string) *Resolver {
@@ -126,6 +143,18 @@ func NewResolver(app core.App, basePath string) *Resolver {
 // member of the administrator group from an ordinary member.
 func (r *Resolver) WithGroups(lookup GroupLookup) *Resolver {
 	r.groups = lookup
+	return r
+}
+
+// WithDisplayName returns a resolver that derives the caller's display
+// name through the given lookup.
+//
+// It is what makes the nickname driver reach the boot payload's caller
+// resource: the caller's projection here is a separate one from the
+// repository's, so a driver installed only on the repository would leave
+// the account shown by its handle on the page it signed in on.
+func (r *Resolver) WithDisplayName(lookup DisplayNameLookup) *Resolver {
+	r.displayName = lookup
 	return r
 }
 
@@ -339,6 +368,17 @@ func (r *Resolver) userFromRecord(record *core.Record) (*domain.User, error) {
 
 	if avatar := record.GetString("avatar"); avatar != "" {
 		user.AvatarURL = avatar
+	}
+
+	// The DISPLAY NAME, derived by the driver.
+	//
+	// It is asked here as well as in the repository, for the same reason
+	// the suspension columns are: the boot payload's caller resource is
+	// built from THIS projection (`Resolver.Resolve` → `Actor.User`), and
+	// a driver installed only on the repository would leave the account
+	// shown by its handle on the page it signed in on.
+	if r.displayName != nil {
+		user.DisplayName = r.displayName(user.ID, username)
 	}
 
 	// The suspension columns, added by the Suspend plugin. They are read

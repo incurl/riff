@@ -9,6 +9,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/plugins/lock"
 	"github.com/incurl/riff/pb/flarum/plugins/markdown"
 	"github.com/incurl/riff/pb/flarum/plugins/mentions"
+	"github.com/incurl/riff/pb/flarum/plugins/nicknames"
 	"github.com/incurl/riff/pb/flarum/plugins/polls"
 	"github.com/incurl/riff/pb/flarum/plugins/sitemap"
 	"github.com/incurl/riff/pb/flarum/plugins/statistics"
@@ -46,6 +47,7 @@ func defaultPlugins() []plugin.Plugin {
 		suspend.New(),
 		markdown.New(),
 		mentions.New(),
+		nicknames.New(),
 		gamification.New(),
 		polls.New(),
 		subscriptions.New(),
