@@ -64,9 +64,10 @@ class UserMentionedNotification extends Notification {
     // The likes plugin guards the same way.
     if (!user) return null;
 
-    return app.translator.trans('flarum-mentions.forum.notifications.user_mentioned_text', {
-      username: user.username(),
-    });
+    // The USER MODEL, not the handle: the translator turns a `user`
+    // parameter into the catalogue's `{username}` and fills it with
+    // `displayName()`. `user.username()` would render the login handle.
+    return app.translator.trans('flarum-mentions.forum.notifications.user_mentioned_text', { user });
   }
 
   excerpt() {

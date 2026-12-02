@@ -70,9 +70,13 @@ class NewPostNotification extends Notification {
       return null;
     }
 
-    return app.translator.trans('flarum-subscriptions.forum.notifications.new_post_text', {
-      username: user.username(),
-    });
+    // **THE PARAMETER IS THE USER MODEL, NOT A STRING.** Flarum's translator
+    // has a `preprocessParameters` step: a `user` parameter is turned into the
+    // `{username}` the catalogue asks for, and it is filled with
+    // `username(user)`, which is `user.displayName()`. Passing
+    // `user.username()` instead renders the LOGIN HANDLE — a reader whose
+    // display name is "Ada Lovelace" appeared as "adal".
+    return app.translator.trans('flarum-subscriptions.forum.notifications.new_post_text', { user });
   }
 
   excerpt() {

@@ -709,9 +709,22 @@ func (s *Server) listNotificationsHandler(e *core.RequestEvent) error {
 		resources = append(resources, notificationResource(notification))
 	}
 
+	// **THE INBOX ROW RESOLVES ITS RELATIONS THROUGH THE STORE**, so the
+	// resources they name have to travel with the response: `fromUser()` is
+	// `store.getById('users', id)`, and without the user the row renders
+	// EMPTY — the bell showed a blank list beside a correct unread count.
+	//
+	// Upstream sends them by default (the resource's `defaultInclude`), and
+	// its client asks for nothing itself.
+	included, err := s.includedResources(e, resources)
+	if err != nil {
+		return fail(e, errInternal("The notifications could not be loaded.", err))
+	}
+
 	return s.writeDocument(e, Document{
-		Data: resources,
-		Meta: &Meta{Page: &PageMeta{Total: total}},
+		Data:     resources,
+		Included: included,
+		Meta:     &Meta{Page: &PageMeta{Total: total}},
 	})
 }
 

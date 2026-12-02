@@ -724,6 +724,109 @@ const flows = [
     },
   },
   {
+    // The inbox row shows the author's DISPLAY NAME, not their login handle.
+    //
+    // Flarum's translator turns a `user` parameter into the `{username}` the
+    // catalogue asks for, and fills it from `displayName()`. A component that
+    // passes `user.username()` instead renders the HANDLE — a reader whose
+    // display name is "Ada Lovelace" appeared as "adal" — and nothing fails:
+    // the row is the right shape with the wrong word in it.
+    //
+    // The row ALSO needs its `fromUser` to have arrived: `fromUser()` is
+    // `store.getById('users', id)` and the store is filled from `included`, so
+    // a response without it renders an EMPTY row (the bell showed a blank list
+    // beside a correct unread count).
+    name: 'member: the inbox row names the author by display name',
+    as: 'member',
+    async run({ page, auth, admin }) {
+      const uniqueNumber = unique('Name');
+      const displayName = `Ada ${uniqueNumber}`;
+
+      // The reader is `auth` (the member); the author is a SECOND account,
+      // because a like on one's own post notifies nobody.
+      const authorEmail = `smoke-author-${RUN_ID}@example.com`;
+
+      const createdUser = await api('/api/collections/users/records', {
+        method: 'POST',
+        token: admin.token,
+        body: {
+          email: authorEmail,
+          password: 'smoke-password-123',
+          passwordConfirm: 'smoke-password-123',
+          username: `smokeauth${RUN_ID}`,
+        },
+      });
+
+      const author = await api('/api/collections/users/auth-with-password', {
+        method: 'POST',
+        body: { identity: authorEmail, password: 'smoke-password-123' },
+      });
+
+      // The second account gets a DISPLAY NAME different from its handle.
+      await api('/api/collections/forum_user_profiles/records', {
+        method: 'POST',
+        token: admin.token,
+        body: { user: createdUser.id, display_name: displayName },
+      });
+
+      // **THE NOTIFICATION MUST BE A `newPost`, NOT A `postLiked`.** A like is
+      // rendered by the LIKES plugin and a reply by the SUBSCRIPTIONS one, and
+      // they are different components: asserting on a like's row would test
+      // the wrong plugin while looking like it tested this one.
+      //
+      // So the reader (the member) starts a discussion, FOLLOWS it, and the
+      // second account replies. The reader is notified, and the row names the
+      // second account.
+      const created = await api('/forum/api/discussions', {
+        method: 'POST',
+        token: auth.token,
+        body: {
+          data: {
+            type: 'discussions',
+            attributes: { title: unique('Named author'), content: 'Created by the forum smoke.' },
+          },
+        },
+      });
+
+      const discussionId = created.data.id;
+
+      await api(`/forum/api/discussions/${discussionId}`, {
+        method: 'PATCH',
+        token: auth.token,
+        body: { data: { type: 'discussions', id: discussionId, attributes: { subscription: 'follow' } } },
+      });
+
+      await api('/forum/api/posts', {
+        method: 'POST',
+        token: author.token,
+        body: {
+          data: {
+            type: 'posts',
+            attributes: { content: 'A reply from the second account.' },
+            relationships: { discussion: { data: { type: 'discussions', id: discussionId } } },
+          },
+        },
+      });
+
+      await page.goto(`${baseUrl}/forum/notifications`, { waitUntil: 'networkidle' });
+
+      const row = page.locator('.Notification .HeaderListItem-content').first();
+      await row.waitFor({ timeout: TIMEOUT });
+
+      const text = (await row.innerText()).trim();
+
+      if (!text) throw new Error('the inbox row is empty: its fromUser never arrived');
+
+      if (text.includes(`smokeauth${RUN_ID}`)) {
+        throw new Error(`the inbox row shows the login handle instead of the display name: ${JSON.stringify(text)}`);
+      }
+
+      if (!text.includes(displayName)) {
+        throw new Error(`the inbox row does not name the author by display name: ${JSON.stringify(text)}`);
+      }
+    },
+  },
+  {
     // The notification grid's checkboxes must be ENABLED, and a change must
     // persist.
     //

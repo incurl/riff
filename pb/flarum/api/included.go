@@ -69,6 +69,17 @@ func defaultIncludesFor(resourceType string) []string {
 		return []string{"user", "discussion"}
 	case TypeUser:
 		return []string{"groups"}
+	case TypeNotification:
+		// Upstream's `NotificationResource` declares
+		// `defaultInclude(['fromUser', 'subject', …])`, and the client
+		// asks for nothing itself (`NotificationListState` has no
+		// `requestParams` override) — so a response without these
+		// leaves every inbox row BLANK: `fromUser()` is
+		// `store.getById('users', id)`, and the user never arrived.
+		//
+		// This port's notification has no polymorphic `subject`
+		// relation; the subject is the `discussion` / `post` pair.
+		return []string{"fromUser", "discussion", "post"}
 	default:
 		return nil
 	}
@@ -624,6 +635,13 @@ func (s *Server) relationKnown(resourceType, relation string) bool {
 	case TypeUser:
 		if relation == "groups" {
 			return true
+		}
+	case TypeNotification:
+		switch relation {
+		case "user", "fromUser", "discussion", "post":
+			return true
+		default:
+			// A relation the notification does not carry.
 		}
 	default:
 		// A resource type with no core relations of its own.

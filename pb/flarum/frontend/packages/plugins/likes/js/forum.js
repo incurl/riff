@@ -51,7 +51,9 @@ class PostLikedNotification extends Notification {
 
     if (!user) return null;
 
-    return app.translator.trans('flarum-likes.forum.notifications.post_liked_text', { username: user.displayName() });
+    // The USER MODEL, upstream's spelling: the translator fills the
+    // catalogue's `{username}` from `displayName()`.
+    return app.translator.trans('flarum-likes.forum.notifications.post_liked_text', { user });
   }
 
   excerpt() {

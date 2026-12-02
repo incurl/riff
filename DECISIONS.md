@@ -5,7 +5,45 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
-## A TAG'S LABEL IS A FILLED PILL, AND ITS LINK MUST BE PREFIXED (2026-12-02)
+## A NOTIFICATION NAMES ITS AUTHOR BY DISPLAY NAME, AND THE ROW'S RELATIONS MUST TRAVEL (2026-12-02)
+
+Three notification components and one list endpoint.
+
+**THE PARAMETER IS THE USER MODEL, NOT A STRING.** Flarum's translator has a
+`preprocessParameters` step: a `user` parameter is turned into the
+`{username}` the catalogue asks for, and it is filled with `username(user)`
+— which is `user.displayName()`. Upstream passes the model
+(`{ user, count: 1 }` for likes). Two of this port's components passed
+`user.username()` instead, which bypasses that step and renders the LOGIN
+HANDLE: a reader whose display name is "Ada Lovelace" appeared as "adal".
+
+That was written in `bd2398c83` (the subscriptions extension) and
+`4029d140b` (mentions) — the likes extension had it right. All three now
+pass the model, so the translator decides, and a future name change (a
+gendered name, a locale-specific form) reaches every notification at once.
+
+**AND THE ROW WAS BLANK ANYWAY: `GET /api/notifications` SHIPPED NO
+`included`.** The inbox row resolves its relations through the STORE
+(`fromUser()` is `store.getById('users', id)`), and the store is filled from
+`payload.included` — so an identifier with no resource reads as an ABSENT
+relation. Measured: the bell listed rows as
+`<span class="HeaderListItem-content"></span>` with no text, beside a
+correct unread count, and the avatar was an empty span.
+
+Upstream sends the related resources BY DEFAULT
+(`NotificationResource` declares `defaultInclude(['fromUser', 'subject', …])`)
+and its client asks for nothing itself — `NotificationListState` has no
+`requestParams` override — so the defaults are the whole contract, and this
+port had `defaultIncludesFor` with no `TypeNotification` case at all.
+The fix is three places: the default set (`fromUser`, `discussion`, `post` —
+this port has no polymorphic `subject` relation; the subject is that pair),
+`relationKnown`, and the handler's `includedResources` call.
+
+**THE REALTIME PUSH HID THE FIRST BUG.** The `notification.created` payload
+carries its own `included` (`NotificationPayload`), so a notification that
+arrived over the socket rendered with a resolved `fromUser` — and showed the
+handle — while a page load showed nothing. Two surfaces, one bug each.
+
 
 A discussion's tags now render as upstream `flarum/tags` renders them. I
 diffed the live forum (discuss.flarum.org) against this port in a browser,
