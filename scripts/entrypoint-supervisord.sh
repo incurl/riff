@@ -51,6 +51,63 @@ export ACME_EMAIL
 : "${CADDYFILE:=Caddyfile}"
 export CADDYFILE
 
+# GOMEMLIMIT: the soft heap ceiling for the Go runtime.
+#
+# **THIS IS THE MOST IMPORTANT LINE IN THIS FILE FOR A SMALL MACHINE.**
+# Go's garbage collector has no idea the process lives in a 256 MB
+# cgroup: with no limit it lets the heap grow until the KERNEL kills it,
+# and a kernel OOM kill is silent — there is no panic, no 500, no log
+# line, and the machine simply stops answering. That is exactly what a
+# resource-exhaustion attack looks like from the operator's chair.
+#
+# With a limit the collector runs harder as the heap approaches it, so
+# the process sheds memory instead of dying. It is a SOFT limit: a
+# single allocation larger than it still succeeds, so nothing breaks.
+#
+# The default is 75% of the cgroup limit, which leaves room for the
+# non-heap memory Go also uses (stacks, the binary, mmap'd SQLite
+# pages) plus caddy in the same container. The container's own memory
+# limit is read from the cgroup when it is visible, so a machine
+# resized in fly.toml gets a proportionally correct default without an
+# operator having to remember to change this too. An explicit
+# GOMEMLIMIT always wins.
+if [ -z "${GOMEMLIMIT:-}" ]; then
+    # cgroup v2 first, then v1. Both are bytes; a missing file means
+    # "no limit visible", which falls through to the 256 MB assumption.
+    _riff_mem=""
+    for _f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+        if [ -r "$_f" ]; then
+            _v=$(cat "$_f" 2>/dev/null || true)
+            # "max" (v2's unlimited) and the v1 sentinel are both
+            # enormous; anything that large means "no limit", not a
+            # number we should divide.
+            case "$_v" in
+                ''|max) ;;
+                *)
+                    if [ "$_v" -gt 0 ] 2>/dev/null && [ "$_v" -lt 68719476736 ] 2>/dev/null; then
+                        _riff_mem="$_v"
+                        break
+                    fi
+                    ;;
+            esac
+        fi
+    done
+    if [ -n "$_riff_mem" ]; then
+        GOMEMLIMIT=$(( _riff_mem * 3 / 4 ))
+    else
+        # No cgroup limit visible: assume the fly.toml sizing (256 MB).
+        GOMEMLIMIT=$(( 256 * 1024 * 1024 * 3 / 4 ))
+    fi
+    unset _riff_mem _f _v
+fi
+export GOMEMLIMIT
+
+# GOGC: how aggressively the collector runs between the limit and the
+# ceiling. The default (100) is left alone on purpose — GOMEMLIMIT is
+# what matters here, and lowering GOGC as well would trade CPU (the
+# other scarce resource on a shared core) for memory that GOMEMLIMIT
+# already manages.
+
 # RIFF_FTS: serve memo content search from the SQLite FTS5 index
 # instead of a LIKE scan. OFF unless the operator sets it.
 #

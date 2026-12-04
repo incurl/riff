@@ -63,6 +63,20 @@ func spaSSEHandler(app core.App) func(*core.RequestEvent) error {
 			return e.UnauthorizedError("The request requires valid record authorization token.", nil)
 		}
 
+		// A stream is a STANDING allocation — a goroutine, a socket and a
+		// broker client for as long as the caller holds the connection —
+		// so "authenticated" is not "bounded": one account opening a
+		// thousand streams is the same exhaustion with a token. The slot
+		// is held for the life of the stream and released on return.
+		release, ok := acquireStreamSlot(e)
+		if !ok {
+			return e.JSON(http.StatusTooManyRequests, map[string]any{
+				"code":    http.StatusTooManyRequests,
+				"message": "too many open event streams",
+			})
+		}
+		defer release()
+
 		h := e.Response.Header()
 		h.Set("Content-Type", "text/event-stream")
 		h.Set("Cache-Control", "no-cache")

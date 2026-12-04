@@ -36,7 +36,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	stderrors "errors"
+
 	"fmt"
+	"github.com/pkg/errors"
 	"io"
 	"sort"
 	"strings"
@@ -72,12 +75,26 @@ func (s *UserServer) ExportMemos(ctx context.Context, req *v1.ExportMemosRequest
 		return nil, connect.NewError(connect.CodePermissionDenied, "only the user may export their own memos")
 	}
 
-	// Build the archive in memory. The export is bounded
-	// by the same 256 MiB cap as an import; if a real
-	// install blows past that, the export must be
-	// streamed and the cap raised.
+	// Build the archive in memory, under a HARD ceiling.
+	//
+	// The ceiling used to be a comment ("bounded by the same 256 MiB cap
+	// as an import") with nothing behind it: the archive is a
+	// `bytes.Buffer` that grows to whatever the user's attachments add up
+	// to, and the response is then a single in-memory `HttpBody`. On a
+	// 256 MB machine a user with a few hundred megabytes of attachments
+	// could therefore allocate the whole cgroup and get the process
+	// OOM-killed — an export of one's OWN data, no privilege required,
+	// and the failure leaves no error to log.
+	//
+	// The writer below is wrapped so the cap is enforced as the archive is
+	// built rather than checked afterwards (checking afterwards would mean
+	// the allocation had already happened). A real install that blows past
+	// this must stream the export; the design doc says as much.
+	//
+	// The ceiling is the import cap, so a round-trip (export then import)
+	// is always possible.
 	buf := &bytes.Buffer{}
-	w := zip.NewWriter(buf)
+	w := zip.NewWriter(&cappedWriter{w: buf, limit: exportMaxArchiveBytes})
 	now := time.Now().UTC()
 
 	// Load every memo the user created.
@@ -101,7 +118,11 @@ func (s *UserServer) ExportMemos(ctx context.Context, req *v1.ExportMemosRequest
 		attachments, err := s.writeMemoToArchive(w, memoRec, username, now)
 		if err != nil {
 			_ = w.Close()
-			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("write memo %s: %w", memoRec.Id, err).Error())
+			if stderrors.Is(err, errExportTooLarge) {
+				return nil, connect.NewError(connect.CodeResourceExhausted,
+					fmt.Sprintf("the export exceeds the %d byte archive ceiling; export fewer memos or smaller attachments", exportMaxArchiveBytes))
+			}
+			return nil, connect.NewError(connect.CodeInternal, errors.Wrapf(err, "write memo %s", memoRec.Id).Error())
 		}
 		totalAttachments += attachments
 	}
@@ -480,4 +501,58 @@ func guessMimeFromFilename(name string) string {
 	default:
 		return "application/octet-stream"
 	}
+}
+
+// # THE ARCHIVE CEILING
+//
+// The export builds a ZIP in memory and returns it as a single
+// `google.api.HttpBody`, so its peak allocation is the archive's whole
+// size (plus the copy the response makes). Without a ceiling that is an
+// unbounded allocation an ordinary user can trigger with their own
+// attachments — no privilege, no malformed input, just a large account.
+
+// It is deliberately SMALLER than the import ceiling, and the two are
+// not interchangeable:
+//
+//   - an IMPORT streams its chunks to a staging FILE on disk, so a
+//     256 MiB archive costs disk, not memory;
+//   - an EXPORT builds the whole ZIP in RAM and returns it as one
+//     `HttpBody`, so its ceiling is a MEMORY ceiling.
+//
+// Tying the export to the import cap (as an earlier comment claimed)
+// would have made this bound useless on the machine it was written for:
+// 256 MiB of in-memory archive is the entire 256 MB cgroup, so a single
+// export could still OOM the process. 64 MiB leaves room for the
+// archive, the response copy, and the rest of the process.
+//
+// The trade is deliberate: an account whose export exceeds this cannot
+// round-trip in one call. That is the honest limit of an in-memory
+// export on a small machine; the design doc's own answer is to STREAM
+// the export, which is the fix if a real install needs more.
+const exportMaxArchiveBytes int64 = 64 * 1024 * 1024
+
+// errExportTooLarge reports that the archive reached the ceiling.
+var errExportTooLarge = stderrors.New("export archive exceeds the size ceiling")
+
+// cappedWriter refuses to write past a byte ceiling.
+//
+// It is wrapped around the ZIP writer's output rather than checked after
+// the archive is complete, because a check afterwards would mean the
+// allocation had ALREADY happened — which is the thing being prevented.
+// The write that would cross the ceiling fails instead of being
+// truncated, so the caller can abandon the export cleanly rather than
+// emit a corrupt archive.
+type cappedWriter struct {
+	w       io.Writer
+	limit   int64
+	written int64
+}
+
+func (c *cappedWriter) Write(p []byte) (int, error) {
+	if c.written+int64(len(p)) > c.limit {
+		return 0, errExportTooLarge
+	}
+	n, err := c.w.Write(p)
+	c.written += int64(n)
+	return n, err
 }

@@ -122,17 +122,49 @@ swap_size_mb = 512
   # match the hostname users actually see. Update it (and redeploy) after
   # attaching a custom domain with `fly certs add`.
   RIFF_INSTANCE_URL = "https://ravine.fly.dev"
-  # RIFF_RATE_LIMIT is deliberately unset. The in-memory limiter keys on
-  # PocketBase's RequestEvent.RealIP(), which falls back to the socket peer
-  # when Settings.TrustedProxy is empty — behind caddy that is a single
-  # address for every visitor, so the per-IP budgets would silently become
-  # instance-wide budgets. To enable it safely:
-  #   1. set RIFF_RATE_LIMIT = "1" here,
-  #   2. open /_/ → Settings → Trusted proxy and list the X-Forwarded-For
-  #      header (leftmost = true), since the Caddyfile forwards the real
-  #      client in that header,
-  #   3. redeploy.
+  # --- Rate limiting -------------------------------------------------------
+  # The limiter keys on the resolved client address, which is derived from
+  # RIFF_TRUSTED_PROXIES (below). It is OFF by default; see
+  # docs/INCIDENT-RUNBOOK.md §5 for when to turn it on.
+  #
+  # NOTE: this used to be documented as unsafe behind caddy because
+  # PocketBase's RealIP() resolved every caller to the proxy. That is fixed:
+  # RIFF_TRUSTED_PROXIES now derives the framework's own trusted-proxy
+  # setting, so the limiter reads the same forwarding headers the resolver
+  # reads and the per-IP budgets are real.
   # RIFF_RATE_LIMIT = "1"
+  # RIFF_FRAMEWORK_RATE_LIMIT = "1"
+
+  # --- The always-on resource guard -----------------------------------------
+  # `internal/guard` bounds MEMORY and CONCURRENCY, which is what actually
+  # takes a 256 MB machine down; the rate limiters above bound arrival RATE
+  # and are opt-in. The guard is deliberately NOT opt-in — the incident it
+  # was written for happened on an instance where every optional hardening
+  # knob was off.
+  #
+  # The defaults are in internal/guard/guard.go (Defaults) and every one is
+  # far above ordinary traffic. They are listed here commented out so an
+  # operator can find and raise one without reading the source; raising a
+  # ceiling "to stop the errors" is how the next incident gets worse.
+  # RIFF_GUARD_MAX_BODY_BYTES = "1048576"        # 1 MiB of JSON
+  # RIFF_GUARD_MAX_UPLOAD_BYTES = "41943040"      # 40 MiB of file body
+  # RIFF_GUARD_MAX_INFLIGHT_CLIENT = "32"         # concurrent requests per address
+  # RIFF_GUARD_MAX_INFLIGHT_TOTAL = "120"         # concurrent requests, all addresses
+  # RIFF_GUARD_READ_HEADER_TIMEOUT = "10"         # seconds (slowloris window)
+  # RIFF_GUARD_IDLE_TIMEOUT = "120"               # seconds (idle keep-alive)
+  #
+  # GOMEMLIMIT is set by scripts/entrypoint-supervisord.sh to 75% of the
+  # cgroup limit, so resizing `memory` below rescales it automatically.
+  # Set it explicitly only to override that.
+  # GOMEMLIMIT = "201326592"
+
+  # --- The client address ---------------------------------------------------
+  # The ONE list of proxies whose forwarding headers identify the client.
+  # "private" (the default) covers caddy on the same host, which is this
+  # deployment's layout. It is spelled out here because the rate limiters
+  # and the guard's ledger both key on the value it produces, and an unset
+  # value silently collapses every visitor into one bucket.
+  RIFF_TRUSTED_PROXIES = "private"
   # RIFF_FTS = "1" serves memo content search from the SQLite FTS5 index
   # instead of a LIKE scan. It is deliberately unset here, so this app
   # keeps the LIKE scan until someone opts in: set it to "1" to enable

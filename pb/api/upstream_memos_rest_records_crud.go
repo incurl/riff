@@ -10,6 +10,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/search"
+
+	"github.com/incurl/riff/internal/guard"
 )
 
 // pbRecordsCRUDHandler returns a handler that proxies a
@@ -306,9 +308,18 @@ func crudGet(e *core.RequestEvent, app core.App, collection, id string) error {
 }
 
 // crudCreate reads a JSON body and saves a new record.
+//
+// The body is read under `guard`'s ceiling rather than
+// `io.ReadAll`: a buffered body is an allocation the size of the
+// request, and PocketBase's global `BodyLimit` (32 MiB) is far more
+// than a 256 MB machine can survive a few of. A body over the ceiling
+// is refused with 413 before a record is built.
 func crudCreate(e *core.RequestEvent, app core.App, collection string) error {
-	body, err := io.ReadAll(e.Request.Body)
+	body, err := guard.ReadBodyDefault(e.Request)
 	if err != nil {
+		if guard.IsBodyTooLarge(err) {
+			return crudError(e, http.StatusRequestEntityTooLarge, "request body too large")
+		}
 		return crudError(e, http.StatusBadRequest, "could not read body")
 	}
 	coll, err := app.FindCollectionByNameOrId(collection)
@@ -336,9 +347,16 @@ func crudCreate(e *core.RequestEvent, app core.App, collection string) error {
 // crudUpdate reads a JSON body and updates an existing
 // record. Only the fields the body contains are touched
 // (a partial update).
+//
+// The body is read under `guard`'s ceiling for the same reason as
+// crudCreate: an unbounded buffer is an allocation the size of the
+// request, and a few concurrent ones exhaust a small machine.
 func crudUpdate(e *core.RequestEvent, app core.App, collection, id string) error {
-	body, err := io.ReadAll(e.Request.Body)
+	body, err := guard.ReadBodyDefault(e.Request)
 	if err != nil {
+		if guard.IsBodyTooLarge(err) {
+			return crudError(e, http.StatusRequestEntityTooLarge, "request body too large")
+		}
 		return crudError(e, http.StatusBadRequest, "could not read body")
 	}
 	rec, err := app.FindRecordById(collection, id)

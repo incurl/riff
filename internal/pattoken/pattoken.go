@@ -58,6 +58,23 @@ func Verify(app core.App, raw string) (*core.Record, error) {
 		return nil, nil
 	}
 
+	// A verified token's identity is cached for a short TTL and a
+	// rejection likewise, so a client making a normal series of requests
+	// pays the bcrypt scan ONCE rather than once per request — and a
+	// flood of bogus `memos_pat_*` values costs a map lookup instead of
+	// a full table scan per request. See cache.go for why that matters
+	// on a single-CPU instance, and for why the TTLs are short (a PAT is
+	// revocable, and revocation must be felt promptly).
+	return cachedVerify(
+		raw,
+		func() (*core.Record, error) { return scanForToken(app, raw) },
+		func(userID string) (*core.Record, error) { return app.FindRecordById("users", userID) },
+	)
+}
+
+// scanForToken is the uncached work: find the row whose bcrypt digest
+// matches raw, check its expiry, and resolve its owner.
+func scanForToken(app core.App, raw string) (*core.Record, error) {
 	collection, err := app.FindCollectionByNameOrId(Collection)
 	if err != nil {
 		// The table is missing: the migration never ran (an older install,
@@ -102,16 +119,43 @@ func Verify(app core.App, raw string) (*core.Record, error) {
 		// proven valid, and failing the request over a missing audit stamp
 		// would be the wrong trade. The recover covers a write that panics
 		// on a torn-down app during shutdown.
-		func() {
-			defer func() {
-				_ = recover()
+		//
+		// The stamp is THROTTLED per token: it is an audit nicety, and
+		// writing it on every request turns a read into a database write
+		// that contends for SQLite's single writer — so a client making
+		// many requests per second would spend the instance's write
+		// capacity on a timestamp nobody reads at that resolution.
+		if shouldStamp(row, now) {
+			func() {
+				defer func() {
+					_ = recover()
+				}()
+				row.Set("last_used_at", now)
+				_ = app.Save(row)
 			}()
-			row.Set("last_used_at", now)
-			_ = app.Save(row)
-		}()
+		}
 
 		return user, nil
 	}
 
 	return nil, nil
+}
+
+// lastUsedStampInterval is how coarse the `last_used_at` audit stamp is.
+//
+// It is deliberately coarse. The column answers "when was this token
+// last used", and a minute's resolution answers that exactly as well as
+// a millisecond's — while a per-request write makes every authenticated
+// request contend for SQLite's single writer, which is a resource an
+// attacker can burn with nothing but valid requests.
+const lastUsedStampInterval = time.Minute
+
+// shouldStamp reports whether the row's last_used_at is stale enough to
+// be worth a write.
+func shouldStamp(row *core.Record, now time.Time) bool {
+	last := row.GetDateTime("last_used_at")
+	if last.IsZero() {
+		return true
+	}
+	return now.Sub(last.Time()) >= lastUsedStampInterval
 }

@@ -35,6 +35,8 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/incurl/riff/internal/guard"
 )
 
 // routePathVarNames is every path-variable name the two
@@ -95,11 +97,20 @@ func connectProxyWrapHandler(app core.App, procedure string, wrap bodyWrapper) f
 		}
 
 		// Read the original body once so the wrap
-		// helper can inspect it.
+		// helper can inspect it. It is read under
+		// `guard`'s ceiling rather than `io.ReadAll`:
+		// the body is buffered whole here, so an
+		// unbounded read is an allocation the size of
+		// the request, and a few concurrent ones
+		// exhaust a small machine.
 		var bodyBytes []byte
 		if e.Request.Body != nil {
-			b, err := io.ReadAll(e.Request.Body)
+			b, err := guard.ReadBodyDefault(e.Request)
 			if err != nil {
+				if guard.IsBodyTooLarge(err) {
+					return crudError(e, http.StatusRequestEntityTooLarge,
+						"request body too large")
+				}
 				return crudError(e, http.StatusBadRequest, "could not read request body")
 			}
 			bodyBytes = b

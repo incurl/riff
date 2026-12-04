@@ -42,6 +42,34 @@ const sseHeartbeatInterval = 30 * time.Second
 // collection in realtimeBroadcastCollections.
 func sseProxyHandler(app core.App) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
+		// An SSE stream is a PERMANENT allocation: a goroutine parked on
+		// a select, a socket, and a broker client with a channel, for as
+		// long as the caller holds the connection. The V0 handler had no
+		// identity check at all, so any anonymous caller could open
+		// unbounded streams and each one cost the machine a goroutine and
+		// a broker registration forever — a connection-exhaustion attack
+		// that needs no credentials and leaves no error in any log.
+		//
+		// The SPA's own stream (`spaSSEHandler`) already refused an
+		// anonymous caller; this one did not. The gate is the same, and
+		// it is now the SAME helper, so the two cannot drift.
+		if e.Auth == nil {
+			return e.UnauthorizedError("The request requires valid record authorization token.", nil)
+		}
+
+		// And a stream must be CAPPED per caller, because "authenticated"
+		// is not "bounded": one account opening a thousand streams is the
+		// same attack with a token. The slot is held for the life of the
+		// stream and released when the handler returns.
+		release, ok := acquireStreamSlot(e)
+		if !ok {
+			return e.JSON(http.StatusTooManyRequests, map[string]any{
+				"code":    http.StatusTooManyRequests,
+				"message": "too many open event streams",
+			})
+		}
+		defer release()
+
 		// Tell the client this is a long-lived
 		// event stream. Disable any proxy-side
 		// buffering by being explicit about the

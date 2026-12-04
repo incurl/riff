@@ -34,6 +34,7 @@ import (
 	"github.com/disintegration/imaging"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/incurl/riff/internal/guard"
 	"github.com/incurl/riff/internal/imagelimit"
 )
 
@@ -103,6 +104,14 @@ func thumbnailKey(rec *core.Record, filename string, size int64) string {
 // resized to fit the 600px box. The decoded size is checked
 // against internal/imagelimit before the full decode, so a
 // decompression bomb is refused rather than allocated.
+//
+// **THE DECODE IS SINGLE-FLIGHTED.** A feed of images all pointing at
+// the same uncached attachment would otherwise decode it once per
+// concurrent request, and a decode of a large image is hundreds of
+// megabytes: the difference between one 200 MB allocation and a dozen
+// of them is the difference between a slow request and an OOM kill on
+// a 256 MB machine. The single-flight collapses the stampede into one
+// decode whose result every caller shares.
 //
 // A nil result means "no thumbnail could be produced"; the caller
 // serves the original bytes instead.
@@ -212,10 +221,23 @@ func thumbnailFor(app core.App, rec *core.Record, filename string, contentType s
 		return cached
 	}
 
-	generated := generateThumbnail(app, rec, filename)
-	if generated == nil {
-		return nil
-	}
-	storeThumbnail(app, key, generated)
+	generated, _ := thumbnailFlight.Do(key, func() ([]byte, error) {
+		payload := generateThumbnail(app, rec, filename)
+		if payload == nil {
+			return nil, nil
+		}
+		// Cache INSIDE the flight, so the single decode is also the one
+		// that populates the cache — otherwise every concurrent caller
+		// would write the same bytes.
+		storeThumbnail(app, key, payload)
+		return payload, nil
+	})
 	return generated
 }
+
+// thumbnailFlight collapses concurrent generations of the SAME
+// thumbnail into one decode. The key is the cache key, which already
+// identifies the source bytes, so two requests for the same attachment
+// share one flight and two for different attachments do not block each
+// other.
+var thumbnailFlight = guard.NewSingleFlight()

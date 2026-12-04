@@ -31,6 +31,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/incurl/riff/internal/guard"
 	"github.com/incurl/riff/pb/connect"
 )
 
@@ -213,8 +214,12 @@ func v0MemoAllListHandler(app core.App) func(*core.RequestEvent) error {
 // shaper dropped `resourceList` on the floor and the files were stranded.
 func v0MemoCreateHandler(app core.App) func(*core.RequestEvent) error {
 	return func(e *core.RequestEvent) error {
-		body, err := io.ReadAll(e.Request.Body)
+		body, err := guard.ReadBodyDefault(e.Request)
 		if err != nil {
+			if guard.IsBodyTooLarge(err) {
+				return crudError(e, http.StatusRequestEntityTooLarge,
+					"request body too large")
+			}
 			return crudError(e, http.StatusBadRequest,
 				"could not read V0 create body: "+err.Error())
 		}
@@ -310,8 +315,12 @@ func v0MemoOrganizerHandler(app core.App) func(*core.RequestEvent) error {
 		}
 		v1ID := strings.TrimPrefix(v1Name, "memos/")
 		path := map[string]string{"id": v1ID}
-		body, err := io.ReadAll(e.Request.Body)
+		body, err := guard.ReadBodyDefault(e.Request)
 		if err != nil {
+			if guard.IsBodyTooLarge(err) {
+				return crudError(e, http.StatusRequestEntityTooLarge,
+					"request body too large")
+			}
 			body = nil
 		}
 		v1body, err := v0MemoOrganizerToV1UpdateMemo(body, path, e.Request.URL.Query())
@@ -379,8 +388,12 @@ func v0MemoPatchHandler(app core.App) func(*core.RequestEvent) error {
 		}
 		v1ID := strings.TrimPrefix(v1Name, "memos/")
 		path := map[string]string{"id": v1ID}
-		body, err := io.ReadAll(e.Request.Body)
+		body, err := guard.ReadBodyDefault(e.Request)
 		if err != nil {
+			if guard.IsBodyTooLarge(err) {
+				return crudError(e, http.StatusRequestEntityTooLarge,
+					"request body too large")
+			}
 			return crudError(e, http.StatusBadRequest,
 				"could not read V0 patch body: "+err.Error())
 		}
@@ -615,10 +628,23 @@ func v0ResourceUploadHandler(app core.App) func(*core.RequestEvent) error {
 				"could not open V0 file part: "+err.Error())
 		}
 		defer f.Close()
-		buf, err := io.ReadAll(f)
+		// The part is buffered WHOLE, so it is read under a ceiling
+		// rather than with `io.ReadAll`. `ParseMultipartForm(64<<20)`
+		// bounds the in-memory portion of the parse, but the part
+		// itself is then read into a single slice here — an
+		// unbounded read is an allocation the size of the upload, and
+		// several concurrent uploads exhaust a 256 MB machine. The
+		// ceiling is the guard's UPLOAD limit (the attachment blob is
+		// capped at 32 MiB by the collection, and this leaves room for
+		// framing) so a legitimate V0 upload is unaffected.
+		buf, err := io.ReadAll(io.LimitReader(f, guard.MaxUploadBytes()+1))
 		if err != nil {
 			return crudError(e, http.StatusInternalServerError,
 				"could not read V0 file part: "+err.Error())
+		}
+		if int64(len(buf)) > guard.MaxUploadBytes() {
+			return crudError(e, http.StatusRequestEntityTooLarge,
+				"uploaded file too large")
 		}
 		// 2. Build the synthetic chunked
 		//    `UploadAttachment` request. The

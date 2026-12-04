@@ -13,6 +13,7 @@ import (
 	"github.com/pocketbase/pocketbase/tools/router"
 
 	"github.com/incurl/riff/internal/clientip"
+	"github.com/incurl/riff/internal/guard"
 	"github.com/incurl/riff/internal/ratelimit"
 	"github.com/incurl/riff/pb/connect"
 )
@@ -110,8 +111,12 @@ func connectProxyHandler(app core.App, procedure string) func(*core.RequestEvent
 		// requests.
 		var bodyBytes []byte
 		if e.Request.Body != nil {
-			b, err := io.ReadAll(e.Request.Body)
+			b, err := guard.ReadBodyDefault(e.Request)
 			if err != nil {
+				if guard.IsBodyTooLarge(err) {
+					return crudError(e, http.StatusRequestEntityTooLarge,
+						"request body too large")
+				}
 				e.Response.Header().Set("Content-Type", "application/json")
 				e.Response.WriteHeader(http.StatusBadRequest)
 				_, _ = io.WriteString(e.Response, `{"code":3,"message":"could not read request body"}`)

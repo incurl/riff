@@ -11,12 +11,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/plugins/migratecmd"
 
 	"github.com/incurl/riff/internal/clientip"
+	"github.com/incurl/riff/internal/guard"
 	"github.com/incurl/riff/internal/profile"
 	"github.com/incurl/riff/internal/ratelimit"
 	"github.com/incurl/riff/internal/version"
@@ -160,6 +162,30 @@ func main() {
 	if err := clientip.Configure(prof.TrustedProxies); err != nil {
 		log.Fatalf("RIFF_TRUSTED_PROXIES: %v", err)
 	}
+
+	// --- Resource bounds (ALWAYS ON) ------------------------------------
+	// The two rate limiters above are OPT-IN and key on a client
+	// address; neither bounds the two things that actually take a
+	// small machine down, which is memory and concurrency. `guard` is
+	// the always-on half: a body ceiling, a per-client and global
+	// in-flight ceiling, the server's idle timeout, and a forensic
+	// ledger that attributes load to a caller.
+	//
+	// It is deliberately NOT opt-in. The incident this was written for
+	// happened on an instance where every optional hardening knob was
+	// off, and a bound an operator has to remember to enable is a bound
+	// that is off on the day it is needed. Every ceiling is far above
+	// ordinary traffic and each can be raised through RIFF_GUARD_*.
+	bounds := guard.Configure(guard.FromEnv())
+	guard.SetTrustedProxies(prof.TrustedProxies)
+	slog.Info("guard: resource bounds are active",
+		slog.Int64("max_body_bytes", bounds.MaxBodyBytes),
+		slog.Int64("max_upload_bytes", bounds.MaxBodyBytesUpload),
+		slog.Int("max_inflight_per_client", bounds.MaxInFlightPerClient),
+		slog.Int("max_inflight_total", bounds.MaxInFlightTotal),
+		slog.Duration("read_header_timeout", bounds.ReadHeaderTimeout),
+		slog.Duration("idle_timeout", bounds.IdleTimeout),
+	)
 
 	// --- The framework's own hardening ----------------------------------
 	// Two PocketBase settings are derived from the operator's
@@ -417,6 +443,31 @@ func main() {
 		if port := os.Getenv("PB_PORT"); port != "" {
 			e.Server.Addr = "0.0.0.0:" + port
 		}
+
+		// --- Server timeouts ---------------------------------------------
+		// PocketBase sets ReadTimeout, ReadHeaderTimeout and
+		// WriteTimeout, but NOT IdleTimeout: its zero value means a
+		// keep-alive connection may sit idle forever, holding a
+		// goroutine and its read buffers. On a machine with a 250/300
+		// concurrency ceiling, idle connections are a slow leak that
+		// eventually costs the whole budget. Only the idle timeout is
+		// tightened here; the read timeouts PocketBase chose are
+		// deliberately generous (they have to cover a large upload) and
+		// the body ceiling in `guard` is what bounds an abusive body.
+		e.Server.IdleTimeout = bounds.IdleTimeout
+
+		// --- The always-on resource guard --------------------------------
+		// Bound to the ROUTER, not to `e.Server.Handler`: PocketBase's
+		// own serve trigger assigns `e.Server.Handler` AFTER the OnServe
+		// chain returns (apis/serve.go), so a wrap installed from a
+		// handler is silently overwritten and never runs. The router
+		// binding is the seam that survives, and it covers every surface
+		// mounted on the router — including the routes the modules
+		// register by hand, which is exactly what a per-route opt-in
+		// would miss.
+		e.Router.Bind(proxy.ResourceGuard())
+		proxy.InstallResourceGuard(e.App, 5*time.Minute)
+
 		return e.Next()
 	})
 

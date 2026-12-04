@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -248,13 +249,28 @@ func DecodeBody(e *core.RequestEvent, into *map[string]any) error {
 		return errors.New("forum: no destination for the body")
 	}
 
-	decoder := json.NewDecoder(e.Request.Body)
+	// The body is decoded into a `map[string]any`, and a JSON document
+	// expands to SEVERAL times its wire size once parsed (every value
+	// becomes an interface, every string a separate allocation), so a
+	// 32 MiB body — which PocketBase's global BodyLimit permits — is a
+	// multi-hundred-megabyte heap. The decoder is therefore wrapped in a
+	// ceiling: an over-large body surfaces as an error here instead of
+	// as an OOM kill that leaves no log line at all.
+	decoder := json.NewDecoder(io.LimitReader(e.Request.Body, forumMaxBodyBytes+1))
 	if err := decoder.Decode(into); err != nil {
 		return errors.Wrap(err, "forum: the body could not be read")
 	}
 
 	return nil
 }
+
+// forumMaxBodyBytes is the ceiling on a forum JSON request body.
+//
+// It is generous for the forum's own shapes (the largest is a post
+// with Markdown, and the composer caps far below this) while being
+// small enough that several concurrent decodes cannot exhaust a
+// 256 MB machine.
+const forumMaxBodyBytes int64 = 4 << 20
 
 // CanEditPost reports whether the caller may edit a post: the account
 // that wrote it, while the `allow_post_editing` setting permits it, or

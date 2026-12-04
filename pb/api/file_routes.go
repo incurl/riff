@@ -174,8 +174,22 @@ func serveMotionClip(e *core.RequestEvent, app core.App, rec *core.Record, filen
 	}
 	defer reader.Close()
 
-	raw, err := io.ReadAll(reader)
+	// The blob is buffered WHOLE here, because the MP4 is extracted from
+	// the middle of a Motion Photo and the container has to be parsed in
+	// memory. That makes this the one file route whose allocation is the
+	// size of the attachment, so it is read under a ceiling rather than
+	// with `io.ReadAll`: `?motion=true` is a query parameter any caller
+	// can add to any attachment they may read, which made it a way to
+	// make the server allocate 32 MB per request on demand.
+	//
+	// A file over the ceiling is answered as "no motion clip" (a 404),
+	// which is the same answer a non-Motion-Photo file gets — the caller
+	// cannot distinguish the two, so the bound leaks nothing.
+	raw, err := io.ReadAll(io.LimitReader(reader, motionClipMaxBytes+1))
 	if err != nil {
+		return fileNotFound(e)
+	}
+	if int64(len(raw)) > motionClipMaxBytes {
 		return fileNotFound(e)
 	}
 
@@ -291,3 +305,12 @@ func userAvatarIdentifierFromPath(e *core.RequestEvent) string {
 	}
 	return ""
 }
+
+// motionClipMaxBytes is the largest Motion Photo the motion-clip route
+// will buffer.
+//
+// It matches the ceiling `pb/hooks/motion_media.go` uses when it
+// DETECTS a motion clip at upload time (16 MiB), so a file the hook
+// inspected is exactly a file this route can serve, and a larger one is
+// refused by both.
+const motionClipMaxBytes int64 = 16 * 1024 * 1024

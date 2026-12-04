@@ -5,6 +5,101 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A BOUND THAT MUST BE ENABLED IS OFF WHEN NEEDED (2026-12-04)
+
+A Fly.io machine became unusable with no error anywhere. The cause was not
+one bug: it was that **every resource bound in the deployment was opt-in and
+every one of them was off**, so a handful of concurrent requests could
+allocate the whole 256 MB cgroup and the kernel would kill the process — and
+a kernel OOM kill is silent. No panic, no 500, no stack trace, no log line.
+The process simply disappears and the machine stops answering, which is
+exactly what "unusable" looks like from the operator's chair.
+
+**A RATE LIMITER IS NOT A MEMORY BOUND.** riff already had two limiters
+(`RIFF_RATE_LIMIT` for riff's surfaces, `RIFF_FRAMEWORK_RATE_LIMIT` for
+PocketBase's own). Both key on a client address and cap how OFTEN a caller may
+ask. Neither caps how MUCH a caller may be holding at once, and neither caps
+how LONG a request may take — so neither stops the two things that actually
+take a small machine down. `internal/guard` is the other half and it is
+deliberately **always on**, which is the whole reason it is a separate
+package rather than a third knob: a bound an operator has to remember to
+enable is a bound that is off on the day it is needed.
+
+**THE BINDING SEAM IS THE ROUTER, NOT `e.Server.Handler`.** The obvious place
+for an outermost bound is wrapping the server handler, and it silently does
+nothing: PocketBase's own serve trigger assigns
+`e.Server.Handler = e.Router.BuildMux()` AFTER the OnServe hook chain
+returns (`apis/serve.go`), so a wrap installed from a handler is overwritten
+and the guard never runs. `e.Router.Bind(proxy.ResourceGuard())` is the seam
+that survives, and it covers every surface mounted on that router — including
+the routes the modules register by hand, which is exactly the set a per-route
+opt-in misses. `TestResourceGuard_*` drives the router's own `BuildMux`, and
+mutating the middleware to a no-op makes the concurrency test deadlock, which
+is the proof the guard is load-bearing.
+
+**A BODY IS BOUNDED TWICE, BECAUSE THE OBVIOUS CHECK IS TRIVIALLY BYPASSED.**
+A declared `Content-Length` over the ceiling is refused before a byte is read
+— the cheapest possible refusal for the most common attack shape. But a
+request that declares a small length (or uses chunked encoding) and then sends
+more must ALSO be cut off, so `WrapBody` bounds the reader itself. The JSON
+and UPLOAD ceilings are separate: the point is not to forbid a large upload,
+it is to stop one being buffered in memory.
+
+**A ZERO NEVER MEANS UNLIMITED.** `Configure` fills a zero with the shipped
+default and `FromEnv` ignores an unparseable value. Parsing a typo as zero
+would be the same bug in a new place: the bound would be off because somebody
+mistyped a number.
+
+**THE AMPLIFIERS WERE THE ACTUAL STORY, AND THE WORST ONE WAS A READ PATH.**
+`internal/pattoken` authenticated a PAT by scanning the whole
+`personal_access_tokens` table and running a bcrypt compare per row — 50-100 ms
+each, unindexable because the stored value is a digest. That is fine for one
+request and a denial of service on one shared CPU: a few requests per second
+pins the only core, and every other request (the SPA, the forum, Fly's health
+check) queues behind it. It gets worse: a WRONG token with the right prefix
+cost the same scan, because the prefix check was the only gate. It also wrote
+`last_used_at` on every authenticated request — a DB write contending for
+SQLite's single writer, burnable with nothing but valid requests. Both are
+fixed: verified AND rejected tokens are cached (60 s / 30 s, short because a
+PAT is revocable and revocation must be felt), and the stamp is throttled to
+once a minute.
+
+The rest, all reachable by an ordinary caller with no privilege:
+`ExportMemos` built its whole ZIP in RAM and returned it as one `HttpBody`,
+with a comment claiming a 256 MiB cap that **nothing enforced** — a user could
+allocate the cgroup from their own attachments. Eight handlers called
+`io.ReadAll(e.Request.Body)`, bounded only by PocketBase's 32 MiB global
+`BodyLimit`. A thumbnail decode is hundreds of megabytes and was not
+single-flighted, so a feed of images pointing at one uncached attachment
+decoded it once per concurrent request. `?motion=true` let any caller who
+could read an attachment make the server buffer the whole blob. The V0 SSE
+handler had **no auth check at all**, so an anonymous caller could open
+unbounded standing allocations (a goroutine, a socket and a broker client
+each, forever). The forum decoded an unbounded body into a `map[string]any`,
+which expands several times its wire size. And `http.Server` had no
+`IdleTimeout`, so an idle keep-alive connection held a goroutine and its
+buffers indefinitely.
+
+**`GOMEMLIMIT` IS THE ONE LINE THAT MATTERS MOST ON A SMALL MACHINE.** With
+no limit the Go collector has no idea it is in a 256 MB cgroup and lets the
+heap grow until the kernel kills it. `scripts/entrypoint-supervisord.sh` now
+sets it to 75% of the cgroup limit, read from `/sys/fs/cgroup/memory.max`, so
+resizing `memory` in `fly.toml` rescales it without an operator having to
+remember. It is a SOFT limit — a single allocation larger than it still
+succeeds — so nothing breaks, and the process sheds memory instead of dying.
+
+**BOUNDS STOP AN ATTACK; THEY DO NOT EXPLAIN ONE.** Every refusal and every
+anomalous request goes to `slog.Default()`, which is the only logger that
+reaches a host's log stream (PocketBase's `app.Logger()` writes to a table
+and never appears in `fly logs`). The ledger records the address, the path
+WITHOUT its query string, the bound and the size — never a credential, a body
+or a query, because `?access_token=` is exactly what ends up in a proxy log.
+It is itself bounded, and its per-address map only holds addresses currently
+holding a slot, so the forensics tool cannot be exhausted by an attacker
+cycling addresses. `docs/INCIDENT-RUNBOOK.md` is the operator's triage,
+attribution and mitigation procedure, and §7 lists every amplifier above so a
+future incident can be matched against a known vector instead of re-derived.
+
 ## AN EDIT FLAG THAT IS ALWAYS FALSE IS A CONTROL THAT NEVER APPEARS (2026-12-02)
 
 A nickname could not be changed from a user's PROFILE page — by anybody,
