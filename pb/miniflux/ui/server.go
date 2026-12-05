@@ -61,6 +61,11 @@ type Options struct {
 	// use — the scraper needs the same SSRF policy and HTTP identity as a poll.
 	HandlerOptions handler.Options
 
+	// FeedCreator creates a subscription. A nil value makes the add-a-feed form
+	// answer with a message instead of pretending: the real one fetches and
+	// parses the URL, which a bare test app has no fetcher for.
+	FeedCreator FeedCreator
+
 	// The reference User-Agent that a new subscription's form shows as a
 	// placeholder. It is optional per feed, so the form only needs the default.
 	DefaultUserAgent string
@@ -317,4 +322,12 @@ func localeAvailable() map[string]string {
 // An empty feedID means every feed of the user.
 type Refresher interface {
 	RefreshFeed(userID, feedID string) error
+}
+
+// FeedCreator creates a subscription from a submitted form.
+//
+// It returns an ERROR rather than a feed: the form's only use for the result is
+// the message when it fails, and the page redirects on success.
+type FeedCreator interface {
+	CreateFeed(userID string, request *model.FeedCreationRequest) error
 }

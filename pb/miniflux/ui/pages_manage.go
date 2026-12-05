@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
 
@@ -261,6 +262,93 @@ func (s *Server) subscribeHandler(e *core.RequestEvent) error {
 		return nil
 	}
 
+	return s.renderSubscribe(e, user, nil, "")
+}
+
+// subscribeSubmit creates a feed from the form.
+//
+// Validation and the actual fetch are the CATEGORY/title minimum here: the feed
+// is created with the settings the form carries and the first poll fills it in.
+// A form that fetched synchronously would block the request on a slow site.
+// subscriptionForm is the add-a-feed form's values.
+//
+// Every key the template reads is present even when it is empty: an unset map key
+// renders as `<no value>` in a `value=` attribute, which the reader then sees in
+// the field.
+func subscriptionForm(request *model.FeedCreationRequest) map[string]any {
+	if request == nil {
+		request = &model.FeedCreationRequest{}
+	}
+
+	return map[string]any{
+		"URL":                         request.FeedURL,
+		"CategoryID":                  request.CategoryID,
+		"UserAgent":                   request.UserAgent,
+		"Cookie":                      request.Cookie,
+		"Username":                    request.Username,
+		"Password":                    request.Password,
+		"Crawler":                     request.Crawler,
+		"IgnoreEntryUpdates":          request.IgnoreEntryUpdates,
+		"Disabled":                    request.Disabled,
+		"NoMediaPlayer":               request.NoMediaPlayer,
+		"IgnoreHTTPCache":             request.IgnoreHTTPCache,
+		"AllowSelfSignedCertificates": request.AllowSelfSignedCertificates,
+		"FetchViaProxy":               request.FetchViaProxy,
+		"HideGlobally":                request.HideGlobally,
+		"DisableHTTP2":                request.DisableHTTP2,
+		"ScraperRules":                request.ScraperRules,
+		"RewriteRules":                request.RewriteRules,
+		"UrlRewriteRules":             request.URLRewriteRules,
+		"BlocklistRules":              request.BlocklistRules,
+		"KeeplistRules":               request.KeeplistRules,
+		"BlockFilterEntryRules":       request.BlockFilterEntryRules,
+		"KeepFilterEntryRules":        request.KeepFilterEntryRules,
+		"ProxyURL":                    request.ProxyURL,
+	}
+}
+
+// subscriptionRequestFromForm reads the add-a-feed form into a create request.
+//
+// The field names are the TEMPLATE's, which are upstream's — and two of them are
+// not the model's spellings, which is what broke this form: the category is
+// `category_id` (the handler used to read `category`, so it always looked empty
+// and every submit answered "a feed URL and a category are required"), and the
+// feed URL is `url`.
+func subscriptionRequestFromForm(e *core.RequestEvent) *model.FeedCreationRequest {
+	form := e.Request.PostForm
+
+	// Checkboxes: absent means unchecked, which is the browser's contract.
+	checked := func(name string) bool { return form.Get(name) != "" }
+
+	return &model.FeedCreationRequest{
+		FeedURL:                     strings.TrimSpace(form.Get("url")),
+		CategoryID:                  strings.TrimSpace(form.Get("category_id")),
+		UserAgent:                   form.Get("user_agent"),
+		Cookie:                      form.Get("cookie"),
+		Username:                    form.Get("feed_username"),
+		Password:                    form.Get("feed_password"),
+		Crawler:                     checked("crawler"),
+		IgnoreEntryUpdates:          checked("ignore_entry_updates"),
+		Disabled:                    checked("disabled"),
+		NoMediaPlayer:               checked("no_media_player"),
+		IgnoreHTTPCache:             checked("ignore_http_cache"),
+		AllowSelfSignedCertificates: checked("allow_self_signed_certificates"),
+		FetchViaProxy:               checked("fetch_via_proxy"),
+		HideGlobally:                checked("hide_globally"),
+		DisableHTTP2:                checked("disable_http2"),
+		ScraperRules:                form.Get("scraper_rules"),
+		RewriteRules:                form.Get("rewrite_rules"),
+		URLRewriteRules:             form.Get("urlrewrite_rules"),
+		BlocklistRules:              form.Get("blocklist_rules"),
+		KeeplistRules:               form.Get("keeplist_rules"),
+		BlockFilterEntryRules:       form.Get("block_filter_entry_rules"),
+		KeepFilterEntryRules:        form.Get("keep_filter_entry_rules"),
+		ProxyURL:                    form.Get("proxy_url"),
+	}
+}
+
+// renderSubscribe renders the add-a-feed form with a message.
+func (s *Server) renderSubscribe(e *core.RequestEvent, user *model.User, request *model.FeedCreationRequest, message string) error {
 	categories, err := s.store.Categories(user.ID)
 	if err != nil {
 		return e.InternalServerError(err.Error(), nil)
@@ -271,40 +359,50 @@ func (s *Server) subscribeHandler(e *core.RequestEvent) error {
 	view.Set("countUnread", countUnread(s, user.ID))
 	view.Set("categories", categories)
 	view.Set("defaultUserAgent", s.opts.DefaultUserAgent)
-	view.Set("form", map[string]any{})
+	view.Set("form", subscriptionForm(request))
+	if message != "" {
+		view.Set("errorMessage", message)
+	}
 
 	return view.render("add_subscription")
 }
 
 // subscribeSubmit creates a feed from the form.
 //
-// Validation and the actual fetch are the CATEGORY/title minimum here: the feed
-// is created with the settings the form carries and the first poll fills it in.
-// A form that fetched synchronously would block the request on a slow site.
+// # The feed is really FETCHED, not just inserted
+//
+// The obvious implementation inserts a row with the URL the reader typed. That
+// accepts a URL that is not a feed at all — the reader gets a subscription that
+// never produces an article and no message saying why — and it throws away every
+// per-feed option the form offers. So this goes through the ported
+// `handler.CreateFeed`, which fetches the URL, parses it, and fails with the
+// reason when it cannot.
 func (s *Server) subscribeSubmit(e *core.RequestEvent) error {
 	user, ok := s.requireUser(e)
 	if !ok {
 		return nil
 	}
-
-	if err := e.Request.ParseForm(); err != nil {
-		return e.BadRequestError("invalid form", nil)
+	if !s.checkFormCSRF(e) {
+		return s.renderSubscribe(e, user, nil, "invalid CSRF token")
 	}
 
-	feedURL := e.Request.PostFormValue("url")
-	categoryID := e.Request.PostFormValue("category")
-	if feedURL == "" || categoryID == "" {
-		return e.BadRequestError("a feed URL and a category are required", nil)
+	request := subscriptionRequestFromForm(e)
+
+	if request.FeedURL == "" {
+		return s.renderSubscribe(e, user, request, "The feed URL is required.")
+	}
+	if request.CategoryID == "" {
+		return s.renderSubscribe(e, user, request, "A category is required.")
 	}
 
-	feed := &model.Feed{
-		UserID:   user.ID,
-		FeedURL:  feedURL,
-		Title:    e.Request.PostFormValue("title"),
-		Category: &model.Category{ID: categoryID},
+	if s.opts.FeedCreator == nil {
+		// A bare test app mounts the UI without a fetcher. Said plainly rather
+		// than pretending to have subscribed.
+		return s.renderSubscribe(e, user, request, "Subscription is not available on this instance.")
 	}
-	if err := s.store.CreateFeed(feed); err != nil {
-		return e.BadRequestError(err.Error(), nil)
+
+	if err := s.opts.FeedCreator.CreateFeed(user.ID, request); err != nil {
+		return s.renderSubscribe(e, user, request, err.Error())
 	}
 
 	return e.Redirect(http.StatusFound, s.routePath("/feeds"))

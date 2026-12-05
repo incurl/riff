@@ -130,3 +130,40 @@ func (f apiContentFetcher) FetchContent(entry *model.Entry) (string, error) {
 		feed.ScraperRules,
 	)
 }
+
+// uiFeedCreator adapts the ported create-feed flow to the web UI.
+//
+// # The form really fetches the URL
+//
+// `handler.CreateFeed` downloads the URL, parses it as a feed and fails with the
+// reason when it cannot. That is the difference between a subscription that works
+// and a row the reader added that will never produce an article — and it is also
+// what applies every per-feed option the form carries (proxy, cookie, user agent,
+// the rules), because they are what the fetch is built from.
+//
+// The fetch goes through the same `handler.RequestBuilder` as a refresh, so it is
+// guarded by the same SSRF policy: a URL that resolves to a private address is
+// refused here too.
+type uiFeedCreator struct {
+	module *Module
+}
+
+// CreateFeed creates a subscription.
+func (c uiFeedCreator) CreateFeed(userID string, request *model.FeedCreationRequest) error {
+	_, localizedError := handler.CreateFeed(
+		newRefreshStore(c.module.store),
+		c.module.handlerOptions(),
+		userID,
+		request,
+	)
+	if localizedError == nil {
+		return nil
+	}
+
+	// The wrapper's message is translated at render time and its cause is the
+	// untranslated error; the cause is what a sentence for the reader can carry.
+	if cause := localizedError.Error(); cause != nil {
+		return cause
+	}
+	return errors.New("miniflux: the feed could not be created")
+}

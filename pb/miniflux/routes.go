@@ -63,6 +63,7 @@ func (m *Module) mountUI(r *router.Router[*core.RequestEvent]) error {
 		BasePath:                m.opts.Prefix,
 		Refresher:               apiRefresher{module: m},
 		HandlerOptions:          m.handlerOptions(),
+		FeedCreator:             uiFeedCreator{module: m},
 		RootURL:                 m.settings.InstanceURL,
 		Version:                 m.opts.Version,
 		APIEnabled:              true,
