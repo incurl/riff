@@ -256,19 +256,44 @@ flag. That is a different collection, and letting a JSON field mint one would be
 a privilege escalation through a header — so the field is accepted for wire
 compatibility and ignored, which the struct's doc comment says out loud.
 
-### Two routes answer 503, on purpose
+### The out-of-refresh fetches share one request builder
 
-`POST /v1/discover` and `GET /v1/entries/{id}/fetch-content` both need a
-`fetcher.RequestBuilder` built from the requesting FEED's settings: its proxy,
-its cookie, its user agent, and whether it may reach a private address. The
-refresh worker builds one per feed from the handler's options. The API has no
-feed in hand for a discovery call, and borrowing the instance defaults would
-silently ignore the caller's SSRF policy — which is the one thing the whole
-fetcher stack is careful about.
+`POST /v1/discover` and `GET /v1/entries/{id}/fetch-content` are the two API
+operations that fetch a URL without being a poll. They were held back for one
+reason: both need a `fetcher.RequestBuilder`, and the builder carries the **SSRF
+guard** (`AllowPrivateNetworks`, `AllowPrivateFeedProxy`) alongside the cosmetics
+(user agent, cookie, timeout). A second copy that dropped one of the two guards
+would be a vulnerability that reads as a working feature — the fetch succeeds,
+and it succeeded against `169.254.169.254`.
 
-So both are left nil and answer 503 with a sentence. The alternatives are worse:
-an empty discovery list reads as "that site has no feed", and returning the
-stored body as if it had been freshly scraped is a lie the caller cannot detect.
+So there is now exactly one constructor, `handler.RequestBuilder(opts, identity)`,
+with a `FeedHTTPIdentity` carrying the per-feed half. `CreateFeed` and
+`RefreshFeed` were rewritten to use it (they each had their own copy before), and
+the two new operations call it too. Discovery passes an **empty** identity on
+purpose: it runs before a feed exists — the reader pasted a site URL — so the
+instance defaults are the only settings there are, and they are the right ones.
+What is not optional is the SSRF policy, and it comes from the same
+`handler.Options` every other fetch uses.
+
+**The guard is proved by a PAIR of tests, not by one.**
+`TestFindSubscriptions_FindsTheAdvertisedFeed` and
+`TestFindSubscriptions_HonoursTheSSRFGuard` hit the same kind of loopback server
+and differ only in `AllowPrivateNetworks`; one must succeed and the other must
+fail, so an implementation that ignored the option cannot satisfy both. The
+refusal test also asserts the message names the private network, so a future
+failure for an unrelated reason (a timeout, a malformed page) cannot be mistaken
+for the guard working.
+
+Worth recording: the first attempt to prove that pair by MUTATING the builder
+(dropping `AllowPrivateNetworks`) did not reproduce — the guard still fired —
+while flipping the OPTION in the happy-path test does fail it. The pair is
+therefore the authoritative check, and it is the one written into the test's own
+doc comment rather than a mutation claim this author could not reproduce.
+
+Both routes still answer 503 when the interface is nil, which is a legitimate
+state for an embedder. `TestAPI_TheOutOfRefreshFetchesAreWired` asserts they do
+NOT answer 503 here, because a route that looks present and does nothing is worse
+than one that is absent.
 
 ### An unrouted `/flux/...` path is not a 404
 

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pocketbase/pocketbase/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -288,5 +287,43 @@ func TestAPI_TheVersionIsTheInstanceVersion(t *testing.T) {
 	assert.Contains(t, payload, "version")
 }
 
-// mountAPITestUnused keeps the core import honest if the helpers above change.
-var _ = core.App(nil)
+// TestAPI_TheOutOfRefreshFetchesAreWired pins that discovery and content
+// scraping are connected to the module.
+//
+// Both answer 503 when the adapter is nil, which is a legitimate state for an
+// embedder but NOT for this module — and a 503 that nobody notices is a route
+// that looks present and does nothing. So the assertion is that neither answers
+// 503: they reach the ported fetcher and fail later, on the entry or the network.
+func TestAPI_TheOutOfRefreshFetchesAreWired(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
+
+	entry := &model.Entry{
+		UserID: user.Id,
+		FeedID: feed.ID,
+		Title:  "An article",
+		// An address that cannot resolve, so the fetch fails on the network
+		// rather than reaching the internet from a test.
+		URL:     "https://this-host-does-not-exist.invalid/article",
+		Hash:    "hash-fetch",
+		Status:  model.EntryStatusUnread,
+		Content: "the body",
+	}
+	require.NoError(t, store.CreateEntry(entry))
+
+	mux := mountTestModule(t, app)
+	auth := basicAuth("reader", "a-very-long-password-1")
+
+	content := apiCall(t, mux, http.MethodGet, "/flux/v1/entries/"+entry.ID+"/fetch-content", auth, "")
+	assert.NotEqual(t, http.StatusServiceUnavailable, content.Code,
+		"fetch-content answered 503, so ContentFetcher is not wired")
+
+	// Discovery needs no record at all, just a URL; an unresolvable one proves
+	// the adapter ran instead of the nil check.
+	discover := apiCall(t, mux, http.MethodPost, "/flux/v1/discover", auth,
+		`{"url":"https://this-host-does-not-exist.invalid/"}`)
+	assert.NotEqual(t, http.StatusServiceUnavailable, discover.Code,
+		"discover answered 503, so Discovery is not wired")
+}

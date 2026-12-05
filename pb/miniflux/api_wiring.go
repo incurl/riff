@@ -7,6 +7,8 @@ import (
 
 	"github.com/incurl/riff/pb/jobs"
 	"github.com/incurl/riff/pb/miniflux/api"
+	"github.com/incurl/riff/pb/miniflux/model"
+	"github.com/incurl/riff/pb/miniflux/reader/handler"
 )
 
 // The adapters between the REST API and the module.
@@ -55,27 +57,76 @@ func (r apiRefresher) RefreshFeed(userID, feedID string) error {
 // mountAPI builds and mounts the REST API.
 func (m *Module) mountAPI(r *router.Router[*core.RequestEvent]) error {
 	server := api.NewServer(m.app, m.store, api.Options{
-		BasePath:  m.opts.Prefix,
-		Version:   m.opts.Version,
-		Refresher: apiRefresher{module: m},
-
-		// Discovery and content scraping are NOT wired.
-		//
-		// Both need a `fetcher.RequestBuilder` built from the requesting feed's
-		// own settings (its proxy, its cookie, its user agent, whether it may
-		// reach a private address). The refresh worker builds one per feed from
-		// the handler's options; the API has no feed in hand for a discovery
-		// call, and borrowing the instance defaults would silently ignore the
-		// caller's SSRF policy.
-		//
-		// Left nil, `POST /v1/discover` and
-		// `GET /v1/entries/{id}/fetch-content` answer 503 with a sentence saying
-		// so, which is an honest answer a client can report. An empty result
-		// would read as "that site has no feed" and a stored body returned as if
-		// freshly fetched would be a lie.
-		Discovery:      nil,
-		ContentFetcher: nil,
+		BasePath:       m.opts.Prefix,
+		Version:        m.opts.Version,
+		Refresher:      apiRefresher{module: m},
+		Discovery:      apiDiscovery{module: m},
+		ContentFetcher: apiContentFetcher{module: m},
 	})
 
 	return server.Mount(r)
+}
+
+// apiDiscovery adapts the ported subscription finder to the API's Discovery.
+//
+// # Discovery has no feed, and that is the correct configuration
+//
+// The other fetches build their HTTP identity from a stored feed. Discovery runs
+// BEFORE one exists — the reader pasted a site URL — so the instance defaults are
+// the only settings there are, and they are the right ones. What is NOT optional
+// is the SSRF policy: it comes from the same `handler.Options` every other fetch
+// uses, so a site that resolves to a private address is refused here too.
+type apiDiscovery struct {
+	module *Module
+}
+
+// Discover returns the subscriptions a URL names.
+func (d apiDiscovery) Discover(userID, url string) ([]api.DiscoveredSubscription, error) {
+	// The user id is not needed: a discovery request reaches a third-party site
+	// with the INSTANCE's settings, exactly as upstream's does. It is in the
+	// signature so a future per-response cache has somewhere to key.
+	_ = userID
+
+	subs, localizedError := handler.FindSubscriptions(d.module.handlerOptions(), url)
+	if localizedError != nil {
+		if cause := localizedError.Error(); cause != nil {
+			return nil, cause
+		}
+		return nil, errors.New("miniflux: subscription discovery failed")
+	}
+
+	found := make([]api.DiscoveredSubscription, 0, len(subs))
+	for _, sub := range subs {
+		found = append(found, api.DiscoveredSubscription{
+			Title: sub.Title,
+			URL:   sub.URL,
+			Type:  sub.Type,
+		})
+	}
+	return found, nil
+}
+
+// apiContentFetcher adapts the ported scraper to the API's ContentFetcher.
+type apiContentFetcher struct {
+	module *Module
+}
+
+// FetchContent re-extracts an entry's article.
+//
+// The feed is loaded because the identity AND the scraper rules both live on it:
+// re-scraping with the instance's user agent instead of the feed's would let a
+// site that allows this feed and blocks the default agent answer differently from
+// what a refresh sees.
+func (f apiContentFetcher) FetchContent(entry *model.Entry) (string, error) {
+	feed, err := f.module.store.FeedByID(entry.UserID, entry.FeedID)
+	if err != nil {
+		return "", errors.Wrap(err, "miniflux: could not load the entry's feed")
+	}
+
+	return handler.FetchContent(
+		f.module.handlerOptions(),
+		handler.IdentityFromFeed(feed),
+		entry.URL,
+		feed.ScraperRules,
+	)
 }

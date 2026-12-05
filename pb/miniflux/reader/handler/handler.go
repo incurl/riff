@@ -10,7 +10,6 @@ import (
 
 	"github.com/incurl/riff/pb/miniflux/locale"
 	"github.com/incurl/riff/pb/miniflux/model"
-	"github.com/incurl/riff/pb/miniflux/proxyrotator"
 	"github.com/incurl/riff/pb/miniflux/reader/fetcher"
 	"github.com/incurl/riff/pb/miniflux/reader/icon"
 	"github.com/incurl/riff/pb/miniflux/reader/parser"
@@ -131,20 +130,9 @@ func CreateFeed(store Store, opts Options, userID string, feedCreationRequest *m
 		return nil, locale.NewLocalizedErrorWrapper(ErrCategoryNotFound, "error.category_not_found")
 	}
 
-	requestBuilder := fetcher.NewRequestBuilder().
-		AllowPrivateNetworks(opts.AllowPrivateNetworks).
-		AllowPrivateFeedProxy(opts.AllowPrivateFeedProxy).
-		WithUsernameAndPassword(feedCreationRequest.Username, feedCreationRequest.Password).
-		WithUserAgent(feedCreationRequest.UserAgent, opts.HTTPClientUserAgent).
-		WithCookie(feedCreationRequest.Cookie, feedCreationRequest.FeedURL).
-		WithTimeout(opts.HTTPClientTimeout).
-		WithProxyRotator(proxyrotator.ProxyRotatorInstance).
-		WithCustomFeedProxyURL(feedCreationRequest.ProxyURL).
-		WithCustomApplicationProxyURL(opts.HTTPClientProxyURL).
-		UseCustomApplicationProxyURL(feedCreationRequest.FetchViaProxy).
-		IgnoreTLSErrors(feedCreationRequest.AllowSelfSignedCertificates).
-		DisableHTTP2(feedCreationRequest.DisableHTTP2)
+	requestBuilder := RequestBuilder(opts, IdentityFromCreationRequest(feedCreationRequest))
 
+	//nolint:bodyclose // the response handler owns the body and Close() releases it.
 	responseHandler := fetcher.NewResponseHandler(requestBuilder.ExecuteRequest(feedCreationRequest.FeedURL))
 	defer responseHandler.Close()
 
@@ -257,19 +245,7 @@ func RefreshFeed(store Store, opts Options, userID, feedID string, forceRefresh 
 	originalFeed.CheckedNow()
 	originalFeed.ScheduleNextCheck(weeklyEntryCount, 0, opts.Polling)
 
-	requestBuilder := fetcher.NewRequestBuilder().
-		AllowPrivateNetworks(opts.AllowPrivateNetworks).
-		AllowPrivateFeedProxy(opts.AllowPrivateFeedProxy).
-		WithUsernameAndPassword(originalFeed.Username, originalFeed.Password).
-		WithUserAgent(originalFeed.UserAgent, opts.HTTPClientUserAgent).
-		WithCookie(originalFeed.Cookie, originalFeed.FeedURL).
-		WithTimeout(opts.HTTPClientTimeout).
-		WithProxyRotator(proxyrotator.ProxyRotatorInstance).
-		WithCustomFeedProxyURL(originalFeed.ProxyURL).
-		WithCustomApplicationProxyURL(opts.HTTPClientProxyURL).
-		UseCustomApplicationProxyURL(originalFeed.FetchViaProxy).
-		IgnoreTLSErrors(originalFeed.AllowSelfSignedCertificates).
-		DisableHTTP2(originalFeed.DisableHTTP2)
+	requestBuilder := RequestBuilder(opts, IdentityFromFeed(originalFeed))
 
 	ignoreHTTPCache := originalFeed.IgnoreHTTPCache || forceRefresh
 	if !ignoreHTTPCache {
@@ -278,6 +254,7 @@ func RefreshFeed(store Store, opts Options, userID, feedID string, forceRefresh 
 			WithLastModified(originalFeed.LastModifiedHeader)
 	}
 
+	//nolint:bodyclose // the response handler owns the body and Close() releases it.
 	responseHandler := fetcher.NewResponseHandler(requestBuilder.ExecuteRequest(originalFeed.FeedURL))
 	defer responseHandler.Close()
 
