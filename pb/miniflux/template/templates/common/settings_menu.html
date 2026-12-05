@@ -4,26 +4,32 @@
         <li>
             <a href="{{ routePath "/settings" }}">{{ icon "settings" }}{{ t "menu.settings" }}</a>
         </li>
-        {{ if or (not disableLocalAuth) webAuthnEnabled }}
-        <li>
-            <a href="{{ routePath "/authentication" }}">{{ icon "authentication" }}{{ t "menu.authentication" }}</a>
-        </li>
-        {{ end }}
-        <li>
-            <a href="{{ routePath "/integrations" }}">{{ icon "third-party-services" }}{{ t "menu.integrations" }}</a>
-        </li>
+        {{/*
+            THREE ENTRIES ARE GONE FROM THIS MENU, and they are removed rather than
+            left to fail: an unmounted /flux/... path answers the module's root
+            handler instead of a 404, so a link here is a control that looks alive
+            and does nothing.
+
+              /authentication  — WebAuthn and the local-auth settings. This port
+                                 has neither (PocketBase owns both), and the form
+                                 that would back it does not exist.
+              /integrations    — Pinboard, Instapaper, Nunux Keeper, Espial and the
+                                 Slack webhook. None of those are implemented, so
+                                 the page would be a list of switches that change
+                                 nothing.
+              /sessions        — upstream lists its OWN session table and can end a
+                                 session. PocketBase keeps no such table: an auth
+                                 token is a stateless JWT, so there is nothing to
+                                 enumerate and nothing to revoke one of.
+
+              Account management (users) is also absent on purpose: PocketBase's
+              own admin UI at /_/ manages accounts, including the superuser flag,
+              and a second half-UI here would be a worse copy of it.
+        */}}
         {{ if apiEnabled }}
         <li>
             <a href="{{ routePath "/keys" }}">{{ icon "api" }}{{ t "menu.api_keys" }}</a>
         </li>
-        {{ end }}
-        <li>
-            <a href="{{ routePath "/sessions" }}">{{ icon "sessions" }}{{ t "menu.sessions" }}</a>
-        </li>
-        {{ if .user.IsAdmin }}
-            <li>
-                <a href="{{ routePath "/users" }}">{{ icon "users" }}{{ t "menu.users" }}</a>
-            </li>
         {{ end }}
         <li>
             <a href="{{ routePath "/about" }}">{{ icon "about" }}{{ t "menu.about" }}</a>

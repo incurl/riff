@@ -34,6 +34,7 @@ import (
 
 	"github.com/incurl/riff/pb/miniflux/locale"
 	"github.com/incurl/riff/pb/miniflux/model"
+	"github.com/incurl/riff/pb/miniflux/reader/handler"
 	"github.com/incurl/riff/pb/miniflux/template"
 	"github.com/incurl/riff/pb/miniflux/ui/static"
 )
@@ -55,6 +56,10 @@ type Options struct {
 	// Refresher enqueues a feed poll for the refresh buttons. A nil value
 	// makes those buttons no-ops, which is what a bare test app has.
 	Refresher Refresher
+
+	// HandlerOptions is the reader configuration the out-of-refresh fetches
+	// use — the scraper needs the same SSRF policy and HTTP identity as a poll.
+	HandlerOptions handler.Options
 
 	// The reference User-Agent that a new subscription's form shows as a
 	// placeholder. It is optional per feed, so the form only needs the default.
@@ -165,6 +170,16 @@ func (s *Server) newView(e *core.RequestEvent, user *model.User) *view {
 	// handlers that know the real numbers overwrite them.
 	v.Set("countUnread", 0)
 	v.Set("countErrorFeeds", 0)
+	// The settings menu's and the login page's switches, set explicitly rather than
+	// left to a template's treatment of an absent key.
+	//
+	// apiEnabled is TRUE because the REST API is served; it is what shows the
+	// API-keys link. disableLocalAuth stays FALSE because the login FORM is behind
+	// `{{ if not disableLocalAuth }}` — setting it true to hide a menu entry would
+	// hide the reader's way in.
+	v.Set("apiEnabled", true)
+	v.Set("disableLocalAuth", false)
+	v.Set("webAuthnEnabled", false)
 	v.Set("menu", "")
 	// `{{ if .flashErrorMessage }}` tolerates nil, but an explicit empty string
 	// keeps the rendered markup identical whether or not a handler set it.

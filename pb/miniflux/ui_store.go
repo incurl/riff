@@ -174,3 +174,8 @@ func (a *uiStore) RemoveFeed(userID, feedID string) error {
 func (a *uiStore) IconByID(iconID string) (*model.Icon, error) {
 	return a.store.IconByID(iconID)
 }
+
+// UpdateEntryContent saves an edited body — a scrape, or a playback position.
+func (a *uiStore) UpdateEntryContent(entry *model.Entry) error {
+	return a.store.UpdateEntryContent(entry)
+}

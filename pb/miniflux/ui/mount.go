@@ -96,6 +96,11 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	// The entry page's action buttons. All POST, because the page script sends
 	// them with `sendPOSTRequest` and an `X-Csrf-Token` header.
 	r.POST(prefix+"/history/flush", s.historyFlushHandler)
+
+	// The entry page's two fetch/save buttons. Both answer JSON, because the page
+	// script reads the body: the scraper swaps `.entry-content` in place.
+	r.POST(prefix+"/entry/download/{entryID}", s.entryDownloadHandler)
+	r.POST(prefix+"/entry/enclosure/{entryID}/save-progression", s.enclosureProgressionHandler)
 	r.GET(prefix+"/categories", s.categoriesHandler)
 
 	// The category list's own links: create, rename, remove, and the two pages
@@ -111,6 +116,13 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	r.GET(prefix+"/category/{categoryID}/entries", s.categoryEntriesPageHandler)
 	r.GET(prefix+"/category/{categoryID}/feeds", s.categoryFeedsPageHandler)
 	r.GET(prefix+"/settings", s.settingsHandler)
+
+	// The API-keys pages. A key is a personal access token, so the reader sees ONE
+	// list of credentials rather than a Miniflux key beside the SPA's tokens.
+	r.GET(prefix+"/keys", s.keysPageHandler)
+	r.GET(prefix+"/keys/create", s.createAPIKeyPageHandler)
+	r.POST(prefix+"/keys/save", s.saveAPIKeyHandler)
+	r.POST(prefix+"/keys/{keyID}/delete", s.deleteAPIKeyHandler)
 	r.GET(prefix+"/subscribe", s.subscribeHandler)
 	r.POST(prefix+"/subscribe", s.subscribeSubmit)
 

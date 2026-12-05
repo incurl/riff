@@ -96,4 +96,6 @@ type Store interface {
 	RemoveFeed(userID, feedID string) error
 	// IconByID returns a stored icon, for the /feed-icon route.
 	IconByID(iconID string) (*model.Icon, error)
+	// UpdateEntryContent saves an edited body (a scrape, or a playback position).
+	UpdateEntryContent(entry *model.Entry) error
 }
