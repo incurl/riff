@@ -388,6 +388,88 @@ bug lives is the one your tests do not visit.** Here it was the difference
 between a credential on the wire and a credential in a browser.
 
 
+## MINIFLUX, PART SIX: THE LINKS INSIDE THE PAGES (2026-12-05)
+
+I checked the sidebar's ten links and reported the reader UI as done. The
+sidebar was the only part I checked. An audit of the templates found roughly
+ninety `routePath` targets against the nineteen routes mounted, and the reported
+symptom — "create categories fail" — was the first one a user happened to click.
+
+### An unmounted path is not a 404, so the bug is invisible
+
+The module mounts `GET /flux/`, which Go's `ServeMux` treats as a SUBTREE
+pattern. An unrouted path under it therefore answers the reader's root handler —
+a redirect back to where they were — instead of a 404. A button pointing at one
+looks alive and does nothing, and nothing logs anything. That is why every
+missing route in this module has presented as "X does nothing" rather than as an
+error.
+
+### The three faults that made ANY newly mounted page misbehave
+
+Mounted routes alone would have produced pages that render perfectly and still
+do not work:
+
+1. **`routePath` formatted `%d` with string ids.** Upstream's ids are int64 so
+   its templates spell every id `%d`; this port's are PocketBase record ids. A
+   string handed to `%d` does not fail, it emits Go's marker, so every link became
+   `/flux/category/%!d(string=abc123)/entries`. `%d` is normalised to `%s` and the
+   arguments stringified, which keeps upstream's templates untouched.
+2. **`newView` minted a CSRF token but never set the cookie.** The double submit
+   compares the posted value against a COOKIE, so no page could pass its own
+   check. Only the login page set one — which is exactly why only login worked.
+3. **`deRef` dereferenced a nil pointer.** The category list omits its counters
+   unless asked, encoded as a nil `*int`; `deRef` exists to read those and did
+   `return *i`, so `/flux/categories` 500'd on every request.
+
+### Three more, found the same way
+
+* **`entry.html` reads `ne .entry.Feed.Icon.IconID 0` with no nil guard.** Upstream
+  always sets a non-nil Icon, which is why its unguarded access works; the port
+  left it nil for a feed with no favicon, so every article without one crashed the
+  page. The icon is now always non-nil and empty means "no icon".
+* **The action buttons send the CSRF token as a HEADER.** `app.js`'
+  `sendPOSTRequest` sets `X-Csrf-Token`; the check read only the form field, so
+  every star/remove/refresh button would have answered "invalid CSRF token" while
+  the forms worked. Both spellings are read now.
+* **`api_keys.html` tests `{{ if .LastUsedAt }}`.** A zero `time.Time` is a struct
+  and therefore always truthy in a Go template, so the field is a `*time.Time`; a
+  value type renders 0001-01-01 as a use.
+
+### Three settings-menu entries are REMOVED, and that is the decision
+
+`/authentication`, `/integrations` and `/sessions` are gone from
+`settings_menu.html`, and the users page with them. Not unported-by-oversight:
+
+* **`/authentication`** — WebAuthn and the local-auth settings. PocketBase owns
+  both and this port has neither, so the form behind the link does not exist.
+* **`/integrations`** — Pinboard, Instapaper, Nunux Keeper, Espial and the Slack
+  webhook. A page of switches that change nothing is worse than no page.
+* **`/sessions`** — upstream lists its own session table and can end a session.
+  A PocketBase auth token is a STATELESS JWT: there is no row to enumerate and
+  nothing to revoke individually (`SignOut` rotates the token key, which logs the
+  account out everywhere).
+* **`/users`** — PocketBase's admin UI at `/_/` manages accounts, including the
+  superuser flag. A second half-UI here would be a worse copy of it.
+
+This is the same rule the forum follows — a control the server cannot honour is
+removed rather than left to fail — and it matters more here, because a dead link
+in this module does not 404, it silently answers with the wrong page.
+
+### Two flags are now explicit, and one of them is dangerous to get wrong
+
+`apiEnabled` is true (the REST API is served, and it is what shows the keys link).
+`disableLocalAuth` is **false**, and that is not cosmetic: the login FORM sits
+behind `{{ if not disableLocalAuth }}`, so setting it true to hide a menu entry
+would hide the reader's way in.
+
+### What is still unported
+
+The tag pages, `/upload` and the manifest, `/entry/save/{id}` (the edited-body
+save) and the `offline` page. The OPML import/export, the entry list pages, the
+entry page, the feeds and categories pages, the settings page and the API-keys
+pages are all mounted and tested.
+
+
 ## A BOUND THAT MUST BE ENABLED IS OFF WHEN NEEDED (2026-12-04)
 
 A Fly.io machine became unusable with no error anywhere. The cause was not
