@@ -6,7 +6,11 @@ package handler
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
+
+	pkgerrors "github.com/pkg/errors"
 
 	"github.com/incurl/riff/pb/miniflux/locale"
 	"github.com/incurl/riff/pb/miniflux/model"
@@ -114,6 +118,34 @@ func CreateFeedFromSubscriptionDiscovery(store Store, opts Options, userID strin
 	return subscription, nil
 }
 
+// parseFailureContext says what the server ACTUALLY sent.
+//
+// A parse error on its own cannot tell "the XML is malformed" from "the server
+// answered an HTML challenge page", and for a URL behind a CDN or a bot filter
+// the second is by far the likelier. Without this the reader sees an XML syntax
+// error and concludes the feed is broken, when the truth is that their instance
+// was served something else entirely — a block page, a login wall, a cookie
+// notice.
+//
+// The sniff is short and the snippet is the reader's own subscription, so nothing
+// is disclosed to anybody who could not already fetch it.
+func parseFailureContext(contentType string, body []byte) string {
+	if contentType == "" {
+		contentType = "no content type"
+	}
+
+	snippet := strings.Join(strings.Fields(string(body)), " ")
+	if len(snippet) > 80 {
+		snippet = snippet[:80] + "..."
+	}
+
+	if snippet == "" {
+		return fmt.Sprintf("the server answered %s with an empty body", contentType)
+	}
+
+	return fmt.Sprintf("the server answered %s, and the body begins %q", contentType, snippet)
+}
+
 // CreateFeed fetch, parse and store a new feed.
 func CreateFeed(store Store, opts Options, userID string, feedCreationRequest *model.FeedCreationRequest) (*model.Feed, *locale.LocalizedErrorWrapper) {
 	slog.Debug("Begin feed creation process",
@@ -153,7 +185,8 @@ func CreateFeed(store Store, opts Options, userID string, feedCreationRequest *m
 
 	subscription, parseErr := parser.ParseFeed(responseHandler.EffectiveURL(), bytes.NewReader(responseBody))
 	if parseErr != nil {
-		return nil, locale.NewLocalizedErrorWrapper(parseErr, "error.unable_to_parse_feed", parseErr)
+		detailed := pkgerrors.Wrapf(parseErr, "%s", parseFailureContext(responseHandler.ContentType(), responseBody))
+		return nil, locale.NewLocalizedErrorWrapper(detailed, "error.unable_to_parse_feed", detailed)
 	}
 
 	subscription.UserID = userID
@@ -301,7 +334,8 @@ func RefreshFeed(store Store, opts Options, userID, feedID string, forceRefresh 
 
 		updatedFeed, parseErr := parser.ParseFeed(responseHandler.EffectiveURL(), bytes.NewReader(responseBody))
 		if parseErr != nil {
-			localizedError := locale.NewLocalizedErrorWrapper(parseErr, "error.unable_to_parse_feed", parseErr)
+			detailed := pkgerrors.Wrapf(parseErr, "%s", parseFailureContext(responseHandler.ContentType(), responseBody))
+			localizedError := locale.NewLocalizedErrorWrapper(detailed, "error.unable_to_parse_feed", detailed)
 			if errors.Is(parseErr, parser.ErrFeedFormatNotDetected) {
 				localizedError = locale.NewLocalizedErrorWrapper(parseErr, "error.feed_format_not_detected", parseErr)
 			}

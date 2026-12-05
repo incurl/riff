@@ -156,3 +156,28 @@ func TestRequestBuilder_AppliesTheFeedIdentity(t *testing.T) {
 	assert.Equal(t, "a-feed-specific-agent", seenUserAgent,
 		"the feed's own user agent must reach the site, not the instance default")
 }
+
+// TestParseFailureContext_NamesWhatTheServerSent pins the diagnostic that turns a
+// mystery into an answer.
+//
+// A parse error alone reads as "this feed is broken". When a CDN or a bot filter
+// answers an HTML challenge instead of the feed, the reader needs to know THAT —
+// otherwise the only advice anyone can give is "try another reader", which will
+// fail the same way from the same address.
+func TestParseFailureContext_NamesWhatTheServerSent(t *testing.T) {
+	html := []byte("<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>")
+
+	context := parseFailureContext("text/html; charset=UTF-8", html)
+
+	assert.Contains(t, context, "text/html", "the content type is the diagnosis")
+	assert.Contains(t, context, "Just a moment", "the snippet shows it was not a feed")
+
+	// Newlines and runs of spaces are collapsed, so the message stays one line.
+	assert.NotContains(t, context, "\n")
+
+	// A missing content type is said, not guessed.
+	assert.Contains(t, parseFailureContext("", html), "no content type")
+
+	// An empty body is its own case, and must not render an empty snippet.
+	assert.Contains(t, parseFailureContext("application/xml", nil), "empty body")
+}
