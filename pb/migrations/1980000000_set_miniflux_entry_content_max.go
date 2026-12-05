@@ -14,18 +14,19 @@ import (
 // instance an article of arbitrary size, and it lands in the SQLite row with nothing
 // to stop it.
 //
-// # Why a million
+// # Why this number
 //
-// A very long magazine feature is a few hundred kilobytes of HTML; a million
-// characters is comfortably past any real article while still being a number the
-// row can hold. It is a ceiling, not a target — an ordinary entry is three or four
-// orders of magnitude under it.
+// A very long magazine feature is a few hundred kilobytes of HTML, so the bound
+// wants to clear any real article while keeping the worst case for one row
+// bounded. 360,000 characters does: it is an order of magnitude above ordinary
+// entries and still well past the longest real article. It is a ceiling, not a
+// target — an ordinary entry is two or three orders of magnitude under it.
 //
 // NOTE that PocketBase counts this in CHARACTERS (runes), not bytes, and that a body
 // OVER the limit is REJECTED by field validation rather than truncated — an entry
 // that exceeds it will not save. See the port's handling for what that means for a
 // poll.
-const minifluxEntryContentMax = 1000000
+const minifluxEntryContentMax = 360000
 
 // runSetMinifluxEntryContentMax applies the bound to an EXISTING instance.
 //
