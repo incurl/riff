@@ -25,7 +25,12 @@ import (
 // so a form that only appears under a condition is still covered.
 
 // formPattern captures a form and its body.
-var formPattern = regexp.MustCompile(`(?s)<form[^>]*action="([^"]+)"[^>]*>(.*?)</form>`)
+// formPattern captures a form: its action, its METHOD (which matters — see the
+// routed check below), and its body.
+var formPattern = regexp.MustCompile(`(?s)<form([^>]*)action="([^"]+)"([^>]*)>(.*?)</form>`)
+
+// methodPattern captures a form method attribute.
+var methodPattern = regexp.MustCompile(`method="([^"]+)"`)
 
 // fieldNamePattern captures a named control inside a form.
 var fieldNamePattern = regexp.MustCompile(`name="([^"]+)"`)
@@ -42,7 +47,7 @@ var fieldNamePattern = regexp.MustCompile(`name="([^"]+)"`)
 func mountedRoutePatterns(t *testing.T) []*regexp.Regexp {
 	t.Helper()
 
-	registration := regexp.MustCompile(`r\.(?:GET|POST|PUT|DELETE)\(prefix\+"([^"]+)"`)
+	registration := regexp.MustCompile(`r\.(GET|POST|PUT|DELETE)\(prefix\+"([^"]+)"`)
 
 	var patterns []*regexp.Regexp
 	for _, name := range []string{"ui/mount.go", "ui/static.go"} {
@@ -50,7 +55,7 @@ func mountedRoutePatterns(t *testing.T) []*regexp.Regexp {
 		require.NoError(t, err, "read %s", name)
 
 		for _, match := range registration.FindAllStringSubmatch(string(source), -1) {
-			segments := strings.Split(match[1], "/")
+			segments := strings.Split(match[2], "/")
 			for index, segment := range segments {
 				if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
 					segments[index] = "[^/]+"
@@ -59,7 +64,10 @@ func mountedRoutePatterns(t *testing.T) []*regexp.Regexp {
 				segments[index] = regexp.QuoteMeta(segment)
 			}
 
-			patterns = append(patterns, regexp.MustCompile("^/flux"+strings.Join(segments, "/")+"$"))
+			// The method is part of the pattern: a form that posts to a GET-only route
+			// matches on the PATH and fails at the router, which is exactly how
+			// `POST /settings` stayed broken while this test passed.
+			patterns = append(patterns, regexp.MustCompile("^"+match[1]+" /flux"+strings.Join(segments, "/")+"$"))
 		}
 	}
 
@@ -70,6 +78,7 @@ func mountedRoutePatterns(t *testing.T) []*regexp.Regexp {
 // collectedForm is one `<form>` found on a rendered page.
 type collectedForm struct {
 	action string
+	method string
 	fields []string
 }
 
@@ -106,10 +115,17 @@ func formsOnPage(t *testing.T, path string, forms []collectedForm) []collectedFo
 
 	for _, match := range formPattern.FindAllStringSubmatch(body, -1) {
 		fields := make([]string, 0, 8)
-		for _, field := range fieldNamePattern.FindAllStringSubmatch(match[2], -1) {
+		for _, field := range fieldNamePattern.FindAllStringSubmatch(match[4], -1) {
 			fields = append(fields, field[1])
 		}
-		forms = append(forms, collectedForm{action: match[1], fields: fields})
+
+		// A form with no method submits GET, which is the HTML default.
+		method := http.MethodGet
+		if declared := methodPattern.FindStringSubmatch(match[1] + " " + match[3]); len(declared) == 2 {
+			method = strings.ToUpper(declared[1])
+		}
+
+		forms = append(forms, collectedForm{action: match[2], method: method, fields: fields})
 	}
 
 	return forms
@@ -146,13 +162,13 @@ func TestForms_EveryActionIsRouted(t *testing.T) {
 	for _, form := range forms {
 		routed := false
 		for _, pattern := range routes {
-			if pattern.MatchString(form.action) {
+			if pattern.MatchString(form.method + " " + form.action) {
 				routed = true
 				break
 			}
 		}
 
-		assert.True(t, routed, "the form posts to %s, which is not a mounted route", form.action)
+		assert.True(t, routed, "the form submits %s %s, which is not a mounted route", form.method, form.action)
 	}
 }
 

@@ -141,6 +141,10 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	r.POST(prefix+"/category/{categoryID}/feed/{feedID}/remove", s.categoryFeedRemoveHandler)
 	r.POST(prefix+"/category/{categoryID}/feed/{feedID}/mark-all-as-read", s.categoryFeedMarkReadHandler)
 	r.GET(prefix+"/settings", s.settingsHandler)
+	// The settings FORM posts to the same path it was rendered from. Without this
+	// the submit fell through to the module root handler and every preference
+	// reverted silently, which is what "settings do not persist" looked like.
+	r.POST(prefix+"/settings", s.settingsSubmit)
 
 	// The API-keys pages. A key is a personal access token, so the reader sees ONE
 	// list of credentials rather than a Miniflux key beside the SPA's tokens.

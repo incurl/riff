@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -124,19 +125,7 @@ func (s *Server) settingsHandler(e *core.RequestEvent) error {
 		return nil
 	}
 
-	view := s.newView(e, user)
-	view.Set("menu", "settings")
-	view.Set("countUnread", countUnread(s, user.ID))
-	view.Set("form", settingsFormOf(user))
-	view.Set("themes", model.Themes())
-	view.Set("languages", availableLanguages())
-	view.Set("timezones", commonTimezones())
-	view.Set("default_home_pages", defaultHomePages())
-	view.Set("categories_sorting_options", categoriesSortingOptions())
-	view.Set("maxEntriesPerPage", maxEntriesPerPage)
-	view.Set("readBehaviors", markReadBehaviors())
-
-	return view.render("settings")
+	return s.renderSettings(e, user, "")
 }
 
 // settingsFormOf projects a reader's preferences onto the form's field names.
@@ -179,17 +168,22 @@ func settingsFormOf(user *model.User) map[string]any {
 // They are a SELECT of three states over TWO stored booleans, which is why the
 // projection is a function rather than a field copy.
 const (
-	readBehaviorNever      = "no_auto_mark_as_read"
-	readBehaviorOnView     = "mark_as_read_on_view"
-	readBehaviorOnComplete = "mark_as_read_on_view_but_wait_for_player_completion"
+	readBehaviorNever        = "no_auto_mark_as_read"
+	readBehaviorOnView       = "mark_as_read_on_view"
+	readBehaviorOnComplete   = "mark_as_read_on_view_but_wait_for_player_completion"
+	readBehaviorOnlyOnPlayer = "mark_as_read_only_on_player_completion"
 )
 
 // markReadBehaviors returns the select's values, keyed by the stored token.
 func markReadBehaviors() map[string]any {
+	// FOUR states over TWO booleans, and the fourth is not decoration: the template
+	// renders all four radios, so a map with three would give the missing one an
+	// EMPTY value and a reader could not select it.
 	return map[string]any{
 		"NoAutoMarkAsRead":                           readBehaviorNever,
 		"MarkAsReadOnView":                           readBehaviorOnView,
 		"MarkAsReadOnViewButWaitForPlayerCompletion": readBehaviorOnComplete,
+		"MarkAsReadOnlyOnPlayerCompletion":           readBehaviorOnlyOnPlayer,
 	}
 }
 
@@ -200,6 +194,8 @@ func markReadBehaviorOf(user *model.User) string {
 		return readBehaviorOnComplete
 	case user.MarkReadOnView:
 		return readBehaviorOnView
+	case user.MarkReadOnMediaPlayerCompletion:
+		return readBehaviorOnlyOnPlayer
 	default:
 		return readBehaviorNever
 	}
@@ -406,4 +402,109 @@ func (s *Server) subscribeSubmit(e *core.RequestEvent) error {
 	}
 
 	return e.Redirect(http.StatusFound, s.routePath("/feeds"))
+}
+
+// settingsSubmit saves the reader's preferences.
+//
+// # This handler did not exist
+//
+// The settings page rendered a form that posted to `/settings`, and only `GET
+// /settings` was mounted. So the submit fell through to the module's root handler,
+// answered a 302, and every preference — the theme most visibly — reverted on the
+// next page load. Nothing errored, which is why it read as "settings do not
+// persist" rather than as a missing route.
+func (s *Server) settingsSubmit(e *core.RequestEvent) error {
+	user, ok := s.requireUser(e)
+	if !ok {
+		return nil
+	}
+	if !s.checkFormCSRF(e) {
+		return s.renderSettings(e, user, "invalid CSRF token")
+	}
+
+	form := e.Request.PostForm
+
+	// Text values are taken as sent; an empty one is a real choice ("no custom CSS").
+	user.Theme = strings.TrimSpace(form.Get("theme"))
+	user.Language = strings.TrimSpace(form.Get("language"))
+	user.Timezone = strings.TrimSpace(form.Get("timezone"))
+	user.EntryDirection = strings.TrimSpace(form.Get("entry_direction"))
+	user.EntryOrder = strings.TrimSpace(form.Get("entry_order"))
+	user.DisplayMode = strings.TrimSpace(form.Get("display_mode"))
+	user.GestureNav = strings.TrimSpace(form.Get("gesture_nav"))
+	user.DefaultHomePage = strings.TrimSpace(form.Get("default_home_page"))
+	user.CategoriesSortingOrder = strings.TrimSpace(form.Get("categories_sorting_order"))
+	user.Stylesheet = form.Get("custom_css")
+	user.CustomJS = form.Get("custom_js")
+	user.ExternalFontHosts = strings.TrimSpace(form.Get("external_font_hosts"))
+	user.BlockFilterEntryRules = form.Get("block_filter_entry_rules")
+	user.KeepFilterEntryRules = form.Get("keep_filter_entry_rules")
+
+	// Checkboxes: absent means unchecked, which is the browser's contract.
+	user.KeyboardShortcuts = form.Get("keyboard_shortcuts") != ""
+	user.ShowReadingTime = form.Get("show_reading_time") != ""
+	user.EntrySwipe = form.Get("entry_swipe") != ""
+	user.AlwaysOpenExternalLinks = form.Get("always_open_external_links") != ""
+	user.OpenExternalLinksInNewTab = form.Get("open_external_links_in_new_tab") != ""
+
+	// The three-state radio is TWO booleans, so it is decoded in one place rather
+	// than at each of the four options.
+	switch form.Get("mark_read_behavior") {
+	case readBehaviorOnView:
+		user.MarkReadOnView, user.MarkReadOnMediaPlayerCompletion = true, false
+	case readBehaviorOnComplete:
+		user.MarkReadOnView, user.MarkReadOnMediaPlayerCompletion = true, true
+	case readBehaviorOnlyOnPlayer:
+		user.MarkReadOnView, user.MarkReadOnMediaPlayerCompletion = false, true
+	default:
+		user.MarkReadOnView, user.MarkReadOnMediaPlayerCompletion = false, false
+	}
+
+	// Numbers fall back to the stored value rather than to zero: a field the browser
+	// sent empty (or a typo) must not wipe a setting, and zero is a meaningful value
+	// for none of these.
+	if value, err := strconv.Atoi(strings.TrimSpace(form.Get("entries_per_page"))); err == nil {
+		if value < 1 {
+			value = 1
+		}
+		if value > maxEntriesPerPage {
+			value = maxEntriesPerPage
+		}
+		user.EntriesPerPage = value
+	}
+	if value, err := strconv.Atoi(strings.TrimSpace(form.Get("default_reading_speed"))); err == nil && value > 0 {
+		user.DefaultReadingSpeed = value
+	}
+	if value, err := strconv.Atoi(strings.TrimSpace(form.Get("cjk_reading_speed"))); err == nil && value > 0 {
+		user.CJKReadingSpeed = value
+	}
+	if value, err := strconv.ParseFloat(strings.TrimSpace(form.Get("media_playback_rate")), 64); err == nil && value > 0 {
+		user.MediaPlaybackRate = value
+	}
+
+	if err := s.store.UpdateUserPreferences(user); err != nil {
+		return s.renderSettings(e, user, err.Error())
+	}
+
+	return e.Redirect(http.StatusFound, s.routePath("/settings"))
+}
+
+// renderSettings renders the settings page, optionally with a message.
+func (s *Server) renderSettings(e *core.RequestEvent, user *model.User, message string) error {
+	view := s.newView(e, user)
+	view.Set("menu", "settings")
+	view.Set("countUnread", countUnread(s, user.ID))
+	view.Set("form", settingsFormOf(user))
+	view.Set("themes", model.Themes())
+	view.Set("languages", availableLanguages())
+	view.Set("timezones", commonTimezones())
+	view.Set("default_home_pages", defaultHomePages())
+	view.Set("categories_sorting_options", categoriesSortingOptions())
+	view.Set("maxEntriesPerPage", maxEntriesPerPage)
+	view.Set("readBehaviors", markReadBehaviors())
+	if message != "" {
+		view.Set("errorMessage", message)
+	}
+
+	return view.render("settings")
 }
