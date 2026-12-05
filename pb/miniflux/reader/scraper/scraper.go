@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: Copyright The Miniflux Authors. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package scraper
+
+import (
+	"io"
+	"log/slog"
+	"strings"
+
+	"github.com/PuerkitoBio/goquery"
+	pkgerrors "github.com/pkg/errors"
+
+	"github.com/incurl/riff/pb/miniflux/reader/encoding"
+	"github.com/incurl/riff/pb/miniflux/reader/fetcher"
+	"github.com/incurl/riff/pb/miniflux/reader/readability"
+	"github.com/incurl/riff/pb/miniflux/urllib"
+)
+
+// ScrapeWebsite fetches a page and extracts its readable content.
+//
+// maxBodySize bounds the fetched document. It is a parameter rather than a
+// global because the value is an instance setting an operator can change, and
+// a page fetched for content extraction is attacker-controlled — the ceiling
+// is what keeps a huge response from being buffered in memory.
+func ScrapeWebsite(requestBuilder *fetcher.RequestBuilder, pageURL, rules string, maxBodySize int64) (baseURL string, extractedContent string, err error) {
+	responseHandler := fetcher.NewResponseHandler(requestBuilder.ExecuteRequest(pageURL))
+	defer responseHandler.Close()
+
+	if localizedError := responseHandler.LocalizedError(); localizedError != nil {
+		slog.Warn("Unable to scrape website", slog.String("website_url", pageURL), slog.Any("error", localizedError.Error()))
+		return "", "", localizedError.Error()
+	}
+
+	if !isAllowedContentType(responseHandler.ContentType()) {
+		return "", "", pkgerrors.Errorf("scraper: this resource is not a HTML document (%s)", responseHandler.ContentType())
+	}
+
+	// The entry URL could redirect somewhere else.
+	sameSite := urllib.Domain(pageURL) == urllib.Domain(responseHandler.EffectiveURL())
+	pageURL = responseHandler.EffectiveURL()
+
+	if rules == "" {
+		rules = getPredefinedScraperRules(pageURL)
+	}
+
+	htmlDocumentReader, err := encoding.NewCharsetReader(
+		responseHandler.Body(maxBodySize),
+		responseHandler.ContentType(),
+	)
+
+	if err != nil {
+		return "", "", pkgerrors.Errorf("scraper: unable to read HTML document with charset reader: %v", err)
+	}
+
+	if sameSite && rules != "" {
+		slog.Debug("Extracting content with custom rules",
+			"url", pageURL,
+			"rules", rules,
+		)
+		baseURL, extractedContent, err = findContentUsingCustomRules(htmlDocumentReader, rules)
+	} else {
+		slog.Debug("Extracting content with readability",
+			"url", pageURL,
+		)
+		baseURL, extractedContent, err = readability.ExtractContent(htmlDocumentReader)
+	}
+
+	if baseURL == "" {
+		baseURL = pageURL
+	} else {
+		slog.Debug("Using base URL from HTML document", "base_url", baseURL)
+	}
+
+	return baseURL, extractedContent, nil
+}
+
+func findContentUsingCustomRules(page io.Reader, rules string) (baseURL string, extractedContent string, err error) {
+	document, err := goquery.NewDocumentFromReader(page)
+	if err != nil {
+		return "", "", err
+	}
+
+	if hrefValue, exists := document.FindMatcher(goquery.Single("head base")).Attr("href"); exists {
+		hrefValue = strings.TrimSpace(hrefValue)
+		if urllib.IsAbsoluteURL(hrefValue) {
+			baseURL = hrefValue
+		}
+	}
+
+	var buf strings.Builder
+	document.Find(rules).Each(func(_ int, s *goquery.Selection) {
+		if content, err := goquery.OuterHtml(s); err == nil {
+			buf.WriteString(content)
+		}
+	})
+
+	return baseURL, buf.String(), nil
+}
+
+func getPredefinedScraperRules(websiteURL string) string {
+	urlDomain := urllib.DomainWithoutWWW(websiteURL)
+
+	if rules, ok := predefinedRules[urlDomain]; ok {
+		return rules
+	}
+	return ""
+}
+
+func isAllowedContentType(contentType string) bool {
+	contentType = strings.ToLower(contentType)
+	return strings.HasPrefix(contentType, "text/html") ||
+		strings.HasPrefix(contentType, "application/xhtml+xml")
+}
