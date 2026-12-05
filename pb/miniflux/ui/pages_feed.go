@@ -255,3 +255,10 @@ func (s *Server) feedIconHandler(e *core.RequestEvent) error {
 	_, writeErr := e.Response.Write(icon.Content)
 	return writeErr
 }
+
+// offlineHandler renders the page the service worker shows when the network is
+// gone.
+func (s *Server) offlineHandler(e *core.RequestEvent) error {
+	view := s.newView(e, s.currentUser(e))
+	return view.render("offline")
+}

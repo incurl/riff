@@ -233,3 +233,29 @@ func (s *Server) plainEntryHandler(e *core.RequestEvent) error {
 		query: model.EntryQuery{Order: "published_at", Direction: "desc"},
 	})
 }
+
+// sharedEntryHandler serves a shared entry publicly, by its code.
+//
+// # It is PUBLIC on purpose, and the code is the whole credential
+//
+// The reader shared this to give somebody a link. Requiring a sign-in would make
+// the link useless to the person it was sent to. The code is 32 random bytes, and
+// the store's lookup is by code alone — there is no account to check against,
+// which is why the code must be unguessable rather than merely long.
+//
+// Nothing else is exposed: the page renders one entry and offers no sidebar (the
+// reader is not signed in) and no previous/next (there is no list to be in).
+func (s *Server) sharedEntryHandler(e *core.RequestEvent) error {
+	entry, err := s.store.EntryByShareCode(pathValue(e, "shareCode"))
+	if err != nil || entry == nil {
+		return e.NotFoundError("This shared entry does not exist.", nil)
+	}
+
+	view := s.newView(e, s.currentUser(e))
+	view.Set("menu", "")
+	view.Set("entry", entry)
+	view.Set("searchQuery", "")
+	view.Set("searchUnreadOnly", false)
+
+	return view.render("entry")
+}

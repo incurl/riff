@@ -77,16 +77,6 @@
                         >{{ if .entry.Starred }}{{ icon "unstar" }}{{ else }}{{ icon "star" }}{{ end }}<span class="icon-label">{{ if .entry.Starred }}{{ t "entry.starred.toggle.off" }}{{ else }}{{ t "entry.starred.toggle.on" }}{{ end }}</span></button>
                 </li>
                 {{ if .hasSaveEntry }}
-                <li>
-                    <button
-                        class="page-button"
-                        title="{{ t "entry.save.title" }}"
-                        data-save-entry="true"
-                        data-save-url="{{ routePath "/entry/save/%d" .entry.ID }}"
-                        data-label-loading="{{ t "entry.state.saving" }}"
-                        data-label-done="{{ t "entry.save.completed" }}"
-                        data-toast-done="{{ t "entry.save.toast.completed" }}"
-                        >{{ icon "save" }}<span class="icon-label">{{ t "entry.save.label" }}</span></button>
                 </li>
                 {{ end }}
                 {{ if .entry.ShareCode }}

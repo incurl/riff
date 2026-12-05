@@ -48,6 +48,9 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	r.GET(prefix+"/starred", s.starredHandler)
 	r.GET(prefix+"/search", s.searchHandler)
 	r.GET(prefix+"/entry/{entryID}", s.plainEntryHandler)
+	// A shared entry, PUBLIC: the code is the credential and the reader who
+	// received the link has no account.
+	r.GET(prefix+"/share/{shareCode}", s.sharedEntryHandler)
 
 	// --- entry actions -----------------------------------------------
 	// Upstream mounts these as POSTs from the list pages' forms. They redirect
@@ -93,6 +96,19 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	r.GET(prefix+"/search/entry/{entryID}", s.searchEntryHandler)
 	r.GET(prefix+"/category/{categoryID}/entry/{entryID}", s.categoryEntryHandler)
 
+	// The remaining scoped spellings the entry lists build: the same entry seen
+	// through the unread or starred view of a feed or a category, and the "all"
+	// spelling of a scoped list (an empty status means every entry).
+	r.GET(prefix+"/unread/feed/{feedID}/entry/{entryID}", s.feedEntryHandler)
+	r.GET(prefix+"/unread/category/{categoryID}/entry/{entryID}", s.categoryEntryHandler)
+	r.GET(prefix+"/starred/category/{categoryID}/entry/{entryID}", s.categoryEntryHandler)
+	r.GET(prefix+"/feed/{feedID}/entries/all", s.feedEntriesPageHandler)
+	r.GET(prefix+"/category/{categoryID}/entries/all", s.categoryEntriesPageHandler)
+
+	// Two small routes the page shell itself references on every load: the PWA
+	// manifest, and the offline fallback that the service worker shows.
+	r.GET(prefix+"/offline", s.offlineHandler)
+
 	// The entry page's action buttons. All POST, because the page script sends
 	// them with `sendPOSTRequest` and an `X-Csrf-Token` header.
 	r.POST(prefix+"/history/flush", s.historyFlushHandler)
@@ -115,6 +131,11 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	r.POST(prefix+"/category/{categoryID}/mark-all-as-read", s.markCategoryReadHandler)
 	r.GET(prefix+"/category/{categoryID}/entries", s.categoryEntriesPageHandler)
 	r.GET(prefix+"/category/{categoryID}/feeds", s.categoryFeedsPageHandler)
+	r.GET(prefix+"/category/{categoryID}/entries/starred", s.categoryStarredPageHandler)
+	r.POST(prefix+"/category/{categoryID}/entries/refresh", s.categoryRefreshHandler)
+	r.POST(prefix+"/category/{categoryID}/feeds/refresh", s.categoryRefreshHandler)
+	r.POST(prefix+"/category/{categoryID}/feed/{feedID}/remove", s.categoryFeedRemoveHandler)
+	r.POST(prefix+"/category/{categoryID}/feed/{feedID}/mark-all-as-read", s.categoryFeedMarkReadHandler)
 	r.GET(prefix+"/settings", s.settingsHandler)
 
 	// The API-keys pages. A key is a personal access token, so the reader sees ONE

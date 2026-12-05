@@ -98,4 +98,7 @@ type Store interface {
 	IconByID(iconID string) (*model.Icon, error)
 	// UpdateEntryContent saves an edited body (a scrape, or a playback position).
 	UpdateEntryContent(entry *model.Entry) error
+	// EntryByShareCode returns the entry a share code names. The code IS the
+	// credential: the public share page has no account to check.
+	EntryByShareCode(code string) (*model.Entry, error)
 }

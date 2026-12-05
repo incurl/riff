@@ -179,3 +179,8 @@ func (a *uiStore) IconByID(iconID string) (*model.Icon, error) {
 func (a *uiStore) UpdateEntryContent(entry *model.Entry) error {
 	return a.store.UpdateEntryContent(entry)
 }
+
+// EntryByShareCode returns the entry a share code names, for the public page.
+func (a *uiStore) EntryByShareCode(code string) (*model.Entry, error) {
+	return a.store.EntryByShareCode(code)
+}

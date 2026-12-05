@@ -183,3 +183,41 @@ func TestEntry_TheStarRefusesWithoutAToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, stored.Starred, "a refused action must change nothing")
 }
+
+// TestEntry_ASharedEntryOpensPublicly pins the share round-trip.
+//
+// The share action is mounted, so it mints codes — and a code that opens nothing
+// is a dead end the port created itself. The page is PUBLIC: the reader who was
+// sent the link has no account, and the code is the credential.
+func TestEntry_ASharedEntryOpensPublicly(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
+	entry := seedEntry(t, store, feed, "hash-share", "Shared article", "unread")
+
+	code, _, err := store.EntryShareCode(user.Id, entry.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, code)
+
+	mux := mountTestModule(t, app)
+
+	// NO cookie, NO header: exactly how the recipient arrives.
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/flux/share/"+code, nil))
+
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Contains(t, recorder.Body.String(), "Shared article")
+}
+
+// TestEntry_AnUnknownShareCodeIs404 pins that a bad code does not 500.
+func TestEntry_AnUnknownShareCodeIs404(t *testing.T) {
+	app := newTestApp(t)
+	newTestUser(t, app, "reader")
+	mux := mountTestModule(t, app)
+
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/flux/share/not-a-real-code", nil))
+
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+}

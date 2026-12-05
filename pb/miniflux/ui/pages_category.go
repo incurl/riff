@@ -310,3 +310,101 @@ func (s *Server) redirectBack(e *core.RequestEvent, fallback string) error {
 	}
 	return e.Redirect(http.StatusFound, s.routePath(target))
 }
+
+// The actions the category pages post to.
+//
+// `category_feeds` lists each feed with a remove button and a mark-all-as-read
+// button, and `category_entries` offers the starred filter and a refresh. Without
+// these the page renders controls that answer with the reader's root handler —
+// the module's own subtree pattern, not a 404 — so they look alive.
+
+// categoryFeedRemoveHandler removes one feed from a category page.
+func (s *Server) categoryFeedRemoveHandler(e *core.RequestEvent) error {
+	user, ok := s.requireUser(e)
+	if !ok {
+		return nil
+	}
+	if !s.checkFormCSRF(e) {
+		return s.redirectBack(e, "/categories")
+	}
+
+	feedID := pathValue(e, "feedID")
+
+	// The feed must belong to the category named in the path, or a hand-built URL
+	// could remove a feed by naming any category.
+	feed, err := s.store.FeedByID(user.ID, feedID)
+	if err != nil || feed == nil || feed.Category == nil || feed.Category.ID != pathValue(e, "categoryID") {
+		return e.NotFoundError("This feed does not exist.", nil)
+	}
+
+	if err := s.store.RemoveFeed(user.ID, feedID); err != nil {
+		return e.InternalServerError(err.Error(), nil)
+	}
+
+	return s.redirectBack(e, "/category/"+pathValue(e, "categoryID")+"/feeds")
+}
+
+// categoryFeedMarkReadHandler marks one feed's entries read, from a category page.
+func (s *Server) categoryFeedMarkReadHandler(e *core.RequestEvent) error {
+	user, ok := s.requireUser(e)
+	if !ok {
+		return nil
+	}
+	if !s.checkFormCSRF(e) {
+		return s.redirectBack(e, "/categories")
+	}
+
+	if err := s.store.MarkFeedAsRead(user.ID, pathValue(e, "feedID"), beforeFromForm(e)); err != nil {
+		return e.InternalServerError(err.Error(), nil)
+	}
+
+	return s.redirectBack(e, "/category/"+pathValue(e, "categoryID")+"/feeds")
+}
+
+// categoryRefreshHandler enqueues every feed in a category.
+func (s *Server) categoryRefreshHandler(e *core.RequestEvent) error {
+	user, ok := s.requireUser(e)
+	if !ok {
+		return nil
+	}
+	if !s.checkFormCSRF(e) {
+		return s.redirectBack(e, "/categories")
+	}
+
+	categoryID := pathValue(e, "categoryID")
+	feeds, err := s.store.Feeds(user.ID)
+	if err != nil {
+		return e.InternalServerError(err.Error(), nil)
+	}
+
+	for _, feed := range feeds {
+		if feed == nil || feed.Category == nil || feed.Category.ID != categoryID {
+			continue
+		}
+		s.enqueueRefresh(user.ID, feed.ID)
+	}
+
+	return s.redirectBack(e, "/category/"+categoryID+"/feeds")
+}
+
+// categoryStarredPageHandler lists a category's bookmarked entries.
+func (s *Server) categoryStarredPageHandler(e *core.RequestEvent) error {
+	user, ok := s.requireUser(e)
+	if !ok {
+		return nil
+	}
+
+	category, err := s.store.Category(user.ID, pathValue(e, "categoryID"))
+	if err != nil || category == nil {
+		return e.NotFoundError("This category does not exist.", nil)
+	}
+
+	starred := true
+	return s.renderEntryList(e, entryListPage{
+		name:  "category_entries",
+		route: "/category/" + category.ID + "/entries/starred",
+		menu:  "categories",
+		query: model.EntryQuery{CategoryID: category.ID, Starred: &starred},
+		extra: map[string]any{"category": category},
+	})
+}
