@@ -28,7 +28,7 @@ import (
 //
 //	initPasswordField() -> field.Required = true
 //
-//), so every auth row has always carried a password hash, and the
+// ), so every auth row has always carried a password hash, and the
 // Connect path and the native auth endpoint have always read the
 // same value. The duplicate column was redundant from the moment it
 // was added.

@@ -92,9 +92,9 @@ func init() {
 			Max:      64,
 		})
 		c.Fields.Add(&core.SelectField{
-			Name:     "status",
-			Required: true,
-			Values:   []string{"ACTIVE", "REVOKED"},
+			Name:      "status",
+			Required:  true,
+			Values:    []string{"ACTIVE", "REVOKED"},
 			MaxSelect: 1,
 		})
 		c.Fields.Add(&core.DateField{

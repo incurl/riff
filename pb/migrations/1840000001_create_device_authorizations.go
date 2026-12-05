@@ -24,50 +24,50 @@ import (
 //
 // Fields:
 //
-//	user              (relation → users, single, required,
-//	                    indexed) — the riff user the
-//	                    device is being bound to.
-//	user_code         (text, required, max 12, unique) —
-//	                    the Crockford-base32 token the
-//	                    user types on the device. The
-//	                    unique index makes a second
-//	                    in-flight pairing for the same
-//	                    user take a different code.
-//	authorization_id  (text, required, max 32, unique) —
-//	                    a server-issued row id the device
-//	                    echoes back. Like `user_code` but
-//	                    not human-typed.
-//	nonce             (text, required, max 64) — random
-//	                    16-byte hex; bound into the
-//	                    canonical signing input so a
-//	                    captured signature cannot be
-//	                    replayed against a different
-//	                    authorization row.
-//	public_key        (text, required, max 128) — the
-//	                    hex Ed25519 public key the
-//                    device presented at /pair/finish.
-//	                    Stored before the signature is
-//	                    checked so a late arrival can be
-//	                    validated against the in-flight
-//	                    row even if the device first
-//	                    reads the QR code and then
-//	                    signs the request asynchronously.
-//	issued_at         (date, required)
-//	expires_at        (date, required, indexed) —
-//	                    scheduler scans this index to
-//	                    purge stale rows.
-//	status            (select, required, default "PENDING";
-//	                    values: PENDING, CONSUMED,
-//	                    EXPIRED, FAILED) — terminal
-//	                    states are set when the device
-//	                    finishes (CONSUMED on success,
-//	                    FAILED on a bad signature) or
-//	                    when the scheduler purges
-//	                    (EXPIRED).
-//	failure_reason    (text, optional, max 200) — set
-//	                    when status=FAILED so the SPA
-//	                    can render a precise error.
-//	created           (autodate, onCreate)
+//		user              (relation → users, single, required,
+//		                    indexed) — the riff user the
+//		                    device is being bound to.
+//		user_code         (text, required, max 12, unique) —
+//		                    the Crockford-base32 token the
+//		                    user types on the device. The
+//		                    unique index makes a second
+//		                    in-flight pairing for the same
+//		                    user take a different code.
+//		authorization_id  (text, required, max 32, unique) —
+//		                    a server-issued row id the device
+//		                    echoes back. Like `user_code` but
+//		                    not human-typed.
+//		nonce             (text, required, max 64) — random
+//		                    16-byte hex; bound into the
+//		                    canonical signing input so a
+//		                    captured signature cannot be
+//		                    replayed against a different
+//		                    authorization row.
+//		public_key        (text, required, max 128) — the
+//		                    hex Ed25519 public key the
+//	                   device presented at /pair/finish.
+//		                    Stored before the signature is
+//		                    checked so a late arrival can be
+//		                    validated against the in-flight
+//		                    row even if the device first
+//		                    reads the QR code and then
+//		                    signs the request asynchronously.
+//		issued_at         (date, required)
+//		expires_at        (date, required, indexed) —
+//		                    scheduler scans this index to
+//		                    purge stale rows.
+//		status            (select, required, default "PENDING";
+//		                    values: PENDING, CONSUMED,
+//		                    EXPIRED, FAILED) — terminal
+//		                    states are set when the device
+//		                    finishes (CONSUMED on success,
+//		                    FAILED on a bad signature) or
+//		                    when the scheduler purges
+//		                    (EXPIRED).
+//		failure_reason    (text, optional, max 200) — set
+//		                    when status=FAILED so the SPA
+//		                    can render a precise error.
+//		created           (autodate, onCreate)
 //
 // Access rules: every verb is nil. The Connect handler
 // is the sole authority. The device-side /pair/finish

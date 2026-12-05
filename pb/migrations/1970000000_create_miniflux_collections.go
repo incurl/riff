@@ -306,7 +306,7 @@ func runCreateMinifluxCollections(txApp core.App) error {
 	entries.Fields.Add(&core.TextField{Name: "share_code", Max: 64, Hidden: true})
 	// The SANITIZED content. Nothing is written here that has not been through
 	// the sanitizer — the raw feed HTML is never persisted.
-	entries.Fields.Add(&core.TextField{Name: "content"})
+	entries.Fields.Add(&core.TextField{Name: "content", Max: minifluxEntryContentMax})
 	entries.Fields.Add(&core.DateField{Name: "published_at"})
 	entries.Fields.Add(&core.DateField{Name: "changed_at"})
 	entries.Fields.Add(&core.NumberField{Name: "reading_time", OnlyInt: true})

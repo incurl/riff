@@ -26,7 +26,9 @@ import (
 // Why a JSON column and not a oneof sub-table: the
 // payload is a `pending_pull` envelope
 // { push_id, sketch_memo_id, signed_url, signed_expires_at,
-//   version_no, queued_at }. The envelope is small
+//
+//	version_no, queued_at }. The envelope is small
+//
 // (six keys), the device reads it as a single document,
 // and the owner-facing REST handler writes it as a
 // single transaction. There is no SQL-level query on
