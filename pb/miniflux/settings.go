@@ -153,6 +153,18 @@ type Settings struct {
 	YouTubeEmbedDomain      string
 	InvidiousInstance       string
 	YouTubeEmbedURLOverride string
+
+	// InstanceURL is the instance's public origin, used where a page needs an
+	// ABSOLUTE URL. It comes from the deployment (RIFF_INSTANCE_URL) rather than
+	// from this settings row: it is a property of where the process runs, not a
+	// preference, and a wrong value in a form would break every shared link.
+	InstanceURL string
+
+	// The media proxy's settings. The mode is upstream's `MEDIA_PROXY_MODE`:
+	// `none`, `http-only` or `all`.
+	MediaProxyMode string
+	// MediaProxyResourceTypes are the kinds to rewrite: image, audio, video.
+	MediaProxyResourceTypes []string
 }
 
 // DefaultSettings returns upstream's installed defaults.
@@ -179,6 +191,12 @@ func DefaultSettings() Settings {
 
 		ErrorLimit: defaultErrorLimit,
 		BatchSize:  defaultBatchSize,
+
+		// The media proxy is OFF by default, which is upstream's default: proxying
+		// every image through the instance is a bandwidth decision an operator makes
+		// deliberately, not one a fresh install should make for them.
+		MediaProxyMode:          "none",
+		MediaProxyResourceTypes: []string{"image"},
 
 		YouTubeEmbedDomain:      defaultYouTubeEmbedDomain,
 		InvidiousInstance:       defaultInvidiousInstance,

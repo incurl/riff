@@ -70,10 +70,6 @@ const (
 	DefaultFeedSortingDirection = "desc"
 )
 
-// MaxEntryLimit is the largest page size a caller may ask for, and the cap on
-// the reader's `entries_per_page` preference.
-const MaxEntryLimit = 1000
-
 // MaxEntryIDsLimit is the cap on the entry-ID-list endpoints, which answer
 // with identifiers only and are therefore much cheaper per row.
 const MaxEntryIDsLimit = 10000
@@ -466,6 +462,15 @@ type Icon struct {
 // PocketBase knows nothing about.
 type User struct {
 	ID string `json:"id"`
+
+	// Username is the account's login name, resolved from the PocketBase record
+	// per request and NEVER stored in the preferences row — PocketBase owns it,
+	// and a copy here would be a second name that can disagree with the account's.
+	//
+	// It is on the struct because the layout renders it (the sidebar's
+	// "logged in as"), and a template reading a field the model does not carry is
+	// a page that fails to render rather than a page with a missing name.
+	Username string `json:"username"`
 
 	// Presentation.
 	Theme             string `json:"theme"`
@@ -890,4 +895,41 @@ type FeedCreationRequestFromSubscriptionDiscovery struct {
 	LastModified string
 
 	FeedCreationRequest
+}
+
+// Themes returns the list of available themes, as upstream's does.
+//
+// The map is keyed by the STORED value (what a reader's preference holds) and
+// the value is the label the settings page shows.
+func Themes() map[string]string {
+	return map[string]string{
+		"light_serif":       "Light - Serif",
+		"light_sans_serif":  "Light - Sans Serif",
+		"dark_serif":        "Dark - Serif",
+		"dark_sans_serif":   "Dark - Sans Serif",
+		"system_serif":      "System - Serif",
+		"system_sans_serif": "System - Sans Serif",
+	}
+}
+
+// ThemeColor returns the address-bar / browser colour for a theme.
+//
+// A `system` theme asks the browser for the colour the reader's OS is using, so
+// it depends on the colour scheme the client reported; a dark theme is dark
+// whatever the OS says.
+//
+// https://developer.mozilla.org/en-US/docs/Web/Manifest#theme_color
+func ThemeColor(theme, colorScheme string) string {
+	switch theme {
+	case "dark_serif", "dark_sans_serif":
+		return "#222"
+	case "system_serif", "system_sans_serif":
+		if colorScheme == "dark" {
+			return "#222"
+		}
+
+		return "#fff"
+	default:
+		return "#fff"
+	}
 }

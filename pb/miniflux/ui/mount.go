@@ -1,0 +1,96 @@
+package ui
+
+import (
+	"net/http"
+
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/router"
+)
+
+// Mount registers the UI's routes beneath the module's prefix.
+//
+// # Every pattern carries a method
+//
+// Go's ServeMux (which PocketBase's router wraps) panics when two overlapping
+// patterns are registered without one being strictly more specific, and riff's
+// SPA catch-all is a METHOD-LESS "/{path...}". A method-less "/flux/{path...}"
+// would be its sibling rather than its child and the process would not start.
+//
+// # What is mounted, and what is not
+//
+// The READING surface is here. The administrative screens are not, because the
+// tables they edit no longer exist in this port: users, API keys, sessions,
+// WebAuthn and the integrations are PocketBase's or are deferred. A sidebar link
+// to a screen that is not mounted falls through to the SPA catch-all — which is
+// a confusing page rather than an error, so the navigation that remains is the
+// navigation that works.
+func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
+	prefix := s.opts.BasePath
+
+	// --- the static assets -------------------------------------------
+	s.mountStatic(r)
+
+	// --- sessions ----------------------------------------------------
+	r.GET(prefix+"/login", s.loginHandler)
+	r.POST(prefix+"/login", s.loginSubmit)
+	r.POST(prefix+"/logout", s.logoutHandler)
+
+	// --- the front door ----------------------------------------------
+	// `/flux` and `/flux/` send the reader to their unread list, which is what
+	// a feed reader's home page is. A signed-out reader is redirected onward to
+	// the login page by the unread handler itself.
+	r.GET(prefix, s.rootHandler)
+	r.GET(prefix+"/", s.rootHandler)
+
+	// --- the reading pages -------------------------------------------
+	r.GET(prefix+"/unread", s.unreadHandler)
+	r.GET(prefix+"/history", s.historyHandler)
+	r.GET(prefix+"/starred", s.starredHandler)
+	r.GET(prefix+"/search", s.searchHandler)
+	r.GET(prefix+"/entry/{entryID}", s.entryHandler)
+
+	// --- entry actions -----------------------------------------------
+	// Upstream mounts these as POSTs from the list pages' forms. They redirect
+	// back, so a reader without JavaScript still gets the behaviour.
+	r.POST(prefix+"/entry/star/{entryID}", s.toggleStarHandler)
+	r.POST(prefix+"/entry/status", s.updateEntriesStatusHandler)
+	r.POST(prefix+"/entry/share/{entryID}", s.shareEntryHandler)
+	r.POST(prefix+"/entry/unshare/{entryID}", s.unshareEntryHandler)
+
+	// --- the OPML tool (requirement 10) ------------------------------
+	r.GET(prefix+"/export", s.opmlExportHandler)
+	r.GET(prefix+"/import", s.opmlImportPageHandler)
+	r.POST(prefix+"/upload", s.opmlUploadHandler)
+
+	// --- About -------------------------------------------------------
+	r.GET(prefix+"/about", s.aboutHandler)
+}
+
+// rootHandler sends the reader to the front page.
+//
+// A signed-out reader is sent to the login page rather than shown an empty
+// unread list, because an empty list looks like "no news" rather than "not
+// signed in".
+func (s *Server) rootHandler(e *core.RequestEvent) error {
+	if s.currentUser(e) == nil {
+		return e.Redirect(http.StatusFound, s.routePath("/login"))
+	}
+	return e.Redirect(http.StatusFound, s.routePath("/unread"))
+}
+
+// aboutHandler renders the About page.
+//
+// It is public: it names the software and its version, which is what an
+// operator needs to see without signing in.
+func (s *Server) aboutHandler(e *core.RequestEvent) error {
+	user := s.currentUser(e)
+
+	view := s.newView(e, user)
+	view.Set("menu", "about")
+	view.Set("version", s.opts.Version)
+	if user != nil {
+		view.Set("countUnread", countUnread(s, user.ID))
+	}
+
+	return view.render("about")
+}

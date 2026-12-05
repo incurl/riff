@@ -644,7 +644,7 @@ func TestStore_TheCountersTallyPerFeed(t *testing.T) {
 		require.NoError(t, store.CreateEntry(entry))
 	}
 
-	entries, err := store.Entries(user.Id, EntryQuery{Limit: 10})
+	entries, err := store.Entries(user.Id, model.EntryQuery{Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, entries, 3)
 

@@ -3,8 +3,11 @@ package miniflux
 import (
 	"net/http"
 
+	"github.com/pkg/errors"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/router"
+
+	"github.com/incurl/riff/pb/miniflux/ui"
 )
 
 // mount registers the module's routes.
@@ -33,10 +36,34 @@ func (m *Module) mount(r *router.Router[*core.RequestEvent]) error {
 	// poll. Administrator-only, because it names accounts and feed URLs.
 	r.GET(prefix+"/status", m.statusHandler)
 
-	// The reader-facing UI and the REST API are mounted by their own files, which
-	// Step 5 and Step 6 add: this file is the plumbing that everything else
-	// hangs off.
+	// The reader's web interface.
+	//
+	// It is built here rather than in the module's constructor because it needs
+	// the template engine parsed, which is cheap once but wrong to do on a boot
+	// that turns out to fail later — and because a mount error is a serve error,
+	// which is where it belongs.
+	if err := m.mountUI(r); err != nil {
+		return err
+	}
 
+	return nil
+}
+
+// mountUI builds and mounts the reader's web interface.
+func (m *Module) mountUI(r *router.Router[*core.RequestEvent]) error {
+	server, err := ui.NewServer(m.app, &uiStore{store: m.store}, ui.Options{
+		BasePath:                m.opts.Prefix,
+		RootURL:                 m.settings.InstanceURL,
+		Version:                 m.opts.Version,
+		APIEnabled:              true,
+		MediaProxyMode:          m.settings.MediaProxyMode,
+		MediaProxyResourceTypes: m.settings.MediaProxyResourceTypes,
+	})
+	if err != nil {
+		return errors.Wrap(err, "miniflux: could not build the web interface")
+	}
+
+	server.Mount(r)
 	return nil
 }
 
