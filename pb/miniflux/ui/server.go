@@ -52,6 +52,10 @@ type Options struct {
 	// The media proxy's settings.
 	MediaProxyMode          string
 	MediaProxyResourceTypes []string
+	// Refresher enqueues a feed poll for the refresh buttons. A nil value
+	// makes those buttons no-ops, which is what a bare test app has.
+	Refresher Refresher
+
 	// The reference User-Agent that a new subscription's form shows as a
 	// placeholder. It is optional per feed, so the form only needs the default.
 	DefaultUserAgent string
@@ -284,4 +288,11 @@ func newNonce() string {
 // catalogue would render every label as its raw key.
 func localeAvailable() map[string]string {
 	return locale.AvailableLanguages
+}
+
+// Refresher enqueues a feed poll.
+//
+// An empty feedID means every feed of the user.
+type Refresher interface {
+	RefreshFeed(userID, feedID string) error
 }

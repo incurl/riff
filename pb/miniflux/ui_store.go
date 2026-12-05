@@ -169,3 +169,8 @@ func (a *uiStore) UpdateFeed(feed *model.Feed) error {
 func (a *uiStore) RemoveFeed(userID, feedID string) error {
 	return a.store.RemoveFeed(userID, feedID)
 }
+
+// IconByID returns a stored icon's bytes, for the /feed-icon route.
+func (a *uiStore) IconByID(iconID string) (*model.Icon, error) {
+	return a.store.IconByID(iconID)
+}

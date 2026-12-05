@@ -197,41 +197,6 @@ func (s *Server) searchHandler(e *core.RequestEvent) error {
 	return view.render(page.name)
 }
 
-// entryHandler renders one entry.
-//
-// ?markAsRead=false is the entry page's own link from a list: the reader may
-// want to open an entry without it leaving the unread list.
-func (s *Server) entryHandler(e *core.RequestEvent) error {
-	user, ok := s.requireUser(e)
-	if !ok {
-		return nil
-	}
-
-	entryID := e.Request.PathValue("entryID")
-	entry, err := s.store.EntryByID(user.ID, entryID)
-	if err != nil {
-		return e.NotFoundError("entry not found", nil)
-	}
-
-	// Marking read happens on VIEW unless the reader asked otherwise, and only
-	// when their own preference says so — an entry with a playable enclosure is
-	// left unread until the media finishes, which is what
-	// ShouldMarkAsReadOnView encodes.
-	if e.Request.URL.Query().Get("markAsRead") != "false" && entry.ShouldMarkAsReadOnView(user) {
-		if _, err := s.store.SetEntriesStatus(user.ID, []string{entry.ID}, model.EntryStatusRead); err != nil {
-			return e.InternalServerError(err.Error(), nil)
-		}
-		entry.Status = model.EntryStatusRead
-	}
-
-	view := s.newView(e, user)
-	view.Set("entry", entry)
-	view.Set("menu", "")
-	view.Set("countUnread", countUnread(s, user.ID))
-
-	return view.render("entry")
-}
-
 // queryInt reads an integer query parameter, defaulting on anything unparseable.
 //
 // A bad offset must not be a 400: a stale bookmark or a hand-edited URL should

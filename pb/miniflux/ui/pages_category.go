@@ -272,10 +272,16 @@ func beforeFromForm(e *core.RequestEvent) time.Time {
 	return time.Time{}
 }
 
-// checkFormCSRF validates a form's double-submit token.
+// checkFormCSRF validates a form's or a script's double-submit token.
 //
-// It parses the form first, because `PostFormValue` is empty until it does and an
-// empty token would be indistinguishable from a missing one.
+// # Two spellings, because the page has two kinds of submitter
+//
+// A plain `<form method="post">` echoes the token as a hidden `csrf` field. The
+// page's own JavaScript (`static/js/app.js::sendPOSTRequest`) sends it as an
+// `X-Csrf-Token` HEADER instead, which is what every `data-url` action button
+// uses. Accepting only the field would make every star/status/remove button
+// answer "invalid CSRF token" while the forms worked — so both are read, and the
+// same cookie is compared either way.
 //
 // Returns false on a mismatch; the caller re-renders its form with a message
 // rather than answering 403, because the reader is looking at a FORM and an error
@@ -284,7 +290,13 @@ func (*Server) checkFormCSRF(e *core.RequestEvent) bool {
 	if err := e.Request.ParseForm(); err != nil {
 		return false
 	}
-	return csrfMatches(e, e.Request.PostFormValue("csrf"))
+
+	submitted := e.Request.PostFormValue("csrf")
+	if submitted == "" {
+		submitted = e.Request.Header.Get("X-Csrf-Token")
+	}
+
+	return csrfMatches(e, submitted)
 }
 
 // redirectBack returns the reader to where the form was, or to a fallback.

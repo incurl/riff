@@ -47,7 +47,7 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	r.GET(prefix+"/history", s.historyHandler)
 	r.GET(prefix+"/starred", s.starredHandler)
 	r.GET(prefix+"/search", s.searchHandler)
-	r.GET(prefix+"/entry/{entryID}", s.entryHandler)
+	r.GET(prefix+"/entry/{entryID}", s.plainEntryHandler)
 
 	// --- entry actions -----------------------------------------------
 	// Upstream mounts these as POSTs from the list pages' forms. They redirect
@@ -67,6 +67,35 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	// a link that is not answers with the SPA shell: a reader clicking "Feeds"
 	// would land in an unrelated application, which reads as a broken UI.
 	r.GET(prefix+"/feeds", s.feedsHandler)
+
+	// The feed list's own links, and the entry pages every list links to.
+	//
+	// These are the ones a reader reaches by clicking an ARTICLE, which is the
+	// whole point of the reader — the lists rendered and every title in them went
+	// nowhere.
+	r.GET(prefix+"/feed/{feedID}/edit", s.feedEditPageHandler)
+	r.POST(prefix+"/feed/{feedID}/update", s.feedUpdateHandler)
+	r.POST(prefix+"/feed/{feedID}/remove", s.feedRemoveHandler)
+	r.POST(prefix+"/feed/{feedID}/refresh", s.feedRefreshHandler)
+	r.POST(prefix+"/feed/{feedID}/mark-all-as-read", s.feedMarkReadHandler)
+	r.GET(prefix+"/feed/{feedID}/entries", s.feedEntriesPageHandler)
+	r.GET(prefix+"/feed/{feedID}/entry/{entryID}", s.feedEntryHandler)
+	r.GET(prefix+"/feed-icon/{iconID}", s.feedIconHandler)
+	r.POST(prefix+"/feeds/refresh", s.feedsRefreshHandler)
+	r.POST(prefix+"/mark-all-as-read", s.markAllAsReadHandler)
+
+	// One entry, in the scope of the list it was opened from. Upstream keeps a
+	// spelling per list because the page's previous/next arrows must stay inside
+	// that list.
+	r.GET(prefix+"/unread/entry/{entryID}", s.unreadEntryHandler)
+	r.GET(prefix+"/history/entry/{entryID}", s.historyEntryHandler)
+	r.GET(prefix+"/starred/entry/{entryID}", s.starredEntryHandler)
+	r.GET(prefix+"/search/entry/{entryID}", s.searchEntryHandler)
+	r.GET(prefix+"/category/{categoryID}/entry/{entryID}", s.categoryEntryHandler)
+
+	// The entry page's action buttons. All POST, because the page script sends
+	// them with `sendPOSTRequest` and an `X-Csrf-Token` header.
+	r.POST(prefix+"/history/flush", s.historyFlushHandler)
 	r.GET(prefix+"/categories", s.categoriesHandler)
 
 	// The category list's own links: create, rename, remove, and the two pages

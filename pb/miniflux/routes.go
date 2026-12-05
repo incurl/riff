@@ -61,6 +61,7 @@ func (m *Module) mount(r *router.Router[*core.RequestEvent]) error {
 func (m *Module) mountUI(r *router.Router[*core.RequestEvent]) error {
 	server, err := ui.NewServer(m.app, &uiStore{store: m.store}, ui.Options{
 		BasePath:                m.opts.Prefix,
+		Refresher:               apiRefresher{module: m},
 		RootURL:                 m.settings.InstanceURL,
 		Version:                 m.opts.Version,
 		APIEnabled:              true,

@@ -164,3 +164,39 @@ func TestCategory_TheLinksAreRealURLs(t *testing.T) {
 	assert.NotContains(t, body, "%!d", "a category id must format into a real URL")
 	assert.NotContains(t, body, "%!s", "a category id must format into a real URL")
 }
+
+// TestUINav_TheInPageLinksRender walks the links that live INSIDE the pages.
+//
+// The sidebar test only ever covered the navigation. Every one of these was
+// reachable from a page that rendered, and every one of them was unmounted — so
+// the click landed on the module's root handler instead of a 404 and the control
+// looked dead.
+func TestUINav_TheInPageLinksRender(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	category := testCategory(t, store, user.Id)
+	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
+
+	mux := mountTestModule(t, app)
+	session := signIn(t, mux)
+
+	paths := []string{
+		"/flux/category/create",
+		"/flux/category/" + category.ID + "/edit",
+		"/flux/category/" + category.ID + "/entries",
+		"/flux/category/" + category.ID + "/feeds",
+		"/flux/feed/" + feed.ID + "/edit",
+		"/flux/feed/" + feed.ID + "/entries",
+	}
+
+	for _, path := range paths {
+		t.Run(path, func(t *testing.T) {
+			body, recorder := signedInGet(t, mux, session, path)
+
+			require.Equal(t, http.StatusOK, recorder.Code,
+				"%s answered %d, Location %q", path, recorder.Code, recorder.Header().Get("Location"))
+			assert.Contains(t, body, "header-menu", "%s must render the reader's layout", path)
+		})
+	}
+}

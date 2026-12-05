@@ -120,6 +120,13 @@ func recordToFeed(record *core.Record) *model.Feed {
 	if categoryID := record.GetString("category"); categoryID != "" {
 		feed.Category = &model.Category{ID: categoryID}
 	}
+
+	// The icon is ALWAYS non-nil, which is upstream's invariant and not an
+	// accident: its `entry.html` reads `{{ if ne .entry.Feed.Icon.IconID 0 }}`
+	// with no nil guard, so a nil Icon is a template error that takes the whole
+	// ENTRY page down — the page a reader opens for every article. An empty value
+	// means "this feed has no icon", and `IconID` is the 0 that test wants.
+	feed.Icon = &model.Icon{}
 	if iconID := record.GetString("icon"); iconID != "" {
 		feed.Icon = &model.Icon{ID: iconID}
 	}

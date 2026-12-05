@@ -94,4 +94,6 @@ type Store interface {
 	UpdateFeed(feed *model.Feed) error
 	// RemoveFeed deletes a feed and its entries.
 	RemoveFeed(userID, feedID string) error
+	// IconByID returns a stored icon, for the /feed-icon route.
+	IconByID(iconID string) (*model.Icon, error)
 }

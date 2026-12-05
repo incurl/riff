@@ -17,6 +17,9 @@ import (
 
 // toggleStarHandler flips one entry's bookmark.
 func (s *Server) toggleStarHandler(e *core.RequestEvent) error {
+	if !s.checkFormCSRF(e) {
+		return e.ForbiddenError("invalid CSRF token", nil)
+	}
 	user, ok := s.requireUser(e)
 	if !ok {
 		return nil
@@ -35,6 +38,9 @@ func (s *Server) toggleStarHandler(e *core.RequestEvent) error {
 // The list pages post the WHOLE VISIBLE SET, which is how "mark all as read"
 // works without a second endpoint: the form carries the ids it rendered.
 func (s *Server) updateEntriesStatusHandler(e *core.RequestEvent) error {
+	if !s.checkFormCSRF(e) {
+		return e.ForbiddenError("invalid CSRF token", nil)
+	}
 	user, ok := s.requireUser(e)
 	if !ok {
 		return nil
@@ -63,6 +69,9 @@ func (s *Server) updateEntriesStatusHandler(e *core.RequestEvent) error {
 
 // shareEntryHandler mints an entry's share link.
 func (s *Server) shareEntryHandler(e *core.RequestEvent) error {
+	if !s.checkFormCSRF(e) {
+		return e.ForbiddenError("invalid CSRF token", nil)
+	}
 	user, ok := s.requireUser(e)
 	if !ok {
 		return nil
@@ -78,6 +87,9 @@ func (s *Server) shareEntryHandler(e *core.RequestEvent) error {
 
 // unshareEntryHandler revokes an entry's share link.
 func (s *Server) unshareEntryHandler(e *core.RequestEvent) error {
+	if !s.checkFormCSRF(e) {
+		return e.ForbiddenError("invalid CSRF token", nil)
+	}
 	user, ok := s.requireUser(e)
 	if !ok {
 		return nil
