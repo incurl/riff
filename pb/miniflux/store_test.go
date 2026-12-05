@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/incurl/riff/internal/testutil"
+	"github.com/incurl/riff/pb/miniflux/model"
 
 	// Register riff's Go migrations, exactly as main.go does. Without the
 	// blank import `RunAllMigrations` has nothing to run and every collection
@@ -60,7 +61,7 @@ func newTestUser(t *testing.T, app core.App, username string) *core.Record {
 // A user holds ONE category per title (the (user, title) unique index), so a
 // helper that created a fresh "All" for every feed would be refused by the
 // index on the second call — which is the index working, not a bug in it.
-func testCategory(t *testing.T, store *Store, userID string) *Category {
+func testCategory(t *testing.T, store *Store, userID string) *model.Category {
 	t.Helper()
 
 	category, err := store.CategoryByTitle(userID, "All")
@@ -69,17 +70,17 @@ func testCategory(t *testing.T, store *Store, userID string) *Category {
 	}
 	require.ErrorIs(t, err, ErrNotFound)
 
-	category = &Category{UserID: userID, Title: "All"}
+	category = &model.Category{UserID: userID, Title: "All"}
 	require.NoError(t, store.CreateCategory(category))
 
 	return category
 }
 
 // newTestFeed creates a feed for a user, filing it under their category.
-func newTestFeed(t *testing.T, store *Store, userID, feedURL string) *Feed {
+func newTestFeed(t *testing.T, store *Store, userID, feedURL string) *model.Feed {
 	t.Helper()
 
-	feed := &Feed{
+	feed := &model.Feed{
 		UserID:   userID,
 		FeedURL:  feedURL,
 		Title:    "A feed",
@@ -208,11 +209,11 @@ func TestStore_TheEntryDedupKeyIsTheHash(t *testing.T) {
 	user := newTestUser(t, app, "reader")
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
 
-	first := &Entry{
+	first := &model.Entry{
 		UserID: user.Id,
 		FeedID: feed.ID,
 		Hash:   "hash-1",
-		Status: EntryStatusUnread,
+		Status: model.EntryStatusUnread,
 		Title:  "First",
 	}
 	require.NoError(t, store.CreateEntry(first))
@@ -224,11 +225,11 @@ func TestStore_TheEntryDedupKeyIsTheHash(t *testing.T) {
 
 	// A second insert of the same (feed, hash) must be refused by the unique
 	// index rather than creating a duplicate the reader would see twice.
-	second := &Entry{
+	second := &model.Entry{
 		UserID: user.Id,
 		FeedID: feed.ID,
 		Hash:   "hash-1",
-		Status: EntryStatusUnread,
+		Status: model.EntryStatusUnread,
 		Title:  "Second",
 	}
 	assert.Error(t, store.CreateEntry(second), "the (feed, hash) unique index must refuse a duplicate")
@@ -244,11 +245,11 @@ func TestStore_ADeletedEntryIsNotRecreated(t *testing.T) {
 	user := newTestUser(t, app, "reader")
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
 
-	entry := &Entry{
+	entry := &model.Entry{
 		UserID: user.Id,
 		FeedID: feed.ID,
 		Hash:   "hash-1",
-		Status: EntryStatusUnread,
+		Status: model.EntryStatusUnread,
 	}
 	require.NoError(t, store.CreateEntry(entry))
 
@@ -261,11 +262,11 @@ func TestStore_ADeletedEntryIsNotRecreated(t *testing.T) {
 
 	// And a refresh that tries to create it is refused, distinctly, so the
 	// caller can tell "skipped on purpose" from "written".
-	again := &Entry{
+	again := &model.Entry{
 		UserID: user.Id,
 		FeedID: feed.ID,
 		Hash:   entry.Hash,
-		Status: EntryStatusUnread,
+		Status: model.EntryStatusUnread,
 	}
 	assert.ErrorIs(t, store.CreateEntry(again), ErrEntryTombstoned)
 }
@@ -281,12 +282,12 @@ func TestStore_TheEnclosuresRoundTrip(t *testing.T) {
 	user := newTestUser(t, app, "reader")
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
 
-	entry := &Entry{
+	entry := &model.Entry{
 		UserID: user.Id,
 		FeedID: feed.ID,
 		Hash:   "hash-1",
-		Status: EntryStatusUnread,
-		Enclosures: Enclosures{
+		Status: model.EntryStatusUnread,
+		Enclosures: model.Enclosures{
 			{URL: "https://example.org/a.mp3", MimeType: "audio/mpeg", Size: 1234},
 			{URL: "https://example.org/b.mp4", MimeType: "video/mp4", Size: 5678, MediaProgression: 42},
 		},
@@ -317,7 +318,7 @@ func TestStore_TheEnclosuresRoundTrip(t *testing.T) {
 // video enclosure must not be offered an audio source as a fallback, because a
 // browser would play the audio and show no picture.
 func TestStore_ThePlayerSourcesAreTheSameKind(t *testing.T) {
-	enclosures := Enclosures{
+	enclosures := model.Enclosures{
 		{URL: "https://example.org/a.mp3", MimeType: "audio/mpeg"},
 		{URL: "https://example.org/b.mp4", MimeType: "video/mp4"},
 		{URL: "https://example.org/c.mp4", MimeType: "video/mp4"},
@@ -333,7 +334,7 @@ func TestStore_ThePlayerSourcesAreTheSameKind(t *testing.T) {
 	assert.NotNil(t, enclosures.FindMediaPlayerEnclosure())
 
 	// An image-only entry has no playable enclosure at all.
-	images := Enclosures{{URL: "https://example.org/a.png", MimeType: "image/png"}}
+	images := model.Enclosures{{URL: "https://example.org/a.png", MimeType: "image/png"}}
 	assert.Nil(t, images.FindMediaPlayerEnclosure())
 	assert.False(t, images.ContainsAudioOrVideo())
 }
@@ -347,26 +348,26 @@ func TestStore_TheStatusAndStarredUpdatesAreScoped(t *testing.T) {
 	other := newTestUser(t, app, "other")
 	feed := newTestFeed(t, store, owner.Id, "https://example.org/feed.xml")
 
-	mine := &Entry{UserID: owner.Id, FeedID: feed.ID, Hash: "h1", Status: EntryStatusUnread}
+	mine := &model.Entry{UserID: owner.Id, FeedID: feed.ID, Hash: "h1", Status: model.EntryStatusUnread}
 	require.NoError(t, store.CreateEntry(mine))
 
 	// The other user has their own feed and entry.
 	otherFeed := newTestFeed(t, store, other.Id, "https://other.example.org/feed.xml")
-	theirs := &Entry{UserID: other.Id, FeedID: otherFeed.ID, Hash: "h2", Status: EntryStatusUnread}
+	theirs := &model.Entry{UserID: other.Id, FeedID: otherFeed.ID, Hash: "h2", Status: model.EntryStatusUnread}
 	require.NoError(t, store.CreateEntry(theirs))
 
 	// The owner names BOTH ids; only their own may change.
-	changed, err := store.SetEntriesStatus(owner.Id, []string{mine.ID, theirs.ID}, EntryStatusRead)
+	changed, err := store.SetEntriesStatus(owner.Id, []string{mine.ID, theirs.ID}, model.EntryStatusRead)
 	require.NoError(t, err)
 	assert.Equal(t, 1, changed, "only the caller's own entry may change")
 
 	readBack, err := store.EntryByID(owner.Id, mine.ID)
 	require.NoError(t, err)
-	assert.Equal(t, EntryStatusRead, readBack.Status)
+	assert.Equal(t, model.EntryStatusRead, readBack.Status)
 
 	stillUnread, err := store.EntryByID(other.Id, theirs.ID)
 	require.NoError(t, err)
-	assert.Equal(t, EntryStatusUnread, stillUnread.Status,
+	assert.Equal(t, model.EntryStatusUnread, stillUnread.Status,
 		"another user's entry must not be touched by a bulk status change")
 
 	// Bookmarking is scoped the same way.
@@ -388,14 +389,14 @@ func TestStore_TheStatusUpdateSkipsRowsAlreadyInThatState(t *testing.T) {
 	user := newTestUser(t, app, "reader")
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
 
-	entry := &Entry{UserID: user.Id, FeedID: feed.ID, Hash: "h1", Status: EntryStatusUnread}
+	entry := &model.Entry{UserID: user.Id, FeedID: feed.ID, Hash: "h1", Status: model.EntryStatusUnread}
 	require.NoError(t, store.CreateEntry(entry))
 
-	first, err := store.SetEntriesStatus(user.Id, []string{entry.ID}, EntryStatusRead)
+	first, err := store.SetEntriesStatus(user.Id, []string{entry.ID}, model.EntryStatusRead)
 	require.NoError(t, err)
 	assert.Equal(t, 1, first)
 
-	second, err := store.SetEntriesStatus(user.Id, []string{entry.ID}, EntryStatusRead)
+	second, err := store.SetEntriesStatus(user.Id, []string{entry.ID}, model.EntryStatusRead)
 	require.NoError(t, err)
 	assert.Equal(t, 0, second, "an entry already read must not be counted as changed")
 }
@@ -412,18 +413,18 @@ func TestStore_AFeedUpdateDoesNotResetTheReadersState(t *testing.T) {
 	user := newTestUser(t, app, "reader")
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
 
-	entry := &Entry{
+	entry := &model.Entry{
 		UserID:  user.Id,
 		FeedID:  feed.ID,
 		Hash:    "h1",
-		Status:  EntryStatusUnread,
+		Status:  model.EntryStatusUnread,
 		Title:   "Original title",
 		Content: "Original content",
 	}
 	require.NoError(t, store.CreateEntry(entry))
 
 	// The reader reads and bookmarks it.
-	_, err := store.SetEntriesStatus(user.Id, []string{entry.ID}, EntryStatusRead)
+	_, err := store.SetEntriesStatus(user.Id, []string{entry.ID}, model.EntryStatusRead)
 	require.NoError(t, err)
 	require.NoError(t, store.SetEntriesStarred(user.Id, []string{entry.ID}, true))
 
@@ -436,7 +437,7 @@ func TestStore_AFeedUpdateDoesNotResetTheReadersState(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "Updated title", read.Title, "the feed's new content must be applied")
-	assert.Equal(t, EntryStatusRead, read.Status, "the reader's read state must survive")
+	assert.Equal(t, model.EntryStatusRead, read.Status, "the reader's read state must survive")
 	assert.True(t, read.Starred, "the reader's bookmark must survive")
 }
 
@@ -590,7 +591,7 @@ func TestStore_TheShareCodeIsMintedOnceAndIsUnguessable(t *testing.T) {
 	user := newTestUser(t, app, "reader")
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
 
-	entry := &Entry{UserID: user.Id, FeedID: feed.ID, Hash: "h1", Status: EntryStatusUnread}
+	entry := &model.Entry{UserID: user.Id, FeedID: feed.ID, Hash: "h1", Status: model.EntryStatusUnread}
 	require.NoError(t, store.CreateEntry(entry))
 
 	code, created, err := store.EntryShareCode(user.Id, entry.ID)
@@ -624,7 +625,7 @@ func TestStore_AnotherUserCannotShareAnEntry(t *testing.T) {
 	other := newTestUser(t, app, "other")
 	feed := newTestFeed(t, store, owner.Id, "https://example.org/feed.xml")
 
-	entry := &Entry{UserID: owner.Id, FeedID: feed.ID, Hash: "h1", Status: EntryStatusUnread}
+	entry := &model.Entry{UserID: owner.Id, FeedID: feed.ID, Hash: "h1", Status: model.EntryStatusUnread}
 	require.NoError(t, store.CreateEntry(entry))
 
 	_, _, err := store.EntryShareCode(other.Id, entry.ID)
@@ -639,7 +640,7 @@ func TestStore_TheCountersTallyPerFeed(t *testing.T) {
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
 
 	for _, hash := range []string{"h1", "h2", "h3"} {
-		entry := &Entry{UserID: user.Id, FeedID: feed.ID, Hash: hash, Status: EntryStatusUnread}
+		entry := &model.Entry{UserID: user.Id, FeedID: feed.ID, Hash: hash, Status: model.EntryStatusUnread}
 		require.NoError(t, store.CreateEntry(entry))
 	}
 
@@ -647,7 +648,7 @@ func TestStore_TheCountersTallyPerFeed(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 3)
 
-	_, err = store.SetEntriesStatus(user.Id, []string{entries[0].ID}, EntryStatusRead)
+	_, err = store.SetEntriesStatus(user.Id, []string{entries[0].ID}, model.EntryStatusRead)
 	require.NoError(t, err)
 
 	counters, err := store.FeedCounters(user.Id)
@@ -667,14 +668,14 @@ func TestStore_TheIconIsSharedByHash(t *testing.T) {
 	first := newTestFeed(t, store, user.Id, "https://one.example.org/feed.xml")
 	second := newTestFeed(t, store, user.Id, "https://two.example.org/feed.xml")
 
-	icon := &Icon{
+	icon := &model.Icon{
 		Hash:     "icon-hash",
 		MimeType: "image/png",
 		Content:  []byte{0x89, 'P', 'N', 'G'},
 	}
 	require.NoError(t, store.StoreFeedIcon(user.Id, first.ID, icon))
 
-	sameIcon := &Icon{
+	sameIcon := &model.Icon{
 		Hash:     "icon-hash",
 		MimeType: "image/png",
 		Content:  []byte{0x89, 'P', 'N', 'G'},
@@ -707,7 +708,7 @@ func TestStore_TheCategoryIsRemovedWithItsFeeds(t *testing.T) {
 	user := newTestUser(t, app, "reader")
 
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
-	entry := &Entry{UserID: user.Id, FeedID: feed.ID, Hash: "h1", Status: EntryStatusUnread}
+	entry := &model.Entry{UserID: user.Id, FeedID: feed.ID, Hash: "h1", Status: model.EntryStatusUnread}
 	require.NoError(t, store.CreateEntry(entry))
 
 	require.NoError(t, store.RemoveCategory(user.Id, feed.Category.ID))
@@ -727,7 +728,7 @@ func TestStore_TheFeedIsRemovedWithItsEntries(t *testing.T) {
 	user := newTestUser(t, app, "reader")
 
 	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
-	entry := &Entry{UserID: user.Id, FeedID: feed.ID, Hash: "h1", Status: EntryStatusUnread}
+	entry := &model.Entry{UserID: user.Id, FeedID: feed.ID, Hash: "h1", Status: model.EntryStatusUnread}
 	require.NoError(t, store.CreateEntry(entry))
 	require.NoError(t, store.tombstone(user.Id, feed.ID, "h2"))
 

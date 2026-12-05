@@ -8,6 +8,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/incurl/riff/internal/random"
+	"github.com/incurl/riff/pb/miniflux/model"
 )
 
 // Store is the module's data access layer: the PocketBase replacement for
@@ -48,7 +49,7 @@ func (s *Store) App() core.App { return s.app }
 //
 // The sort is the reader's `categories_sorting_order` preference when it names
 // a known order, and alphabetical otherwise — upstream's default.
-func (s *Store) Categories(userID string) (Categories, error) {
+func (s *Store) Categories(userID string) (model.Categories, error) {
 	records, err := s.app.FindRecordsByFilter(
 		collectionCategories,
 		"user = {:user}",
@@ -61,7 +62,7 @@ func (s *Store) Categories(userID string) (Categories, error) {
 		return nil, errors.Wrap(err, "miniflux: could not read the categories")
 	}
 
-	categories := make(Categories, 0, len(records))
+	categories := make(model.Categories, 0, len(records))
 	for _, record := range records {
 		categories = append(categories, *recordToCategory(record))
 	}
@@ -73,7 +74,7 @@ func (s *Store) Categories(userID string) (Categories, error) {
 // A category belonging to another user answers ErrNotFound, not a permission
 // error: the two must be indistinguishable or the response is an existence
 // oracle for other users' category ids.
-func (s *Store) Category(userID, categoryID string) (*Category, error) {
+func (s *Store) Category(userID, categoryID string) (*model.Category, error) {
 	record, err := s.findScoped(collectionCategories, categoryID, userID)
 	if err != nil {
 		return nil, err
@@ -83,7 +84,7 @@ func (s *Store) Category(userID, categoryID string) (*Category, error) {
 
 // CategoryByTitle returns a user's category with the given title, or
 // ErrNotFound.
-func (s *Store) CategoryByTitle(userID, title string) (*Category, error) {
+func (s *Store) CategoryByTitle(userID, title string) (*model.Category, error) {
 	record, err := s.app.FindFirstRecordByFilter(
 		collectionCategories,
 		"user = {:user} && title = {:title}",
@@ -100,7 +101,7 @@ func (s *Store) CategoryByTitle(userID, title string) (*Category, error) {
 //
 // A reader with no category at all gets ErrNotFound; the caller creates a
 // default one. Upstream seeds a "All" category per user for the same reason.
-func (s *Store) FirstCategory(userID string) (*Category, error) {
+func (s *Store) FirstCategory(userID string) (*model.Category, error) {
 	record, err := s.app.FindFirstRecordByFilter(
 		collectionCategories,
 		"user = {:user}",
@@ -147,7 +148,7 @@ func (s *Store) AnotherCategoryExists(userID, categoryID, title string) (bool, e
 }
 
 // CreateCategory inserts a category.
-func (s *Store) CreateCategory(category *Category) error {
+func (s *Store) CreateCategory(category *model.Category) error {
 	collection, err := s.app.FindCachedCollectionByNameOrId(collectionCategories)
 	if err != nil {
 		return errors.Wrap(err, "miniflux: the categories collection is missing")
@@ -162,7 +163,7 @@ func (s *Store) CreateCategory(category *Category) error {
 }
 
 // UpdateCategory saves a category's changed fields.
-func (s *Store) UpdateCategory(category *Category) error {
+func (s *Store) UpdateCategory(category *model.Category) error {
 	record, err := s.findScoped(collectionCategories, category.ID, category.UserID)
 	if err != nil {
 		return err
@@ -199,7 +200,7 @@ func (s *Store) RemoveCategory(userID, categoryID string) error {
 // The categories and icons are resolved in ONE query each rather than per
 // feed: a reader with 200 subscriptions would otherwise cost 400 extra
 // queries on every page render.
-func (s *Store) Feeds(userID string) (Feeds, error) {
+func (s *Store) Feeds(userID string) (model.Feeds, error) {
 	records, err := s.app.FindRecordsByFilter(
 		collectionFeeds,
 		"user = {:user}",
@@ -212,7 +213,7 @@ func (s *Store) Feeds(userID string) (Feeds, error) {
 		return nil, errors.Wrap(err, "miniflux: could not read the feeds")
 	}
 
-	feeds := make(Feeds, 0, len(records))
+	feeds := make(model.Feeds, 0, len(records))
 	for _, record := range records {
 		feeds = append(feeds, recordToFeed(record))
 	}
@@ -231,7 +232,7 @@ func (s *Store) Feeds(userID string) (Feeds, error) {
 }
 
 // FeedByID returns one of a user's feeds with its category and icon resolved.
-func (s *Store) FeedByID(userID, feedID string) (*Feed, error) {
+func (s *Store) FeedByID(userID, feedID string) (*model.Feed, error) {
 	record, err := s.findScoped(collectionFeeds, feedID, userID)
 	if err != nil {
 		return nil, err
@@ -296,7 +297,7 @@ func (s *Store) AnotherFeedURLExists(userID, feedID, feedURL string) (bool, erro
 }
 
 // CreateFeed inserts a feed.
-func (s *Store) CreateFeed(feed *Feed) error {
+func (s *Store) CreateFeed(feed *model.Feed) error {
 	collection, err := s.app.FindCachedCollectionByNameOrId(collectionFeeds)
 	if err != nil {
 		return errors.Wrap(err, "miniflux: the feeds collection is missing")
@@ -311,7 +312,7 @@ func (s *Store) CreateFeed(feed *Feed) error {
 }
 
 // UpdateFeed saves a feed's changed fields.
-func (s *Store) UpdateFeed(feed *Feed) error {
+func (s *Store) UpdateFeed(feed *model.Feed) error {
 	record, err := s.findScoped(collectionFeeds, feed.ID, feed.UserID)
 	if err != nil {
 		return err
@@ -329,7 +330,7 @@ func (s *Store) UpdateFeed(feed *Feed) error {
 // clobber the rest of the row with a stale in-memory copy: by the time the
 // error is recorded, the reader may have edited the feed's title or moved it
 // to another category.
-func (s *Store) UpdateFeedError(feed *Feed) error {
+func (s *Store) UpdateFeedError(feed *model.Feed) error {
 	record, err := s.findScoped(collectionFeeds, feed.ID, feed.UserID)
 	if err != nil {
 		return err
@@ -383,7 +384,7 @@ func (s *Store) RemoveFeed(userID, feedID string) error {
 // `POLLING_PARSING_ERROR_LIMIT` is unset.
 //
 // The index on `next_check_at` is what keeps the scan off a full table read.
-func (s *Store) DueFeeds(now time.Time, limit, errorLimit int) (Feeds, error) {
+func (s *Store) DueFeeds(now time.Time, limit, errorLimit int) (model.Feeds, error) {
 	if limit <= 0 {
 		limit = defaultDueFeedBatch
 	}
@@ -414,7 +415,7 @@ func (s *Store) DueFeeds(now time.Time, limit, errorLimit int) (Feeds, error) {
 		return nil, errors.Wrap(err, "miniflux: could not read the due feeds")
 	}
 
-	feeds := make(Feeds, 0, len(records))
+	feeds := make(model.Feeds, 0, len(records))
 	for _, record := range records {
 		feeds = append(feeds, recordToFeed(record))
 	}
@@ -467,7 +468,7 @@ func (s *Store) WeeklyFeedEntryCount(userID, feedID string) (int, error) {
 // ---------------------------------------------------------------------------
 
 // EntryByID returns one of a user's entries with its feed resolved.
-func (s *Store) EntryByID(userID, entryID string) (*Entry, error) {
+func (s *Store) EntryByID(userID, entryID string) (*model.Entry, error) {
 	record, err := s.findScoped(collectionEntries, entryID, userID)
 	if err != nil {
 		return nil, err
@@ -542,7 +543,7 @@ func (s *Store) entryTombstoned(feedID, hash string) (bool, error) {
 // ErrEntryTombstoned is not a failure: the caller skips it and the refresh
 // carries on. The unique index on (feed, hash) is the real guard against a
 // double insert; this method reports it rather than crashing the refresh.
-func (s *Store) CreateEntry(entry *Entry) error {
+func (s *Store) CreateEntry(entry *model.Entry) error {
 	tombstoned, err := s.entryTombstoned(entry.FeedID, entry.Hash)
 	if err != nil {
 		return err
@@ -571,7 +572,7 @@ func (s *Store) CreateEntry(entry *Entry) error {
 // Only the fields a feed can change are written. The reader's own state —
 // status, starred, share code — is NOT touched: a feed that republishes an
 // item must not mark a read entry unread again, and must not un-star it.
-func (s *Store) UpdateEntryContent(entry *Entry) error {
+func (s *Store) UpdateEntryContent(entry *model.Entry) error {
 	record, err := s.findScoped(collectionEntries, entry.ID, entry.UserID)
 	if err != nil {
 		return err
@@ -604,7 +605,7 @@ func (s *Store) UpdateEntryContent(entry *Entry) error {
 //
 // A reader editing an entry is upstream's `saveEntry` / the API's
 // `PUT /v1/entries/{id}`; only the title and the content are theirs to change.
-func (s *Store) UpdateEntryTitleAndContent(entry *Entry) error {
+func (s *Store) UpdateEntryTitleAndContent(entry *model.Entry) error {
 	record, err := s.findScoped(collectionEntries, entry.ID, entry.UserID)
 	if err != nil {
 		return err
@@ -686,7 +687,7 @@ func (s *Store) ToggleStarred(userID, entryID string) error {
 
 // MarkAllAsRead marks every unread entry of a user read.
 func (s *Store) MarkAllAsRead(userID string) error {
-	return s.markReadWhere(userID, dbx.NewExp("status = {:status}", dbx.Params{"status": EntryStatusUnread}))
+	return s.markReadWhere(userID, dbx.NewExp("status = {:status}", dbx.Params{"status": model.EntryStatusUnread}))
 }
 
 // MarkFeedAsRead marks a feed's unread entries read, optionally only those
@@ -698,7 +699,7 @@ func (s *Store) MarkAllAsRead(userID string) error {
 func (s *Store) MarkFeedAsRead(userID, feedID string, before time.Time) error {
 	expression := dbx.NewExp(
 		"user = {:user} AND feed = {:feed} AND status = {:status}",
-		dbx.Params{"user": userID, "feed": feedID, "status": EntryStatusUnread},
+		dbx.Params{"user": userID, "feed": feedID, "status": model.EntryStatusUnread},
 	)
 	if !before.IsZero() {
 		expression = dbx.And(
@@ -721,7 +722,7 @@ func (s *Store) MarkCategoryAsRead(userID, categoryID string, before time.Time) 
 
 	expression := dbx.NewExp(
 		"user = {:user} AND status = {:status}",
-		dbx.Params{"user": userID, "status": EntryStatusUnread},
+		dbx.Params{"user": userID, "status": model.EntryStatusUnread},
 	)
 	expression = dbx.And(expression, dbx.In("feed", listOf(feedIDs)...))
 	if !before.IsZero() {
@@ -741,7 +742,7 @@ func (s *Store) MarkCategoryAsRead(userID, categoryID string, before time.Time) 
 func (s *Store) markReadWhere(userID string, expression dbx.Expression) error {
 	_, err := s.app.DB().Update(
 		collectionEntries,
-		dbx.Params{"status": EntryStatusRead},
+		dbx.Params{"status": model.EntryStatusRead},
 		dbx.And(expression, dbx.NewExp("user = {:user}", dbx.Params{"user": userID})),
 	).Execute()
 	if err != nil {
@@ -761,7 +762,7 @@ func (s *Store) FlushHistory(userID string) error {
 		"",
 		0,
 		0,
-		map[string]any{"user": userID, "status": EntryStatusRead},
+		map[string]any{"user": userID, "status": model.EntryStatusRead},
 	)
 	if err != nil {
 		return errors.Wrap(err, "miniflux: could not read the history")
@@ -825,7 +826,7 @@ func (s *Store) UnshareEntry(userID, entryID string) error {
 //
 // This is the ONE entry read that is not scoped by user: the code IS the
 // credential, so a holder of the link reads the entry whoever they are.
-func (s *Store) EntryByShareCode(code string) (*Entry, error) {
+func (s *Store) EntryByShareCode(code string) (*model.Entry, error) {
 	if code == "" {
 		return nil, ErrNotFound
 	}
@@ -847,7 +848,7 @@ func (s *Store) EntryByShareCode(code string) (*Entry, error) {
 }
 
 // SharedEntries returns a user's shared entries, newest first.
-func (s *Store) SharedEntries(userID string) (Entries, error) {
+func (s *Store) SharedEntries(userID string) (model.Entries, error) {
 	records, err := s.app.FindRecordsByFilter(
 		collectionEntries,
 		"user = {:user} && share_code != ''",
@@ -860,7 +861,7 @@ func (s *Store) SharedEntries(userID string) (Entries, error) {
 		return nil, errors.Wrap(err, "miniflux: could not read the shared entries")
 	}
 
-	entries := make(Entries, 0, len(records))
+	entries := make(model.Entries, 0, len(records))
 	for _, record := range records {
 		entries = append(entries, recordToEntry(record))
 	}
@@ -875,7 +876,7 @@ func (s *Store) SharedEntries(userID string) (Entries, error) {
 // ---------------------------------------------------------------------------
 
 // IconByID returns an icon.
-func (s *Store) IconByID(iconID string) (*Icon, error) {
+func (s *Store) IconByID(iconID string) (*model.Icon, error) {
 	if iconID == "" {
 		return nil, ErrNotFound
 	}
@@ -890,7 +891,7 @@ func (s *Store) IconByID(iconID string) (*Icon, error) {
 //
 // The hash is what makes two feeds share one favicon row, which is upstream's
 // dedup: the same site reached through two feed URLs has the same icon bytes.
-func (s *Store) IconByHash(hash string) (*Icon, error) {
+func (s *Store) IconByHash(hash string) (*model.Icon, error) {
 	if hash == "" {
 		return nil, ErrNotFound
 	}
@@ -906,7 +907,7 @@ func (s *Store) IconByHash(hash string) (*Icon, error) {
 }
 
 // CreateIcon inserts an icon and returns it with its new id.
-func (s *Store) CreateIcon(icon *Icon) error {
+func (s *Store) CreateIcon(icon *model.Icon) error {
 	collection, err := s.app.FindCachedCollectionByNameOrId(collectionIcons)
 	if err != nil {
 		return errors.Wrap(err, "miniflux: the icons collection is missing")
@@ -925,7 +926,7 @@ func (s *Store) CreateIcon(icon *Icon) error {
 // It is idempotent: a feed that already points at this exact icon is left
 // alone, so a refresh that re-discovers the same favicon costs one lookup and
 // no write.
-func (s *Store) StoreFeedIcon(userID, feedID string, icon *Icon) error {
+func (s *Store) StoreFeedIcon(userID, feedID string, icon *model.Icon) error {
 	record, err := s.findScoped(collectionFeeds, feedID, userID)
 	if err != nil {
 		return err
@@ -963,7 +964,7 @@ func (s *Store) StoreFeedIcon(userID, feedID string, icon *Icon) error {
 // The default is upstream's installed default, which is what a reader who has
 // never opened the settings page expects: 100 entries per page, unread sorted
 // by publication date, mark-as-read on view off.
-func (s *Store) UserPreferences(userID string) (*User, error) {
+func (s *Store) UserPreferences(userID string) (*model.User, error) {
 	record, err := s.app.FindFirstRecordByFilter(
 		collectionUserPrefs,
 		"user = {:user}",
@@ -981,7 +982,7 @@ func (s *Store) UserPreferences(userID string) (*User, error) {
 }
 
 // CreateUserPreferences inserts a preferences row.
-func (s *Store) CreateUserPreferences(user *User) error {
+func (s *Store) CreateUserPreferences(user *model.User) error {
 	collection, err := s.app.FindCachedCollectionByNameOrId(collectionUserPrefs)
 	if err != nil {
 		return errors.Wrap(err, "miniflux: the preferences collection is missing")
@@ -995,7 +996,7 @@ func (s *Store) CreateUserPreferences(user *User) error {
 }
 
 // UpdateUserPreferences saves a preferences row.
-func (s *Store) UpdateUserPreferences(user *User) error {
+func (s *Store) UpdateUserPreferences(user *model.User) error {
 	record, err := s.app.FindFirstRecordByFilter(
 		collectionUserPrefs,
 		"user = {:user}",
@@ -1012,8 +1013,8 @@ func (s *Store) UpdateUserPreferences(user *User) error {
 }
 
 // defaultUserPreferences is what a reader gets before they choose anything.
-func defaultUserPreferences(userID string) *User {
-	return &User{
+func defaultUserPreferences(userID string) *model.User {
+	return &model.User{
 		ID:                        userID,
 		Theme:                     "system_sans_serif",
 		Language:                  "en_US",
@@ -1041,8 +1042,8 @@ func defaultUserPreferences(userID string) *User {
 // ---------------------------------------------------------------------------
 
 // FeedCounters returns the per-feed read/unread tally for a user.
-func (s *Store) FeedCounters(userID string) (*FeedCounters, error) {
-	counters := &FeedCounters{
+func (s *Store) FeedCounters(userID string) (*model.FeedCounters, error) {
+	counters := &model.FeedCounters{
 		ReadCounters:   map[string]int{},
 		UnreadCounters: map[string]int{},
 	}
@@ -1065,7 +1066,7 @@ func (s *Store) FeedCounters(userID string) (*FeedCounters, error) {
 	}
 
 	for _, item := range rows {
-		if item.Status == EntryStatusRead {
+		if item.Status == model.EntryStatusRead {
 			counters.ReadCounters[item.Feed] = item.Total
 		} else {
 			counters.UnreadCounters[item.Feed] = item.Total
@@ -1202,7 +1203,7 @@ func (s *Store) feedIDsInCategory(userID, categoryID string) ([]string, error) {
 //
 // A per-feed lookup would be an N+1 on every page that lists feeds, which is
 // every page: the sidebar renders the whole subscription list.
-func (s *Store) attachCategories(userID string, feeds Feeds) error {
+func (s *Store) attachCategories(userID string, feeds model.Feeds) error {
 	if len(feeds) == 0 {
 		return nil
 	}
@@ -1212,7 +1213,7 @@ func (s *Store) attachCategories(userID string, feeds Feeds) error {
 		return err
 	}
 
-	byID := make(map[string]*Category, len(categories))
+	byID := make(map[string]*model.Category, len(categories))
 	for index := range categories {
 		category := categories[index]
 		byID[category.ID] = &category
@@ -1230,7 +1231,7 @@ func (s *Store) attachCategories(userID string, feeds Feeds) error {
 }
 
 // attachIcons resolves every feed's icon in ONE query.
-func (s *Store) attachIcons(feeds Feeds) error {
+func (s *Store) attachIcons(feeds model.Feeds) error {
 	if len(feeds) == 0 {
 		return nil
 	}
@@ -1256,7 +1257,7 @@ func (s *Store) attachIcons(feeds Feeds) error {
 		return errors.Wrap(err, "miniflux: could not read the icons")
 	}
 
-	byID := make(map[string]*Icon, len(records))
+	byID := make(map[string]*model.Icon, len(records))
 	for _, record := range records {
 		byID[record.Id] = recordToIcon(record)
 	}
@@ -1273,7 +1274,7 @@ func (s *Store) attachIcons(feeds Feeds) error {
 }
 
 // attachCounters fills each feed's read and unread counts.
-func (s *Store) attachCounters(userID string, feeds Feeds) error {
+func (s *Store) attachCounters(userID string, feeds model.Feeds) error {
 	if len(feeds) == 0 {
 		return nil
 	}
@@ -1292,7 +1293,7 @@ func (s *Store) attachCounters(userID string, feeds Feeds) error {
 
 // attachFeeds resolves every entry's feed in ONE query, so a page of entries
 // does not cost a query per row.
-func (s *Store) attachFeeds(userID string, entries Entries) error {
+func (s *Store) attachFeeds(userID string, entries model.Entries) error {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -1321,7 +1322,7 @@ func (s *Store) attachFeeds(userID string, entries Entries) error {
 		return errors.Wrap(err, "miniflux: could not read the entries' feeds")
 	}
 
-	byID := make(map[string]*Feed, len(records))
+	byID := make(map[string]*model.Feed, len(records))
 	for _, record := range records {
 		byID[record.Id] = recordToFeed(record)
 	}

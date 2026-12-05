@@ -10,6 +10,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/types"
+
+	"github.com/incurl/riff/pb/miniflux/model"
 )
 
 // The physical collection names.
@@ -64,13 +66,13 @@ var ErrEntryTombstoned = errors.New("miniflux: the entry was deleted by the read
 // Feed
 // ---------------------------------------------------------------------------
 
-// recordToFeed converts a `miniflux_feeds` row into a Feed.
+// recordToFeed converts a `miniflux_feeds` row into a model.Feed.
 //
 // The category and the icon are NOT resolved here: doing so would be an N+1
 // on every feed in a listing. The listing queries resolve them in one batch
 // and attach them; a single-feed read resolves them directly.
-func recordToFeed(record *core.Record) *Feed {
-	feed := &Feed{
+func recordToFeed(record *core.Record) *model.Feed {
+	feed := &model.Feed{
 		ID:          record.Id,
 		UserID:      record.GetString("user"),
 		FeedURL:     record.GetString("feed_url"),
@@ -116,21 +118,21 @@ func recordToFeed(record *core.Record) *Feed {
 	}
 
 	if categoryID := record.GetString("category"); categoryID != "" {
-		feed.Category = &Category{ID: categoryID}
+		feed.Category = &model.Category{ID: categoryID}
 	}
 	if iconID := record.GetString("icon"); iconID != "" {
-		feed.Icon = &Icon{ID: iconID}
+		feed.Icon = &model.Icon{ID: iconID}
 	}
 
 	return feed
 }
 
-// applyFeedToRecord writes a Feed onto a `miniflux_feeds` row.
+// applyFeedToRecord writes a model.Feed onto a `miniflux_feeds` row.
 //
 // The category is written only when the model carries one: a listing that
 // resolved the category for display must not write it back, and a feed whose
 // Category is nil is one the caller never set.
-func applyFeedToRecord(record *core.Record, feed *Feed) {
+func applyFeedToRecord(record *core.Record, feed *model.Feed) {
 	record.Set("user", feed.UserID)
 	record.Set("feed_url", feed.FeedURL)
 	record.Set("site_url", feed.SiteURL)
@@ -185,9 +187,9 @@ func applyFeedToRecord(record *core.Record, feed *Feed) {
 // Entry
 // ---------------------------------------------------------------------------
 
-// recordToEntry converts a `miniflux_entries` row into an Entry.
-func recordToEntry(record *core.Record) *Entry {
-	entry := &Entry{
+// recordToEntry converts a `miniflux_entries` row into a model.Entry.
+func recordToEntry(record *core.Record) *model.Entry {
+	entry := &model.Entry{
 		ID:          record.Id,
 		UserID:      record.GetString("user"),
 		FeedID:      record.GetString("feed"),
@@ -213,11 +215,11 @@ func recordToEntry(record *core.Record) *Entry {
 	return entry
 }
 
-// applyEntryToRecord writes an Entry onto a `miniflux_entries` row.
+// applyEntryToRecord writes a model.Entry onto a `miniflux_entries` row.
 //
 // The enclosures are written with synthesised ids so a later read returns the
 // same identifiers a progression save addressed.
-func applyEntryToRecord(record *core.Record, entry *Entry) {
+func applyEntryToRecord(record *core.Record, entry *model.Entry) {
 	record.Set("user", entry.UserID)
 	record.Set("feed", entry.FeedID)
 	record.Set("hash", entry.Hash)
@@ -299,8 +301,8 @@ func decodeStringList(record *core.Record, field string) []string {
 // from the entry id and the position in the array, so a rewrite of the array
 // (a progression save) cannot leave a stale id behind. EntryID and UserID are
 // filled in from the row rather than stored, for the same reason.
-func decodeEnclosures(record *core.Record, field, entryID, userID string) Enclosures {
-	enclosures := Enclosures{}
+func decodeEnclosures(record *core.Record, field, entryID, userID string) model.Enclosures {
+	enclosures := model.Enclosures{}
 
 	raw := record.Get(field)
 	if raw == nil {
@@ -336,7 +338,7 @@ func decodeEnclosures(record *core.Record, field, entryID, userID string) Enclos
 	}
 
 	for index, item := range stored {
-		enclosures = append(enclosures, &Enclosure{
+		enclosures = append(enclosures, &model.Enclosure{
 			ID:               enclosureID(entryID, index),
 			UserID:           userID,
 			EntryID:          entryID,
@@ -351,7 +353,7 @@ func decodeEnclosures(record *core.Record, field, entryID, userID string) Enclos
 }
 
 // encodeEnclosures writes the enclosures column, dropping the derived ids.
-func encodeEnclosures(enclosures Enclosures, entryID, userID string) []map[string]any {
+func encodeEnclosures(enclosures model.Enclosures, entryID, userID string) []map[string]any {
 	stored := make([]map[string]any, 0, len(enclosures))
 	for index, enclosure := range enclosures {
 		if enclosure == nil {
@@ -364,7 +366,7 @@ func encodeEnclosures(enclosures Enclosures, entryID, userID string) []map[strin
 			"media_progression": enclosure.MediaProgression,
 		})
 		// Keep the derived id consistent with what a read will synthesise, so
-		// a caller holding an Enclosure it just built sees the same value.
+		// a caller holding a model.Enclosure it just built sees the same value.
 		enclosure.ID = enclosureID(entryID, index)
 		enclosure.EntryID = entryID
 		enclosure.UserID = userID
@@ -388,9 +390,9 @@ func enclosureID(entryID string, index int) string {
 // Category
 // ---------------------------------------------------------------------------
 
-// recordToCategory converts a `miniflux_categories` row into a Category.
-func recordToCategory(record *core.Record) *Category {
-	return &Category{
+// recordToCategory converts a `miniflux_categories` row into a model.Category.
+func recordToCategory(record *core.Record) *model.Category {
+	return &model.Category{
 		ID:           record.Id,
 		UserID:       record.GetString("user"),
 		Title:        record.GetString("title"),
@@ -398,8 +400,8 @@ func recordToCategory(record *core.Record) *Category {
 	}
 }
 
-// applyCategoryToRecord writes a Category onto a `miniflux_categories` row.
-func applyCategoryToRecord(record *core.Record, category *Category) {
+// applyCategoryToRecord writes a model.Category onto a `miniflux_categories` row.
+func applyCategoryToRecord(record *core.Record, category *model.Category) {
 	record.Set("user", category.UserID)
 	record.Set("title", category.Title)
 	record.Set("hide_globally", category.HideGlobally)
@@ -409,13 +411,13 @@ func applyCategoryToRecord(record *core.Record, category *Category) {
 // Icon
 // ---------------------------------------------------------------------------
 
-// recordToIcon converts a `miniflux_icons` row into an Icon.
+// recordToIcon converts a `miniflux_icons` row into a model.Icon.
 //
 // The bytes are base64 in a text column. A decode failure yields empty content
 // rather than an error: a corrupt favicon must not stop a feed from rendering,
 // and the UI already handles an icon with no bytes.
-func recordToIcon(record *core.Record) *Icon {
-	icon := &Icon{
+func recordToIcon(record *core.Record) *model.Icon {
+	icon := &model.Icon{
 		ID:         record.Id,
 		Hash:       record.GetString("hash"),
 		MimeType:   record.GetString("mime_type"),
@@ -431,8 +433,8 @@ func recordToIcon(record *core.Record) *Icon {
 	return icon
 }
 
-// applyIconToRecord writes an Icon onto a `miniflux_icons` row.
-func applyIconToRecord(record *core.Record, icon *Icon) {
+// applyIconToRecord writes a model.Icon onto a `miniflux_icons` row.
+func applyIconToRecord(record *core.Record, icon *model.Icon) {
 	record.Set("hash", icon.Hash)
 	record.Set("mime_type", icon.MimeType)
 	record.Set("content", base64.StdEncoding.EncodeToString(icon.Content))
@@ -443,12 +445,12 @@ func applyIconToRecord(record *core.Record, icon *Icon) {
 // User preferences
 // ---------------------------------------------------------------------------
 
-// recordToUser converts a `miniflux_user_prefs` row into a User.
+// recordToUser converts a `miniflux_user_prefs` row into a model.User.
 //
 // IsAdmin is NOT read here: it is the PocketBase superuser flag, which the
 // caller resolves per request. A row cannot grant it.
-func recordToUser(record *core.Record) *User {
-	return &User{
+func recordToUser(record *core.Record) *model.User {
+	return &model.User{
 		ID: record.GetString("user"),
 
 		Theme:             record.GetString("theme"),
@@ -483,12 +485,12 @@ func recordToUser(record *core.Record) *User {
 	}
 }
 
-// applyUserToRecord writes a User's preferences onto a `miniflux_user_prefs`
+// applyUserToRecord writes a model.User's preferences onto a `miniflux_user_prefs`
 // row.
 //
 // IsAdmin is deliberately not written: it is PocketBase's, and a preferences
 // row that could set it would be a privilege escalation.
-func applyUserToRecord(record *core.Record, user *User) {
+func applyUserToRecord(record *core.Record, user *model.User) {
 	record.Set("user", user.ID)
 
 	record.Set("theme", user.Theme)
@@ -531,10 +533,10 @@ func applyUserToRecord(record *core.Record, user *User) {
 // An unknown status is treated as unread rather than rejected: a caller that
 // sends a typo should not have an entry vanish from the feed.
 func entryStatus(status string) string {
-	if strings.EqualFold(status, EntryStatusRead) {
-		return EntryStatusRead
+	if strings.EqualFold(status, model.EntryStatusRead) {
+		return model.EntryStatusRead
 	}
-	return EntryStatusUnread
+	return model.EntryStatusUnread
 }
 
 // dateTimeOrZero converts a time to PocketBase's date type, mapping the zero

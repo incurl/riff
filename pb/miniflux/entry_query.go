@@ -7,6 +7,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/incurl/riff/pb/miniflux/model"
 )
 
 // EntryQuery is the filter a caller builds for an entry listing.
@@ -60,7 +62,7 @@ type EntryQuery struct {
 	Order     string
 	Direction string
 
-	// Offset and Limit page the result. Limit is capped at MaxEntryLimit.
+	// Offset and Limit page the result. Limit is capped at model.MaxEntryLimit.
 	Offset int
 	Limit  int
 
@@ -103,7 +105,7 @@ func sortDirection(direction string) string {
 //
 // Every row is scoped to the caller: the query can only ever narrow a user's
 // OWN entries, never reach across users.
-func (s *Store) Entries(userID string, query EntryQuery) (Entries, error) {
+func (s *Store) Entries(userID string, query EntryQuery) (model.Entries, error) {
 	conditions := []dbx.Expression{
 		dbx.NewExp("user = {:user}", dbx.Params{"user": userID}),
 	}
@@ -137,7 +139,7 @@ func (s *Store) Entries(userID string, query EntryQuery) (Entries, error) {
 		if len(feedIDs) == 0 {
 			// No feeds in the category means no entries, and an empty `IN`
 			// list is a SQL syntax error rather than an empty result.
-			return Entries{}, nil
+			return model.Entries{}, nil
 		}
 		conditions = append(conditions, dbx.In("feed", listOf(feedIDs)...))
 	}
@@ -148,7 +150,7 @@ func (s *Store) Entries(userID string, query EntryQuery) (Entries, error) {
 			return nil, err
 		}
 		if len(visibleFeedIDs) == 0 {
-			return Entries{}, nil
+			return model.Entries{}, nil
 		}
 		conditions = append(conditions, dbx.In("feed", listOf(visibleFeedIDs)...))
 	}
@@ -204,8 +206,8 @@ func (s *Store) Entries(userID string, query EntryQuery) (Entries, error) {
 	}
 
 	limit := query.Limit
-	if limit <= 0 || limit > MaxEntryLimit {
-		limit = MaxEntryLimit
+	if limit <= 0 || limit > model.MaxEntryLimit {
+		limit = model.MaxEntryLimit
 	}
 
 	sqlQuery := s.app.RecordQuery(collectionEntries).
@@ -219,7 +221,7 @@ func (s *Store) Entries(userID string, query EntryQuery) (Entries, error) {
 		return nil, errors.Wrap(err, "miniflux: could not read the entries")
 	}
 
-	entries := make(Entries, 0, len(records))
+	entries := make(model.Entries, 0, len(records))
 	for _, record := range records {
 		entry := recordToEntry(record)
 		if !query.WithContent {
@@ -256,7 +258,7 @@ func (s *Store) CountEntries(userID string, query EntryQuery) (int, error) {
 		AfterChangedAt:      query.AfterChangedAt,
 		BeforeEntryID:       query.BeforeEntryID,
 		AfterEntryID:        query.AfterEntryID,
-		Limit:               MaxEntryLimit,
+		Limit:               model.MaxEntryLimit,
 	})
 	if err != nil {
 		return 0, err

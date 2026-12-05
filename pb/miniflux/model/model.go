@@ -1,4 +1,24 @@
-package miniflux
+// Package model holds the Miniflux v2 domain types, ported from upstream's
+// internal/model.
+//
+// It is a LEAF package on purpose: the feed parsers, the sanitizer, the filter
+// and the store all need these types, and the module's handlers need all of
+// those. Putting the types in the module's own package would make the parsers
+// import the module that imports the parsers — an import cycle — so they live
+// here where everything can reach them and nothing here reaches back.
+//
+// The types keep upstream's names and its business rules. Two things differ,
+// both consequences of the store:
+//
+//   - Every id is a PocketBase record id (a string) rather than upstream's
+//     int64. Nothing in the port exposes an integer id, so the REST API's
+//     `{feedID}` and `{entryID}` path segments carry the record id verbatim.
+//
+//   - Upstream's package-level `config.Opts` is replaced by values passed in
+//     (see [PollingOptions]), because the settings live in the database and a
+//     worker that cached them at boot would keep polling on a stale interval
+//     after an operator changed it.
+package model
 
 import (
 	"strings"
