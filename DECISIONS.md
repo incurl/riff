@@ -87,6 +87,86 @@ third-party integrations, Prometheus metrics, Miniflux's own CLI, and the
 scraper/readability full-page fetch (memory-hungry on a 256 MB machine). Each is
 recorded in the package doc with what adding it would require.
 
+## MINIFLUX, PART TWO: THE QUEUE, THE SETTINGS AND FIVE SILENT 500s (2026-12-05)
+
+Continuing the `/flux` port on `integrate-miniflux-v2-under-miniflux`.
+
+### A poll is a TASK, and the schedule stays on the row
+
+Miniflux runs its own worker pool and its own `time.Tick` scheduler. riff already
+has a durable queue, so a poll is now a Backlite task: persisted before it runs,
+surviving a restart, visible on the dashboard, drained by the shutdown everything
+else uses. `MaxAttempts` is 1 because the FEED ROW owns the retry schedule —
+`next_check_at` and `parsing_error_count` are what the operator reads and what
+the scheduler acts on, so letting the queue retry as well would give the feed two
+schedules and make both columns lie. A broken feed is therefore NOT a queue
+error: `handler.RefreshFeed` recorded it on the row, and returning it as one would
+fill the failed list forever.
+
+### Upstream's SSRF guard is FAIL-OPEN
+
+`fetcher` evaluated `config.Opts == nil || config.Opts.FetcherAllowPrivateNetworks()`,
+and `config.Opts` starts nil — so it meant ALLOW until something populated the
+global. The port has no global to be nil: the flag is a builder field whose zero
+value is false. That matters because a feed URL is attacker-supplied: an
+unguarded fetcher lets a reader make the instance fetch `169.254.169.254` and read
+the cloud instance's credentials. The check itself is untouched and is the
+valuable part — it runs in the dialer's `Control` callback, after DNS resolution,
+so the checked IP IS the connected IP and the rebinding window is closed.
+Upstream's tests relied on the fail-open default for their loopback servers; they
+now opt in explicitly (`loopbackBuilder()`), which makes the posture visible
+instead of inherited.
+
+### Five template-contract bugs, each a 500 on EVERY page
+
+Upstream's layout assumes five things are always present, and a Go template
+fails LOUDLY on each:
+
+1. **the asset bundles are generated at startup** (minified, checksummed), not
+   embedded ready-made — skipping it left the maps empty, so every asset URL was
+   a 404 and nothing said why;
+2. **`Render` type-asserts `language`** — unset panics rather than defaulting;
+3. **the layout compares `countUnread`/`countErrorFeeds`/`menu` unconditionally** —
+   a template CANNOT compare an unset value (`gt <nil> 0` is an execution error);
+4. **the layout dereferences `.user.*`** — a nil user is a nil-pointer error, not
+   an anonymous page;
+5. **the model lacked `Username`** — PocketBase owns the name, so it is now
+   RESOLVED per request and never stored in the preferences row.
+
+They are seeded in one constructor so no page can forget them. The lesson is not
+"set these five"; it is that a template's data contract is invisible at compile
+time and only a request that renders the real template proves it — which is why
+the tests drive the ROUTER rather than calling handlers.
+
+### Two dbx traps, one of them fatal on a fresh instance
+
+`MIN(checked_at)` over an empty set returns NULL, and scanning NULL into a string
+is a SCAN ERROR — so `/flux/status` failed on exactly the instance it is most
+useful on: one that has never polled. It needs `sql.NullString`. And a PocketBase
+JSON column arrives as `types.JSONRaw`, not a map, so a settings reader that only
+handles one shape reads the other as EMPTY — the save looks fine and the value
+never comes back (mutation-checked).
+
+### A settings read failure is not "no settings"
+
+Only `sql.ErrNoRows` means defaults. Any other error is returned: treating a
+broken database as "no settings" would silently poll with defaults an operator
+never chose, on an instance whose settings they HAD set.
+
+### `e.Auth` is nil for an anonymous caller
+
+`e.Auth.IsSuperuser()` panicked into a **500 instead of a 403**. The unit tests
+called the report builder directly and never travelled the router, so the nil
+never appeared; the end-to-end mount test found it immediately.
+
+### The readers each declare their own interface, and the store adapts
+
+The UI wants `bool` where the store returns `(bool, error)`; the handler passes
+itself straight to the processor, which wants two more methods. Both shapes are
+right for their caller, so neither was bent to match the other: `adapter.go` and
+`ui_store.go` are where they meet, with compile-time assertions so a change to
+any reader's contract fails there rather than deep in a refresh.
+
 ## A BOUND THAT MUST BE ENABLED IS OFF WHEN NEEDED (2026-12-04)
 
 A Fly.io machine became unusable with no error anywhere. The cause was not

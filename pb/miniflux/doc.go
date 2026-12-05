@@ -34,11 +34,39 @@
 // path rather than forked; the port's job is to make sure nothing bypasses it
 // (see routes.go for the method-less-pattern trap the SPA catch-all sets).
 //
+// # The layout
+//
+//	model/        the domain types (a LEAF: the readers and the store both need
+//	              them, so they cannot live here)
+//	store.go      the PocketBase collections, record<->model conversion
+//	repository.go the queries
+//	entry_query.go the entry filter
+//	adapter.go    the store adapted to the readers' interfaces
+//	settings.go   the central configuration (a stored row, cached on app.Store)
+//	scheduler.go  the cron tick that enqueues the due feeds
+//	jobs.go       the Backlite worker, and the Module that holds the services
+//	status.go     GET /status (the operator's view)
+//	routes.go     the mount table
+//	reader/       the ported reading engine (see reader's own packages)
+//	ui/           the web interface, its assets and the OPML tool
+//	template/     the template engine, with upstream's 31 views
+//	locale/       the translation catalogues (24 languages)
+//
 // # What is NOT ported
 //
-// The Fever API, the Google Reader API, WebAuthn, OAuth2/OIDC, the 30+
-// third-party integrations, Prometheus metrics and Miniflux's own CLI. See
-// the design notes in DECISIONS.md for why each is absent and what would be
-// needed to add it. PocketBase already owns credentials (including OAuth2), so
-// re-implementing them here would be a second, weaker auth system.
+// The Fever API and the Google Reader API (each needs its own credential model
+// and wire format), WebAuthn and OAuth2/OIDC (PocketBase owns credentials,
+// including OAuth2 — a second implementation would be weaker), the 30+
+// third-party integrations (each is one HTTP POST, ported on demand), Prometheus
+// metrics, Miniflux's own CLI, RSS-Bridge discovery, and the scraper's
+// readability fallback for sites with no per-domain rule.
+//
+// THE ADMINISTRATIVE UI IS ALSO ABSENT: user management, API keys, sessions and
+// the integration page all edit tables this port does not have. A screen that
+// edits a table the port does not have is a page that cannot save, so those
+// routes are not mounted — and the navigation that remains is the navigation
+// that works.
+//
+// See DECISIONS.md for the reasoning behind each, and what adding one would
+// require.
 package miniflux
