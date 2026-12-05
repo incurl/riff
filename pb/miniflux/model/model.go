@@ -21,6 +21,7 @@
 package model
 
 import (
+	"io"
 	"strings"
 	"time"
 )
@@ -870,3 +871,23 @@ type Subscription struct {
 
 // Subscriptions is a list of discovered subscriptions.
 type Subscriptions []*Subscription
+
+// FeedCreationRequestFromSubscriptionDiscovery carries the already-downloaded
+// feed document alongside the creation request.
+//
+// It exists so a discovery that fetched the document ONCE can hand the bytes to
+// feed creation instead of fetching it again — which matters twice over: it
+// halves the requests to the publisher, and it guarantees the feed is created
+// from the same bytes that were parsed for discovery, so the ETag and
+// Last-Modified recorded on the row describe the document that was actually
+// read.
+type FeedCreationRequestFromSubscriptionDiscovery struct {
+	// Content is the fetched document, re-readable.
+	Content io.ReadSeeker
+	// ETag and LastModified are the response's conditional-GET headers, stored
+	// on the feed so the next poll can send them back.
+	ETag         string
+	LastModified string
+
+	FeedCreationRequest
+}
