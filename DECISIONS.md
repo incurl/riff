@@ -220,6 +220,81 @@ the feeds page's error count — it is the number `/flux/status`
 reports, computed from the rows rather than stored.
 
 
+## MINIFLUX, PART FOUR: THE REST API, AND TWO ROUTES THAT REFUSE (2026-12-05)
+
+`pb/miniflux/api` is upstream's `internal/api`: all 56 routes from its
+`NewHandler`, same methods, same `{param}` spellings. A Miniflux client is
+written against those paths — a renamed one is a client that silently stops
+working — so the paths are written out one per line in `Mount` rather than
+generated, and a reader comparing the two files can do it by eye.
+
+The store was already shaped for it. `model.EntryQuery` documents itself as the
+port of upstream's `EntryQueryBuilder`, down to the four `before`/`after` cursor
+pairs, and `model.Icon` already said its id addresses "the progression-save
+route". So this is the HTTP layer, the credential gate and the envelopes — not a
+second storage layer.
+
+### Three credentials, one account
+
+`e.Auth` first (a PocketBase token, a `memos_pat_*` PAT or the session cookie —
+what the rest of the instance already trusts), then **Basic auth**, then
+`X-Auth-Token`. Basic auth is not there for symmetry: it is the credential a
+Miniflux client actually sends, and a test that used a bearer token would leave
+the half most likely to be wrong unexercised. All three resolve to the SAME
+`users` record, so a reader who signed in to the SPA and one sending basic auth
+are one account with one set of feeds. Basic auth mints no session — it is
+presented on every request — which is why the API has no session of its own to
+keep in step with anything.
+
+`POST /v1/api-keys` is a **personal access token**, not upstream's
+`users.api_key` column: it writes `personal_access_tokens` with the prefix from
+`internal/pattoken`, so the write side and the read side cannot drift and one
+revocable credential covers every surface.
+
+`is_admin` in a create/update body does **not** grant PocketBase's superuser
+flag. That is a different collection, and letting a JSON field mint one would be
+a privilege escalation through a header — so the field is accepted for wire
+compatibility and ignored, which the struct's doc comment says out loud.
+
+### Two routes answer 503, on purpose
+
+`POST /v1/discover` and `GET /v1/entries/{id}/fetch-content` both need a
+`fetcher.RequestBuilder` built from the requesting FEED's settings: its proxy,
+its cookie, its user agent, and whether it may reach a private address. The
+refresh worker builds one per feed from the handler's options. The API has no
+feed in hand for a discovery call, and borrowing the instance defaults would
+silently ignore the caller's SSRF policy — which is the one thing the whole
+fetcher stack is careful about.
+
+So both are left nil and answer 503 with a sentence. The alternatives are worse:
+an empty discovery list reads as "that site has no feed", and returning the
+stored body as if it had been freshly scraped is a lie the caller cannot detect.
+
+### An unrouted `/flux/...` path is not a 404
+
+This is the module's own version of a trap the rest of the repo already knows.
+`mountUI` registers `GET /flux/`, which Go's `ServeMux` treats as a **subtree**
+pattern — so an unrouted path under it answers the reader's root handler, a
+`302` to `/flux/login`. A client follows that into an HTML login page and reports
+a parse error, which is a confusing way to say "that route does not exist".
+
+`TestAPI_EveryRouteIsMounted` therefore asserts on the **content type** (JSON vs
+not) rather than on the status, and carries a **control case** that calls a
+bogus path and asserts it *fails* that assertion — without the control, the test
+could pass against a server that answered everything with JSON for some other
+reason.
+
+**And the guard has a blind spot, which is written into the test**: a route
+missing while a wildcard at the same position still matches is indistinguishable.
+Deleting `/v1/feeds/counters` leaves `/v1/feeds/{feedID}` answering with
+`feedID="counters"` and the same 401, and the test stays green. That was
+measured, not guessed. It is why the endpoints whose behaviour matters are
+covered by tests that assert on the PAYLOAD (`TestAPI_AClientBootsWithBasicAuth`
+walks version → me → categories → feeds → counters; `TestAPI_TheEntryLoopWorks`
+drives a listing, a star and a bulk status change) rather than on the route
+existing.
+
+
 ## A BOUND THAT MUST BE ENABLED IS OFF WHEN NEEDED (2026-12-04)
 
 A Fly.io machine became unusable with no error anywhere. The cause was not
