@@ -51,6 +51,10 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	// A shared entry, PUBLIC: the code is the credential and the reader who
 	// received the link has no account.
 	r.GET(prefix+"/share/{shareCode}", s.sharedEntryHandler)
+	// The tag pages. The path segment is the tag NAME (URL-encoded), because a tag
+	// here is a string in the entry's JSON array rather than a row with an id.
+	r.GET(prefix+"/tags/{tagName}/entries/all", s.tagEntriesPageHandler)
+	r.GET(prefix+"/tags/{tagName}/entry/{entryID}", s.tagEntryHandler)
 
 	// --- entry actions -----------------------------------------------
 	// Upstream mounts these as POSTs from the list pages' forms. They redirect

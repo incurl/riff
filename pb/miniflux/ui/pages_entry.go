@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/pocketbase/pocketbase/core"
@@ -258,4 +259,36 @@ func (s *Server) sharedEntryHandler(e *core.RequestEvent) error {
 	view.Set("searchUnreadOnly", false)
 
 	return view.render("entry")
+}
+
+// The tag pages.
+//
+// # A tag is a name in the path, not a record id
+//
+// Upstream models tags as rows and links them by id. Here a tag is a string in an
+// entry's `tags` JSON array, so the path segment is the NAME (URL-encoded). That is
+// also why the query gained a membership test on that column rather than a join.
+
+// tagEntriesPageHandler lists the entries carrying one tag.
+func (s *Server) tagEntriesPageHandler(e *core.RequestEvent) error {
+	tag := pathValue(e, "tagName")
+
+	return s.renderEntryList(e, entryListPage{
+		name:  "tag_entries",
+		route: "/tags/" + url.PathEscape(tag) + "/entries/all",
+		menu:  "",
+		query: model.EntryQuery{Tag: tag, Status: e.Request.URL.Query().Get("status")},
+		extra: map[string]any{"tagName": tag},
+	})
+}
+
+// tagEntryHandler renders one entry, scoped to a tag.
+func (s *Server) tagEntryHandler(e *core.RequestEvent) error {
+	tag := pathValue(e, "tagName")
+
+	return s.entryPageHandler(e, entryScope{
+		menu:  "",
+		route: func(id string) string { return s.routePath("/tags/" + url.PathEscape(tag) + "/entry/" + id) },
+		query: model.EntryQuery{Order: "published_at", Direction: "desc", Tag: tag},
+	})
 }

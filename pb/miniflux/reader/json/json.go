@@ -1,6 +1,17 @@
 // SPDX-FileCopyrightText: Copyright The Miniflux Authors. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// Package json parses a JSON Feed document.
+//
+// The package name is upstream's (`miniflux.app/v2/internal/reader/json`) and is
+// kept deliberately: every reader in this tree is named for the format it parses
+// — `atom`, `rss`, `rdf`, `json` — so renaming this one to `jsonfeed` would make
+// the set inconsistent and harder to diff against the sources it was ported from.
+// It coexists with `encoding/json` by import path, which the compiler resolves
+// without ambiguity; the linter's objection is about a human reading an
+// unqualified `json.Marshal` in a file that imports both.
+//
+//nolint:revive // package-naming: upstream's name, and the reader set stays consistent
 package json
 
 import (

@@ -180,6 +180,13 @@ func (s *Server) newView(e *core.RequestEvent, user *model.User) *view {
 	v.Set("apiEnabled", true)
 	v.Set("disableLocalAuth", false)
 	v.Set("webAuthnEnabled", false)
+	// hasSaveEntry gates the entry lists' Save button. It is FALSE because that
+	// button exists to fire the integrations hand-off (Pinboard, Instapaper, Nunux,
+	// Espial) and set a `saved` flag, none of which this port has — so the button
+	// would show a "saved" toast and do nothing. Set explicitly rather than left
+	// unset: an absent key is only falsy by accident, and the next handler that
+	// sets it would expose a control that cannot work.
+	v.Set("hasSaveEntry", false)
 	v.Set("menu", "")
 	// `{{ if .flashErrorMessage }}` tolerates nil, but an explicit empty string
 	// keeps the rendered markup identical whether or not a handler set it.

@@ -36,6 +36,9 @@ type EntryQuery struct {
 	CategoryID string
 	// Search matches the title or the content.
 	Search string
+	// Tag restricts to entries carrying one tag. Tags are a JSON array on the
+	// entry, not a table, so this is a membership test on that column.
+	Tag string
 	// GloballyVisibleOnly drops the feeds of a category the reader hid, which
 	// is what the unfiltered "all entries" pages apply.
 	GloballyVisibleOnly bool

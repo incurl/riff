@@ -221,3 +221,55 @@ func TestEntry_AnUnknownShareCodeIs404(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, recorder.Code)
 }
+
+// TestTags_ThePageListsOnlyThatTag pins the tag page AND the anchoring.
+//
+// Tags live in a JSON array column, so the filter is a LIKE. A bare `%work%`
+// matches `"workout"` too, which would quietly show entries about working out on
+// the page for `work` — so the pattern includes the quotes and this test seeds
+// both tags on purpose.
+func TestTags_ThePageListsOnlyThatTag(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
+
+	withTag := seedEntry(t, store, feed, "hash-work", "About work", "unread")
+	withTag.Tags = []string{"work"}
+	require.NoError(t, store.UpdateEntryContent(withTag))
+
+	lookalike := seedEntry(t, store, feed, "hash-workout", "About workout", "unread")
+	lookalike.Tags = []string{"workout"}
+	require.NoError(t, store.UpdateEntryContent(lookalike))
+
+	mux := mountTestModule(t, app)
+	session := signIn(t, mux)
+
+	body, recorder := signedInGet(t, mux, session, "/flux/tags/work/entries/all")
+
+	require.Equal(t, http.StatusOK, recorder.Code, body)
+	assert.Contains(t, body, "About work")
+	assert.NotContains(t, body, "About workout",
+		"the tag filter must match the JSON element, not a substring of it")
+}
+
+// TestTags_TheEntryOpensInItsTagScope pins the scoped entry spelling.
+func TestTags_TheEntryOpensInItsTagScope(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
+
+	entry := seedEntry(t, store, feed, "hash-tagentry", "Tagged article", "unread")
+	entry.Tags = []string{"work"}
+	require.NoError(t, store.UpdateEntryContent(entry))
+
+	mux := mountTestModule(t, app)
+	session := signIn(t, mux)
+
+	body, recorder := signedInGet(t, mux, session, "/flux/tags/work/entry/"+entry.ID)
+
+	require.Equal(t, http.StatusOK, recorder.Code,
+		"redirected to %q", recorder.Header().Get("Location"))
+	assert.Contains(t, body, "Tagged article")
+}

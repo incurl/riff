@@ -1,6 +1,7 @@
 package miniflux
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -91,6 +92,17 @@ func (s *Store) Entries(userID string, query model.EntryQuery) (model.Entries, e
 			return model.Entries{}, nil
 		}
 		conditions = append(conditions, dbx.In("feed", listOf(visibleFeedIDs)...))
+	}
+
+	if query.Tag != "" {
+		// A LIKE over the JSON array column, with the QUOTES included in the
+		// pattern: `tags` stores ["work","workout"], so a bare `%work%` matches
+		// BOTH and the filter would quietly return entries about working out.
+		// Anchoring on `"` makes it an exact ELEMENT match.
+		conditions = append(conditions, dbx.NewExp(
+			"tags LIKE {:tag_pattern}",
+			dbx.Params{"tag_pattern": "%" + strconv.Quote(query.Tag) + "%"},
+		))
 	}
 
 	if query.Search != "" {
@@ -189,6 +201,7 @@ func (s *Store) CountEntries(userID string, query model.EntryQuery) (int, error)
 		FeedID:              query.FeedID,
 		CategoryID:          query.CategoryID,
 		Search:              query.Search,
+		Tag:                 query.Tag,
 		GloballyVisibleOnly: query.GloballyVisibleOnly,
 		BeforePublishedAt:   query.BeforePublishedAt,
 		AfterPublishedAt:    query.AfterPublishedAt,
