@@ -36,6 +36,14 @@ func (m *Module) mount(r *router.Router[*core.RequestEvent]) error {
 	// poll. Administrator-only, because it names accounts and feed URLs.
 	r.GET(prefix+"/status", m.statusHandler)
 
+	// The REST API (Miniflux's own v1 surface).
+	//
+	// Mounted before the reader's UI so a route the two could share is the API's:
+	// a client speaking JSON must never be answered with markup.
+	if err := m.mountAPI(r); err != nil {
+		return err
+	}
+
 	// The reader's web interface.
 	//
 	// It is built here rather than in the module's constructor because it needs
