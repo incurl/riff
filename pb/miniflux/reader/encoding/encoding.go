@@ -5,9 +5,10 @@ package encoding
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"unicode/utf8"
+
+	"github.com/pkg/errors"
 
 	"golang.org/x/net/html/charset"
 )
@@ -22,11 +23,11 @@ import (
 // - Feeds with encoding specified only in Content-Type header and not in XML document
 // - Feeds with encoding specified in both places
 // - Feeds with encoding specified only in XML document and not in HTTP header
-// - Feeds with wrong encoding defined and already in UTF-8
+// - Feeds with wrong encoding defined and already in UTF-8.
 func CharsetReader(charsetLabel string, input io.Reader) (io.Reader, error) {
 	buffer, err := io.ReadAll(input)
 	if err != nil {
-		return nil, fmt.Errorf(`encoding: unable to read input: %w`, err)
+		return nil, errors.Wrap(err, `encoding: unable to read input`)
 	}
 
 	r := bytes.NewReader(buffer)
@@ -45,7 +46,7 @@ func CharsetReader(charsetLabel string, input io.Reader) (io.Reader, error) {
 func NewCharsetReader(r io.Reader, contentType string) (io.Reader, error) {
 	buffer, err := io.ReadAll(r)
 	if err != nil {
-		return nil, fmt.Errorf(`encoding: unable to read input: %w`, err)
+		return nil, errors.Wrap(err, `encoding: unable to read input`)
 	}
 
 	return NewCharsetReaderFromBytes(buffer, contentType)

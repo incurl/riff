@@ -6,12 +6,14 @@ package xml
 import (
 	"bytes"
 	"encoding/xml"
-	"fmt"
 	"io"
 	"unicode/utf8"
 
-	"github.com/incurl/riff/pb/miniflux/reader/encoding"
+	"github.com/pkg/errors"
+
 	"golang.org/x/text/encoding/unicode"
+
+	"github.com/incurl/riff/pb/miniflux/reader/encoding"
 )
 
 // NewXMLDecoder returns a XML decoder that filters illegal characters.
@@ -82,14 +84,14 @@ func charsetReaderFilterInvalidUtf8(charset string, input io.Reader) (io.Reader,
 	}
 	rawData, err := io.ReadAll(utf8Reader)
 	if err != nil {
-		return nil, fmt.Errorf("xml: unable to read data: %w", err)
+		return nil, errors.Wrap(err, "xml: unable to read data")
 	}
 	filteredBytes := filterValidXMLChars(rawData)
 	return bytes.NewReader(filteredBytes), nil
 }
 
 // filterValidXMLChars filters inplace invalid XML characters.
-// This function is inspired from bytes.Map
+// This function is inspired from bytes.Map.
 func filterValidXMLChars(s []byte) []byte {
 	var i uint // declaring it as an uint removes a bound check in the loop.
 	var j int
@@ -125,7 +127,7 @@ func filterValidXMLChar(r rune) rune {
 	return -1
 }
 
-// This function is copied from encoding/xml's procInst and adapted for []bytes instead of string
+// This function is copied from encoding/xml's procInst and adapted for []bytes instead of string.
 func getEncoding(b []byte) []byte {
 	// This parsing is somewhat lame and not exact.
 	// It works for all actual cases, though.

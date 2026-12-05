@@ -47,7 +47,7 @@ func (o Options) genericProxyRewriter(proxifyFunction urlProxyRewriter, htmlDocu
 	for _, mediaType := range o.ResourceTypes {
 		switch mediaType {
 		case "image":
-			doc.Find("img, picture source").Each(func(i int, img *goquery.Selection) {
+			doc.Find("img, picture source").Each(func(_ int, img *goquery.Selection) {
 				if srcAttrValue, ok := img.Attr("src"); ok {
 					if shouldProxifyURL(srcAttrValue, proxyOption) {
 						img.SetAttr("src", proxifyFunction(srcAttrValue))
@@ -63,7 +63,7 @@ func (o Options) genericProxyRewriter(proxifyFunction urlProxyRewriter, htmlDocu
 			// — unless `video` is also configured, in which case the video case
 			// below owns it and rewriting it twice would double-encode the URL.
 			if !slices.Contains(o.ResourceTypes, "video") {
-				doc.Find("video").Each(func(i int, video *goquery.Selection) {
+				doc.Find("video").Each(func(_ int, video *goquery.Selection) {
 					if posterAttrValue, ok := video.Attr("poster"); ok {
 						if shouldProxifyURL(posterAttrValue, proxyOption) {
 							video.SetAttr("poster", proxifyFunction(posterAttrValue))
@@ -73,7 +73,7 @@ func (o Options) genericProxyRewriter(proxifyFunction urlProxyRewriter, htmlDocu
 			}
 
 		case "audio":
-			doc.Find("audio, audio source").Each(func(i int, audio *goquery.Selection) {
+			doc.Find("audio, audio source").Each(func(_ int, audio *goquery.Selection) {
 				if srcAttrValue, ok := audio.Attr("src"); ok {
 					if shouldProxifyURL(srcAttrValue, proxyOption) {
 						audio.SetAttr("src", proxifyFunction(srcAttrValue))
@@ -82,7 +82,7 @@ func (o Options) genericProxyRewriter(proxifyFunction urlProxyRewriter, htmlDocu
 			})
 
 		case "video":
-			doc.Find("video, video source").Each(func(i int, video *goquery.Selection) {
+			doc.Find("video, video source").Each(func(_ int, video *goquery.Selection) {
 				if srcAttrValue, ok := video.Attr("src"); ok {
 					if shouldProxifyURL(srcAttrValue, proxyOption) {
 						video.SetAttr("src", proxifyFunction(srcAttrValue))
@@ -95,6 +95,11 @@ func (o Options) genericProxyRewriter(proxifyFunction urlProxyRewriter, htmlDocu
 					}
 				}
 			})
+
+		default:
+			// An unrecognised resource type proxies nothing. Silently treating
+			// it as "all" would route media through the proxy that the
+			// operator did not ask for.
 		}
 	}
 

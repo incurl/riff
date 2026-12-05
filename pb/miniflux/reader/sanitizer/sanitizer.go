@@ -256,9 +256,9 @@ func SanitizeHTML(baseURL, rawHTML string, sanitizerOptions *SanitizerOptions) s
 	body := doc.FirstChild.FirstChild.NextSibling
 
 	// Errors are a non-issue, so they're handled in filterAndRenderHTML
-	parsedBaseUrl, _ := url.Parse(baseURL)
+	parsedBaseURL, _ := url.Parse(baseURL)
 	for c := body.FirstChild; c != nil; c = c.NextSibling {
-		if err := filterAndRenderHTML(&buffer, c, parsedBaseUrl, sanitizerOptions); err != nil {
+		if err := filterAndRenderHTML(&buffer, c, parsedBaseURL, sanitizerOptions); err != nil {
 			return ""
 		}
 	}
@@ -272,6 +272,10 @@ func findAllowedIframeSourceDomain(iframeSourceURL string, sanitizerOptions *San
 		return "", false
 	}
 
+	// The two allowed cases fall through to the same place, but they are kept
+	// separate because they are allowed for DIFFERENT reasons: an explicit web
+	// scheme, and a protocol-relative URL.
+	//nolint:revive // identical-switch-branches
 	switch parsedURL.Scheme {
 	case "http", "https":
 		// Only web URLs are allowed for embedded content.
@@ -303,7 +307,7 @@ func findAllowedIframeSourceDomain(iframeSourceURL string, sanitizerOptions *San
 	return "", false
 }
 
-func filterAndRenderHTML(buf *strings.Builder, n *html.Node, parsedBaseUrl *url.URL, sanitizerOptions *SanitizerOptions) error {
+func filterAndRenderHTML(buf *strings.Builder, n *html.Node, parsedBaseURL *url.URL, sanitizerOptions *SanitizerOptions) error {
 	if n == nil {
 		return nil
 	}
@@ -320,17 +324,17 @@ func filterAndRenderHTML(buf *strings.Builder, n *html.Node, parsedBaseUrl *url.
 		_, ok := allowedHTMLTagsAndAttributes[tag]
 		if !ok {
 			// The tag isn't allowed, but we're still interested in its content
-			return filterAndRenderHTMLChildren(buf, n, parsedBaseUrl, sanitizerOptions)
+			return filterAndRenderHTMLChildren(buf, n, parsedBaseURL, sanitizerOptions)
 		}
 
-		htmlAttributes, hasAllRequiredAttributes := sanitizeAttributes(parsedBaseUrl, tag, n.Attr, sanitizerOptions)
+		htmlAttributes, hasAllRequiredAttributes := sanitizeAttributes(parsedBaseURL, tag, n.Attr, sanitizerOptions)
 		if !hasAllRequiredAttributes {
 			if tag == "iframe" {
 				// A blocked iframe should not have its inner content rendered.
 				return nil
 			}
 			// The tag doesn't have every required attributes but we're still interested in its content
-			return filterAndRenderHTMLChildren(buf, n, parsedBaseUrl, sanitizerOptions)
+			return filterAndRenderHTMLChildren(buf, n, parsedBaseURL, sanitizerOptions)
 		}
 		buf.WriteByte('<')
 		buf.WriteString(n.Data)
@@ -346,7 +350,7 @@ func filterAndRenderHTML(buf *strings.Builder, n *html.Node, parsedBaseUrl *url.
 
 		if tag != "iframe" {
 			// iframes aren't allowed to have child nodes.
-			filterAndRenderHTMLChildren(buf, n, parsedBaseUrl, sanitizerOptions)
+			filterAndRenderHTMLChildren(buf, n, parsedBaseURL, sanitizerOptions)
 		}
 
 		buf.WriteString("</")
@@ -357,9 +361,9 @@ func filterAndRenderHTML(buf *strings.Builder, n *html.Node, parsedBaseUrl *url.
 	return nil
 }
 
-func filterAndRenderHTMLChildren(buf *strings.Builder, n *html.Node, parsedBaseUrl *url.URL, sanitizerOptions *SanitizerOptions) error {
+func filterAndRenderHTMLChildren(buf *strings.Builder, n *html.Node, parsedBaseURL *url.URL, sanitizerOptions *SanitizerOptions) error {
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if err := filterAndRenderHTML(buf, c, parsedBaseUrl, sanitizerOptions); err != nil {
+		if err := filterAndRenderHTML(buf, c, parsedBaseURL, sanitizerOptions); err != nil {
 			return err
 		}
 	}
@@ -427,6 +431,8 @@ func isPixelTracker(tagName string, attributes []html.Attribute) bool {
 				hasHeight = true
 			case "width":
 				hasWidth = true
+			default:
+				// Some other attribute: not a dimension, so not tracked.
 			}
 		}
 	}
@@ -484,6 +490,9 @@ func rewriteIframeURL(link string, sanitizerOptions *SanitizerOptions) string {
 		return link
 	}
 
+	//nolint:revive // enforce-switch-style: the cases below are the hosts the
+	// sanitizer knows how to rewrite; an unrecognised host is left alone, which
+	// is the same as the (absent) default.
 	switch strings.TrimPrefix(u.Hostname(), "www.") {
 	case "youtube.com":
 		if pathWithoutEmbed, ok := strings.CutPrefix(u.Path, "/embed/"); ok {
@@ -535,10 +544,12 @@ func trackAttributes(s *mandatoryAttributesStruct, attributeName string) {
 		s.src = true
 	case "srcset":
 		s.srcset = true
+	default:
+		// Some other attribute: not one the mandatory-attribute check reads.
 	}
 }
 
-func sanitizeAttributes(parsedBaseUrl *url.URL, tagName string, attributes []html.Attribute, sanitizerOptions *SanitizerOptions) (string, bool) {
+func sanitizeAttributes(parsedBaseURL *url.URL, tagName string, attributes []html.Attribute, sanitizerOptions *SanitizerOptions) (string, bool) {
 	var htmlAttrs strings.Builder
 	// Rough estimate: most attributes are short; ~24 bytes (key + ="value") is
 	// a reasonable starting point. Avoids early grows for typical elements.
@@ -570,9 +581,16 @@ func sanitizeAttributes(parsedBaseUrl *url.URL, tagName string, attributes []htm
 
 		value := attribute.Val
 
+		//nolint:revive // enforce-switch-style: the cases below are the tags
+		// whose attribute VALUES the sanitizer rewrites; every other tag keeps
+		// the publisher's value, which is the same as the absent default.
 		switch tagName {
 		case "math":
 			if attribute.Key == "xmlns" {
+				// An XML NAMESPACE IDENTIFIER, not a fetchable URL: the MathML
+				// namespace is defined with the http scheme, and rewriting it
+				// to https would make the element unrecognised.
+				//nolint:revive // unsecure-url-scheme
 				value = "http://www.w3.org/1998/Math/MathML"
 			}
 		case "img":
@@ -590,14 +608,14 @@ func sanitizeAttributes(parsedBaseUrl *url.URL, tagName string, attributes []htm
 					continue
 				}
 			case "srcset":
-				value = sanitizeSrcsetAttr(parsedBaseUrl, value)
+				value = sanitizeSrcsetAttr(parsedBaseURL, value)
 				if value == "" {
 					continue
 				}
 			}
 		case "source":
 			if attribute.Key == "srcset" {
-				value = sanitizeSrcsetAttr(parsedBaseUrl, value)
+				value = sanitizeSrcsetAttr(parsedBaseURL, value)
 				if value == "" {
 					continue
 				}
@@ -628,7 +646,7 @@ func sanitizeAttributes(parsedBaseUrl *url.URL, tagName string, attributes []htm
 				}
 
 				var err error
-				value, err = urllib.ResolveToAbsoluteURLWithParsedBaseURL(parsedBaseUrl, value)
+				value, err = urllib.ResolveToAbsoluteURLWithParsedBaseURL(parsedBaseURL, value)
 				if err != nil {
 					continue
 				}
@@ -640,9 +658,9 @@ func sanitizeAttributes(parsedBaseUrl *url.URL, tagName string, attributes []htm
 				// Skip the parse + RemoveTrackingParameters round trip when there
 				// is no query string to clean, which is common for <img>.
 				if strings.IndexByte(value, '?') >= 0 {
-					parsedValueUrl, _ := url.Parse(value)
+					parsedValueURL, _ := url.Parse(value)
 					// TODO use feedURL instead of baseURL twice.
-					if cleanedURL, err := urlcleaner.RemoveTrackingParameters(parsedBaseUrl, parsedBaseUrl, parsedValueUrl); err == nil {
+					if cleanedURL, err := urlcleaner.RemoveTrackingParameters(parsedBaseURL, parsedBaseURL, parsedValueURL); err == nil {
 						value = cleanedURL
 					}
 				}
@@ -658,6 +676,8 @@ func sanitizeAttributes(parsedBaseUrl *url.URL, tagName string, attributes []htm
 	}
 
 	if !isAnchorLink {
+		//nolint:revive // enforce-switch-style: only an anchor gets the
+		// rel/referrerpolicy/target trio; every other tag gets none.
 		switch tagName {
 		case "a":
 			writeAttr("rel", "noopener noreferrer")

@@ -36,12 +36,15 @@ func (c imageCandidates) String() string {
 // ParseSrcSetAttribute returns the list of image candidates from the set.
 // Parsing behavior follows the WebKit HTMLSrcsetParser implementation.
 // https://html.spec.whatwg.org/#parse-a-srcset-attribute
+// the type is only ever consumed through its String method.
+//
+//nolint:revive // unexported-return: imageCandidates is unexported on purpose;
 func ParseSrcSetAttribute(attributeValue string) (candidates imageCandidates) {
 	if attributeValue == "" {
 		return nil
 	}
 
-	var position uint = 0
+	var position uint
 	for position < uint(len(attributeValue)) {
 		position = skipWhileHTMLSpaceOrComma(attributeValue, position)
 		if position >= uint(len(attributeValue)) {
@@ -195,6 +198,8 @@ func tokenizeDescriptors(input string, start uint) (tokens []string, newPosition
 		}
 
 		character := input[position]
+		//nolint:revive // enforce-switch-style: the state machine's states are
+		// all enumerated below; an unreachable default would be dead code.
 		switch state {
 		case descriptorStateInitial:
 			switch {

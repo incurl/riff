@@ -115,12 +115,12 @@ type Thumbnail struct {
 }
 
 // MimeType returns the attachment mime type.
-func (t *Thumbnail) MimeType() string {
+func (*Thumbnail) MimeType() string {
 	return "image/*"
 }
 
 // Size returns the attachment size.
-func (t *Thumbnail) Size() int64 {
+func (*Thumbnail) Size() int64 {
 	return 0
 }
 
@@ -139,7 +139,7 @@ func (p *PeerLink) MimeType() string {
 }
 
 // Size returns the attachment size.
-func (p *PeerLink) Size() int64 {
+func (*PeerLink) Size() int64 {
 	return 0
 }
 

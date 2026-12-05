@@ -89,6 +89,8 @@ func (i *ItunesOwnerElement) String() string {
 		name = i.Name
 	case i.Email != "":
 		name = i.Email
+	default:
+		// Neither is set: the author stays empty, which is what the feed said.
 	}
 
 	return strings.TrimSpace(name)

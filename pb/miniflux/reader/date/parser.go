@@ -5,10 +5,12 @@ package date
 
 import (
 	"errors"
-	"fmt"
+
 	"strconv"
 	"strings"
 	"time"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 // Parse parses a date found in a feed: a Unix timestamp, or a date in one of the
@@ -28,7 +30,7 @@ func Parse(rawInput string) (time.Time, error) {
 
 	parsed, ok := parseLayouts(value)
 	if !ok {
-		return time.Time{}, fmt.Errorf(`date parser: failed to parse date "%s"`, input)
+		return time.Time{}, pkgerrors.Errorf(`date parser: failed to parse date "%s"`, input)
 	}
 
 	if wallClockLocation != nil {

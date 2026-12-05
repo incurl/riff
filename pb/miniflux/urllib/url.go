@@ -5,11 +5,13 @@ package urllib
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
+
 	"strings"
+
+	pkgerrors "github.com/pkg/errors"
 )
 
 var (
@@ -107,6 +109,9 @@ func IsValidProxyURL(inputURL string) bool {
 }
 
 // resolveToAbsoluteURL resolves a relative URL using a base URL, parsing the base only if needed.
+// the unexported one takes a pre-parsed base URL, the exported one parses it.
+//
+//nolint:revive // confusing-naming: upstream pairs these two deliberately —
 func resolveToAbsoluteURL(parsedBaseURL *url.URL, baseURL, relativeURL string) (string, error) {
 	// Avoid parsing the relative URL if it's already absolute
 	if strings.HasPrefix(relativeURL, "//") {
@@ -119,7 +124,7 @@ func resolveToAbsoluteURL(parsedBaseURL *url.URL, baseURL, relativeURL string) (
 	// Parse the relative URL and check if it's already absolute
 	parsedRelativeURL, err := url.Parse(relativeURL)
 	if err != nil {
-		return "", fmt.Errorf("unable to parse relative URL: %w", err)
+		return "", pkgerrors.Wrap(err, "unable to parse relative URL")
 	}
 	if parsedRelativeURL.IsAbs() {
 		return relativeURL, nil
@@ -129,7 +134,7 @@ func resolveToAbsoluteURL(parsedBaseURL *url.URL, baseURL, relativeURL string) (
 	if parsedBaseURL == nil {
 		parsedBaseURL, err = url.Parse(baseURL)
 		if err != nil {
-			return "", fmt.Errorf("unable to parse base URL: %w", err)
+			return "", pkgerrors.Wrap(err, "unable to parse base URL")
 		}
 	}
 
@@ -137,6 +142,10 @@ func resolveToAbsoluteURL(parsedBaseURL *url.URL, baseURL, relativeURL string) (
 }
 
 // ResolveToAbsoluteURL resolves a relative URL against a base URL and returns the absolute URL.
+//
+// unexported one takes an already-parsed base URL, the exported one parses it.
+//
+//nolint:revive // confusing-naming: upstream pairs these deliberately — the
 func ResolveToAbsoluteURL(baseURL, relativeURL string) (string, error) {
 	return resolveToAbsoluteURL(nil, baseURL, relativeURL)
 }
@@ -206,7 +215,7 @@ func JoinBaseURLAndPath(baseURL, path string) (string, error) {
 
 	finalURL, err := url.JoinPath(baseURL, path)
 	if err != nil {
-		return "", fmt.Errorf("unable to join base URL %s and path %s: %w", baseURL, path, err)
+		return "", pkgerrors.Wrapf(err, "unable to join base URL %s and path %s", baseURL, path)
 	}
 
 	return finalURL, nil

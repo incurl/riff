@@ -33,6 +33,9 @@ func defaultOptionsWith(overrides map[string]string) *SanitizerOptions {
 			options.YouTubeEmbedDomain = value
 		case "INVIDIOUS_INSTANCE":
 			options.InvidiousInstance = value
+		default:
+			// An unrecognised setting name is ignored: the helper only exists
+			// to carry the three settings the sanitizer reads.
 		}
 	}
 
@@ -83,7 +86,7 @@ func FuzzSanitizer(f *testing.F) {
 		}
 
 		if j > i {
-			t.Errorf("Got more html tokens in the sanitized html.")
+			t.Error("Got more html tokens in the sanitized html.")
 		}
 	})
 }
