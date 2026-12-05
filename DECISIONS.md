@@ -5,6 +5,88 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## MINIFLUX v2 PORTED ONTO POCKETBASE UNDER /flux (2026-12-05)
+
+Miniflux v2 (https://miniflux.app, Apache-2.0) is integrated as a submodule of
+this application, served under `/flux/`, on branch
+`integrate-miniflux-v2-under-miniflux`. It runs in the SAME process: no second
+binary, no second database, no second scheduler.
+
+### What is replaced, and by what
+
+| Miniflux | riff |
+| --- | --- |
+| PostgreSQL schema | six PocketBase collections (`miniflux_*`) |
+| `users` / `sessions` / `api_keys` tables | PocketBase `users` + `memos_pat_*` PATs |
+| `internal/worker` pool + `cli/scheduler.go` ticker | Backlite tasks on `pb/jobs` + a PocketBase cron job |
+| 4,500-line env-var config parser | an `instance_settings` row, editable from the admin panel |
+| `BASE_URL` prefix | `/flux`, passed to upstream's own template engine |
+
+`users.username`, `password`, `is_admin`, `google_id`, `openid_connect_id`,
+`last_login_at` and the session/API-key tables are all GONE — PocketBase owns
+credentials, and re-implementing them here would be a second, weaker auth
+system. `miniflux_user_prefs` keeps only the reading experience.
+
+### Every collection rule is nil, and that is the design
+
+The module's handlers are the ONLY authority on who may read a feed or an
+entry. A non-nil rule would be a second, weaker gate that PocketBase's generic
+`/api/collections/miniflux_entries` surface would honour, and a caller must not
+read another user's entries by going around the module.
+
+The consequence is that **scoping is the authorisation model**, so it lives in
+the store rather than in each handler: every read takes the acting user's id and
+goes through one helper (`findScoped`). A method that built its own query would
+be one forgotten `user` clause away from leaking another reader's data. A row
+belonging to another user answers `ErrNotFound` and NOT a distinct permission
+error — telling "no such feed" from "not your feed" would be an existence
+oracle for other users' ids.
+
+### One column name cannot match upstream
+
+PocketBase RESERVES the substring `_via_` in a field name, because a
+back-relation is named `<collection>_via_<field>` and the two would be
+indistinguishable (`core/field.go`'s `checkForVia`). Upstream's
+`fetch_via_proxy` is therefore stored as `use_proxy` and mapped back to the
+model's `FetchViaProxy`, so no client sees the difference.
+
+The failure mode is severe enough to pin with a test: migrations run on
+bootstrap, so the refusal (`fields: (30: (name: The value cannot contain
+"_via_"..).)`) takes the whole instance down rather than failing a test
+somewhere. `TestCreateMinifluxCollections_TheReservedViaSubstring` exists so a
+later "make the column names match upstream" cleanup does not reintroduce it.
+
+### Enclosures are a JSON column, not a collection
+
+An enclosure is ALWAYS read with its entry and is never queried alone, so a
+column removes a join from the hottest read path (the entry list) at the cost of
+one field. `media_progression` still works — the array is rewritten in place.
+Enclosure ids are synthesised from the entry id and the ordinal rather than
+stored, so a rewrite cannot leave a stale id behind.
+
+### The scheduler rule, and a correction to my own design
+
+I first described the scheduler as ordering broken feeds last. Reading
+`storage/batch.go`, upstream does something different and better: it orders by
+`next_check_at ASC` and SKIPS any feed whose `parsing_error_count` is over the
+operator's limit (`WithErrorLimit`). Ordering alone would not work — a dead
+feed's `next_check_at` keeps moving into the past, so it would be the MOST
+overdue candidate on every tick. `DueFeeds` ports the real rule, and two tests
+pin it: the skip, and oldest-first draining.
+
+### A reader's state survives a republish
+
+`UpdateEntryContent` writes only the fields a feed can change. A feed that
+re-sends an item must not mark a read entry unread again or un-star it, so
+`status`, `starred` and `share_code` are never touched by a refresh.
+
+### Not ported
+
+The Fever API, the Google Reader API, WebAuthn, OAuth2/OIDC, the 30+
+third-party integrations, Prometheus metrics, Miniflux's own CLI, and the
+scraper/readability full-page fetch (memory-hungry on a 256 MB machine). Each is
+recorded in the package doc with what adding it would require.
+
 ## A BOUND THAT MUST BE ENABLED IS OFF WHEN NEEDED (2026-12-04)
 
 A Fly.io machine became unusable with no error anywhere. The cause was not
