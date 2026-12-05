@@ -107,6 +107,21 @@ func CreateFeedFromSubscriptionDiscovery(store Store, opts Options, userID strin
 		return nil, locale.NewLocalizedErrorWrapper(storeErr, "error.database_error", storeErr)
 	}
 
+	// THE ENTRIES ARE STORED NOW, not on the next poll.
+	//
+	// `store.CreateFeed` writes the FEED ROW and nothing else — it does not touch
+	// `subscription.Entries`. So a reader who subscribed saw an empty list until the
+	// scheduler happened to run, which is indistinguishable from a feed that does
+	// not work. Upstream stores the parsed entries inside its own create, in the same
+	// transaction; this is that step.
+	//
+	// `updateExistingEntries` is FALSE because a feed that has just been created has
+	// no existing entries to update — the flag only decides what happens to a hash
+	// that is already stored, and here nothing is.
+	if _, storeErr := store.RefreshFeedEntries(userID, subscription.ID, subscription.Entries, false); storeErr != nil {
+		return nil, locale.NewLocalizedErrorWrapper(storeErr, "error.database_error", storeErr)
+	}
+
 	slog.Debug("Created feed",
 		slog.String("user_id", userID),
 		slog.String("feed_id", subscription.ID),
@@ -220,6 +235,20 @@ func CreateFeed(store Store, opts Options, userID string, feedCreationRequest *m
 	processor.ProcessFeedEntries(store, opts.Processor(), subscription, userID, true)
 
 	if storeErr := store.CreateFeed(subscription); storeErr != nil {
+		return nil, locale.NewLocalizedErrorWrapper(storeErr, "error.database_error", storeErr)
+	}
+
+	// THE ENTRIES ARE STORED NOW, not on the next poll.
+	//
+	// store.CreateFeed writes the FEED ROW and nothing else - it never touches
+	// subscription.Entries. So a reader who subscribed saw an empty list until the
+	// scheduler happened to poll, which is indistinguishable from a feed that does
+	// not work. Upstream stores the parsed entries inside its own create.
+	//
+	// updateExistingEntries is FALSE because a feed that has just been created has
+	// no existing entries to update; the flag only decides what happens to a hash
+	// that is already stored, and here nothing is.
+	if _, storeErr := store.RefreshFeedEntries(userID, subscription.ID, subscription.Entries, false); storeErr != nil {
 		return nil, locale.NewLocalizedErrorWrapper(storeErr, "error.database_error", storeErr)
 	}
 

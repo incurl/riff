@@ -230,7 +230,14 @@ func applyEntryToRecord(record *core.Record, entry *model.Entry) {
 	record.Set("user", entry.UserID)
 	record.Set("feed", entry.FeedID)
 	record.Set("hash", entry.Hash)
-	record.Set("status", entry.Status)
+	// The status is NORMALISED on the way in, not just on the way out.
+	//
+	// A parser does not set a status: an entry it produces is, by definition, one the
+	// reader has not opened. Writing `entry.Status` raw therefore wrote an EMPTY
+	// string into a required select field, and every entry from a parsed feed failed
+	// validation with "status: cannot be blank" — which is what made a fresh
+	// subscription show zero articles while the feed row itself saved fine.
+	record.Set("status", entryStatus(entry.Status))
 	record.Set("starred", entry.Starred)
 	record.Set("title", entry.Title)
 	record.Set("url", entry.URL)
