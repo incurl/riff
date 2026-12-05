@@ -320,6 +320,74 @@ drives a listing, a star and a bulk status change) rather than on the route
 existing.
 
 
+## MINIFLUX, PART FIVE: THE COOKIE NOBODY READ (2026-12-05)
+
+Sign-in did not work. The form submitted, the password was checked, a valid
+session was minted — and the reader landed back on the login page.
+
+### What was wrong
+
+`pb/miniflux/ui/auth.go` wrote the minted token to a cookie named `pb_auth`, and
+its comment said that was "PocketBase's own auth cookie name, so a reader who
+signed in through the SPA is already signed in here".
+
+**PocketBase has no auth cookie.** v0.40's `loadAuthToken` middleware resolves a
+caller from the `Authorization` HEADER and nothing else —
+`apis/middlewares.go::getAuthTokenFromRequest` reads the header, strips an
+optional `Bearer ` prefix, and returns; there is no cookie branch anywhere in it.
+The admin UI keeps its token in `localStorage`. So the cookie was written to a
+name nothing reads, and the claim in the comment was fiction.
+
+The consequence is a loop that is invisible from the server side: **a browser
+cannot send an `Authorization` header on a navigation.** Sign in, get redirected
+to `/flux/unread`, arrive with no credential at all, get redirected to
+`/flux/login`. Every request succeeded; the credential was simply never
+presented.
+
+### The fix, and why it is not a second credential
+
+`currentUser` now resolves the caller through `authRecord`, which tries
+`e.Auth` first (a bearer token or a `memos_pat_*` PAT — what the REST API and
+the curl user send) and then the module's own `miniflux_session` cookie.
+
+The cookie's value is a NORMAL PocketBase auth token, validated by the
+framework's own `FindAuthRecordByToken`, so expiry, the record's token key and
+the collection's auth settings all apply exactly as they do to a header token.
+It is not a second kind of session; it is the same token presented where a
+browser can present it. The cookie is `HttpOnly` and scoped to `/flux/`.
+
+**And the logout path had to move with it**: a cookie is identified by name AND
+path, so clearing it at `/` while it was set at `/flux/` writes a second, empty
+cookie and leaves the real one in place — the reader stays signed in.
+`TestLogout_ClearsTheCookieAtThePathItWasSetWith` pins that the clearing cookie
+carries the same path.
+
+### The real failure was the missing test
+
+Nothing in this package exercised a browser's credentials. Every UI test
+authenticated with an `Authorization` header, which is precisely the one
+credential a browser cannot produce — so the suite was green against a sign-in
+flow that could never work.
+
+`TestLogin_TheSessionCookieSignsTheReaderIn` now walks the whole flow: load the
+form, read its CSRF token and cookie, post them, then request `/flux/unread`
+carrying ONLY the returned session cookie and no header.
+
+It was verified by MUTATION, and the mutation reproduces the reported symptom
+exactly: with the cookie branch removed, the third step answers
+`302 Location: /flux/login?redirect_url=/flux/unread`. That is what "login does
+not work" was.
+
+Two more cases sit beside it, because a login broken for a RIGHT password must
+not be "fixed" by letting a WRONG one through: the wrong password is
+re-rendered with `Invalid username or password.` and mints no session, and a
+forged cookie is anonymous rather than an error.
+
+The general lesson is the one this repo keeps relearning: **the layer where the
+bug lives is the one your tests do not visit.** Here it was the difference
+between a credential on the wire and a credential in a browser.
+
+
 ## A BOUND THAT MUST BE ENABLED IS OFF WHEN NEEDED (2026-12-04)
 
 A Fly.io machine became unusable with no error anywhere. The cause was not

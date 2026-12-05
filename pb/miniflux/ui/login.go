@@ -104,10 +104,13 @@ func (s *Server) loginSubmit(e *core.RequestEvent) error {
 
 // logoutHandler clears the session.
 func (s *Server) logoutHandler(e *core.RequestEvent) error {
+	// The Path must be the one the cookie was SET with, or the browser treats
+	// this as a different cookie: it would store an empty `/` cookie beside the
+	// real `/flux/` one and leave the reader signed in.
 	e.SetCookie(&http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
-		Path:     "/",
+		Path:     s.routePath("/"),
 		HttpOnly: true,
 		Secure:   isSecureRequest(e),
 		SameSite: http.SameSiteLaxMode,
@@ -161,15 +164,15 @@ func (s *Server) findUserByIdentifier(identifier string) (*core.Record, error) {
 
 // setSessionCookie stores the access token.
 //
-// `Path: "/"` rather than the module's prefix: the cookie must be presented to
-// the SPA's request paths and PocketBase's own API too, because they are the
-// same account. The name is PocketBase's, so the two halves share one session
-// rather than each holding its own.
-func (*Server) setSessionCookie(e *core.RequestEvent, token string, expiresAt time.Time) {
+// `Path` is the MODULE's root, not "/": the cookie exists only so this reader's
+// pages can be authorised, and nothing outside `/flux/` reads it — PocketBase has
+// no cookie auth (see sessionCookieName). Quoting it to the whole host would send
+// the token to the SPA and the admin UI on every request for no benefit.
+func (s *Server) setSessionCookie(e *core.RequestEvent, token string, expiresAt time.Time) {
 	e.SetCookie(&http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
-		Path:     "/",
+		Path:     s.routePath("/"),
 		HttpOnly: true,
 		Secure:   isSecureRequest(e),
 		SameSite: http.SameSiteLaxMode,
