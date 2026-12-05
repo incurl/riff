@@ -83,7 +83,10 @@ type StatusScheduler struct {
 
 // statusHandler answers the status report.
 func (m *Module) statusHandler(e *core.RequestEvent) error {
-	if !e.Auth.IsSuperuser() {
+	// e.Auth is NIL for an anonymous caller — dereferencing it panics, and
+	// PocketBase's recovery turns that into a 500 rather than the 403 the gate
+	// means. The nil check is the gate, not a formality.
+	if e.Auth == nil || !e.Auth.IsSuperuser() {
 		// 403, not 404: the endpoint's existence is not the secret, the numbers
 		// are. Hiding it would only make an operator think it was not mounted.
 		return e.ForbiddenError("administrator access is required", nil)
