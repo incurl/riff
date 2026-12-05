@@ -1,6 +1,7 @@
 package miniflux
 
 import (
+	"database/sql"
 	"time"
 
 	"github.com/pkg/errors"
@@ -1101,8 +1102,13 @@ func (s *Store) CountAllFeeds() (total int, withErrors int, err error) {
 // A stale value here is the symptom of a scheduler that has stopped, which is
 // exactly what an operator needs /flux/status to surface.
 func (s *Store) OldestCheckedAt() (time.Time, error) {
+	// sql.NullString, not string: `MIN` over an empty set returns NULL, and
+	// scanning NULL into a plain string is a scan ERROR ("converting NULL to
+	// string is unsupported") — which would make the status page fail on exactly
+	// the instance it is most useful on, a fresh one that has never polled.
+	// AGENTS.md documents this dbx trap: a NULL column needs a nullable target.
 	type row struct {
-		CheckedAt string `db:"checked_at"`
+		CheckedAt sql.NullString `db:"checked_at"`
 	}
 
 	var rows []row
@@ -1114,13 +1120,13 @@ func (s *Store) OldestCheckedAt() (time.Time, error) {
 	if err != nil {
 		return time.Time{}, errors.Wrap(err, "miniflux: could not read the oldest poll")
 	}
-	if len(rows) == 0 || rows[0].CheckedAt == "" {
+	if len(rows) == 0 || !rows[0].CheckedAt.Valid || rows[0].CheckedAt.String == "" {
 		return time.Time{}, nil
 	}
 
 	// A `MIN` over a text column comes back as the stored TEXT form, so it is
 	// parsed rather than scanned into a time.Time.
-	parsed, parseErr := time.Parse(pocketBaseDateLayout, rows[0].CheckedAt)
+	parsed, parseErr := time.Parse(pocketBaseDateLayout, rows[0].CheckedAt.String)
 	if parseErr != nil {
 		// A value the layout does not describe is a real defect — a column
 		// written by a different PocketBase version, or a hand-edited row.
@@ -1358,4 +1364,32 @@ const shareCodeLength = 32
 // predictable, and a predictable share code is a readable private entry.
 func randomShareCode() (string, error) {
 	return random.String(shareCodeLength)
+}
+
+// CountDueFeeds counts the feeds a scheduler tick would select.
+//
+// It exists because DueFeeds is BATCHED: it returns at most `limit` rows, so
+// measuring a backlog with len(DueFeeds(...)) caps at the batch size and an
+// operator with 5,000 overdue feeds would read "200". The status report needs the
+// real number, and this is the same predicate the scan uses — one definition of
+// "due", two shapes (the rows, and how many).
+func (s *Store) CountDueFeeds(now time.Time, errorLimit int) (int, error) {
+	conditions := []dbx.Expression{
+		dbx.NewExp("disabled = false"),
+		dbx.NewExp("next_check_at <= {:now}", dbx.Params{
+			"now": now.UTC().Format(pocketBaseDateLayout),
+		}),
+	}
+	if errorLimit > 0 {
+		conditions = append(conditions, dbx.NewExp(
+			"parsing_error_count < {:errorLimit}",
+			dbx.Params{"errorLimit": errorLimit},
+		))
+	}
+
+	count, err := s.app.CountRecords(collectionFeeds, dbx.And(conditions...))
+	if err != nil {
+		return 0, errors.Wrap(err, "miniflux: could not count the due feeds")
+	}
+	return int(count), nil
 }

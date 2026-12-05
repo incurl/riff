@@ -19,9 +19,19 @@ import (
 // and the behaviour the panel promises: a retry re-queues the same task, a delete
 // forgets it, and a pause holds work without losing it.
 
-// TestQueueNames_AreTheFourTaskKinds pins the published list.
-func TestQueueNames_AreTheFourTaskKinds(t *testing.T) {
-	assert.Equal(t, []string{QueueEmail, QueueWebhook, QueueMemoLinks, QueueMotionMedia}, QueueNames())
+// TestQueueNames_AreTheTaskKinds pins the published list.
+//
+// The list is the pause switch's source: a queue missing from it is a queue the
+// operator cannot hold, so adding a task kind means adding it here — which is
+// what this test makes visible rather than silent.
+func TestQueueNames_AreTheTaskKinds(t *testing.T) {
+	assert.Equal(t, []string{
+		QueueEmail,
+		QueueWebhook,
+		QueueMemoLinks,
+		QueueMotionMedia,
+		QueueMinifluxRefresh,
+	}, QueueNames())
 }
 
 // TestStats_CountIFreshQueueAndTheFourNames pins the widget's empty state.

@@ -22,6 +22,13 @@ const (
 	QueueMemoLinks = "memo_links"
 	// QueueMotionMedia inspects an uploaded attachment for an embedded video.
 	QueueMotionMedia = "motion_media"
+	// QueueMinifluxRefresh polls one Miniflux feed.
+	//
+	// One task per FEED, not per user: a feed is one reader's subscription, so
+	// two readers subscribed to the same URL are two rows and two polls. That
+	// is upstream's model, and sharing the poll would make one reader's
+	// conditional-GET headers decide what the other sees.
+	QueueMinifluxRefresh = "miniflux_refresh"
 )
 
 // Retention keeps every finished task for a week, with its payload only when
@@ -141,6 +148,40 @@ func (MotionMediaTask) Config() backlite.QueueConfig {
 		MaxAttempts: 3,
 		Timeout:     time.Minute,
 		Backoff:     15 * time.Second,
+		Retention:   retainedForAWeek,
+	}
+}
+
+// MinifluxRefreshTask polls one feed.
+type MinifluxRefreshTask struct {
+	// FeedID is the `miniflux_feeds` row to poll.
+	FeedID string `json:"feed_id"`
+	// UserID is the feed's owner. Carried so the worker can scope its read
+	// without a second lookup, and so a task whose feed was deleted is a
+	// clean no-op rather than an unscoped read.
+	UserID string `json:"user_id"`
+	// Force skips the conditional GET and re-processes existing entries,
+	// which is what the reader's "refresh this feed now" action means.
+	Force bool `json:"force,omitempty"`
+}
+
+// Config implements backlite.Task.
+//
+// MaxAttempts is 1 on purpose: THE FEED ROW OWNS ITS OWN RETRY SCHEDULE. A
+// refresh that fails advances `next_check_at` (by the scheduler's interval, or
+// by the server's own Retry-After) and increments `parsing_error_count`, and
+// those two columns are what the operator reads and what the scheduler acts on.
+// Letting Backlite retry as well would give the feed two independent schedules
+// and make both columns lie — the same reasoning as WebhookTask.
+//
+// The timeout is generous because one refresh may fetch the feed AND, for a
+// crawler feed, every new entry's page. A feed with 20 new items at 2 s each is
+// 40 s before the feed itself is counted.
+func (MinifluxRefreshTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{
+		Name:        QueueMinifluxRefresh,
+		MaxAttempts: 1,
+		Timeout:     2 * time.Minute,
 		Retention:   retainedForAWeek,
 	}
 }

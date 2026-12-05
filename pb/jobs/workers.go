@@ -29,6 +29,8 @@ type Workers struct {
 	MemoLinks MemoLinkWorker
 	// MotionMedia inspects one attachment for an embedded video.
 	MotionMedia MotionMediaWorker
+	// MinifluxRefresh polls one feed.
+	MinifluxRefresh MinifluxRefreshWorker
 }
 
 // EmailWorker delivers a notification email.
@@ -61,6 +63,18 @@ type MemoLinkWorker interface {
 // MotionMediaWorker inspects one attachment for an embedded video.
 type MotionMediaWorker interface {
 	InspectMotionMedia(ctx context.Context, collection, recordID string) error
+}
+
+// MinifluxRefreshWorker polls one feed.
+//
+// It returns an error only for a failure the QUEUE should record. A feed that
+// is simply broken — a 404, an unparseable document — is NOT one: the worker
+// records that on the feed row (`parsing_error_msg`, `parsing_error_count`) and
+// advances the schedule, because that is what the reader sees and what the
+// scheduler acts on. An error here would be an internal fault: no database, a
+// panic in the parser.
+type MinifluxRefreshWorker interface {
+	RefreshFeed(ctx context.Context, userID, feedID string, force bool) error
 }
 
 // runEmail is the email queue's processor.
@@ -144,6 +158,13 @@ func EnqueueMotionMedia(app core.App, collection, recordID string) error {
 	return enqueue(app, MotionMediaTask{Collection: collection, RecordID: recordID})
 }
 
+// EnqueueMinifluxRefresh queues one feed's poll.
+//
+// A no-op when the app runs no queue, which is the state of a bare test app.
+func EnqueueMinifluxRefresh(app core.App, userID, feedID string, force bool) error {
+	return enqueue(app, MinifluxRefreshTask{FeedID: feedID, UserID: userID, Force: force})
+}
+
 // enqueue adds a task to the app's queue, if it has one.
 func enqueue(app core.App, task backlite.Task) error {
 	service := FromApp(app)
@@ -152,4 +173,16 @@ func enqueue(app core.App, task backlite.Task) error {
 	}
 	_, err := service.Enqueue(task)
 	return err
+}
+
+// runMinifluxRefresh is the feed-poll queue's processor.
+//
+// A missing feed is a clean no-op: the task is enqueued after the feed row
+// commits, so a row deleted in between is a task that has nothing to do — not
+// a failure worth retrying.
+func runMinifluxRefresh(ctx context.Context, worker MinifluxRefreshWorker, task MinifluxRefreshTask) error {
+	if worker == nil || task.FeedID == "" {
+		return nil
+	}
+	return worker.RefreshFeed(ctx, task.UserID, task.FeedID, task.Force)
 }

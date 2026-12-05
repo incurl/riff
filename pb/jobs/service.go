@@ -221,6 +221,12 @@ func (s *Service) start(opts Options) error {
 		}
 		return runMotionMedia(ctx, workers.MotionMedia, task)
 	}))
+	client.Register(backlite.NewQueue[MinifluxRefreshTask](func(ctx context.Context, task MinifluxRefreshTask) error {
+		if held, err := s.holdIfPaused(QueueMinifluxRefresh, task); held || err != nil {
+			return err
+		}
+		return runMinifluxRefresh(ctx, workers.MinifluxRefresh, task)
+	}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	client.Start(ctx)

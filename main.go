@@ -29,6 +29,7 @@ import (
 	"github.com/incurl/riff/pb/hooks"
 	"github.com/incurl/riff/pb/jobs"
 	"github.com/incurl/riff/pb/leafwiki"
+	"github.com/incurl/riff/pb/miniflux"
 	"github.com/incurl/riff/pb/proxy"
 
 	// Register our Go migrations in core.AppMigrations. The blank import
@@ -375,6 +376,22 @@ func main() {
 		PublicWrite: envBool("RIFF_WIKI_PUBLIC_WRITE"),
 	}
 	if err := leafwiki.Register(app, wikiOptions); err != nil {
+		log.Fatal(err)
+	}
+
+	// --- Miniflux module -------------------------------------------------
+	// /flux/* (the Miniflux v2 port). Feeds, entries and preferences live
+	// in the miniflux_* collections; the reader reuses the shared `users`
+	// collection as its account source. EVERY POLL IS A BACKLITE TASK on
+	// the queue installed above, and "which feeds are due" is a
+	// PocketBase cron job — so the module has no poller, no worker pool
+	// and no shutdown path of its own. The routes and the cron job are
+	// bound from an OnServe hook inside Register.
+	minifluxOptions := miniflux.Options{
+		Prefix:  envOr("RIFF_MINIFLUX_BASE_PATH", miniflux.DefaultPrefix),
+		Version: version.Version,
+	}
+	if err := miniflux.Register(app, minifluxOptions); err != nil {
 		log.Fatal(err)
 	}
 

@@ -54,7 +54,7 @@ const (
 // switch per queue; the order here is the order the panel renders them in, so it
 // is fixed rather than taken from a map.
 func QueueNames() []string {
-	return []string{QueueEmail, QueueWebhook, QueueMemoLinks, QueueMotionMedia}
+	return []string{QueueEmail, QueueWebhook, QueueMemoLinks, QueueMotionMedia, QueueMinifluxRefresh}
 }
 
 // QueueTotals is the widget's summary line.

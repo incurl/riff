@@ -1,0 +1,54 @@
+package miniflux
+
+import (
+	"net/http"
+
+	"github.com/pocketbase/pocketbase/core"
+	"github.com/pocketbase/pocketbase/tools/router"
+)
+
+// mount registers the module's routes.
+//
+// ALL PATTERNS CARRY AN EXPLICIT METHOD. Go's http.ServeMux (which this router
+// wraps) panics when two overlapping patterns are registered without one being
+// strictly more specific, and riff's SPA catch-all is a METHOD-LESS
+// "/{path...}". A method-less "/flux/{path...}" would be a sibling of that
+// pattern rather than a child, and the process would not start — the same trap
+// pb/bark documents for /bark/mcp and pb/leafwiki for /wiki.
+//
+// A path under /flux that is NOT registered here answers with the SPA shell and
+// a 200, because the catch-all is the least specific route in the mux. That is
+// fine for a page a reader navigates to (the shell is what they want) and it is
+// why every route the REST API and the SPA actually call must be registered: an
+// unrouted API path is markup parsed as JSON, not a 404.
+func (m *Module) mount(r *router.Router[*core.RequestEvent]) error {
+	prefix := m.opts.Prefix
+
+	// A liveness probe. Public, because a load balancer cannot authenticate and
+	// an unhealthy instance is the one thing that must answer without a
+	// credential.
+	r.GET(prefix+"/healthcheck", m.healthcheckHandler)
+
+	// The operator's view of the poller: queue depth, feed health, the last
+	// poll. Administrator-only, because it names accounts and feed URLs.
+	r.GET(prefix+"/status", m.statusHandler)
+
+	// The reader-facing UI and the REST API are mounted by their own files, which
+	// Step 5 and Step 6 add: this file is the plumbing that everything else
+	// hangs off.
+
+	return nil
+}
+
+// healthcheckHandler answers 200 while the module is mounted.
+//
+// It deliberately does NOT check the database or the queue: a probe that fails
+// because a background worker is unhealthy would take a machine out of rotation
+// while readers can still read their feeds. Those signals belong on /status,
+// which an operator reads deliberately.
+func (m *Module) healthcheckHandler(e *core.RequestEvent) error {
+	return e.JSON(http.StatusOK, map[string]any{
+		"status":  "ok",
+		"version": m.opts.Version,
+	})
+}
