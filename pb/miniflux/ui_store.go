@@ -36,6 +36,11 @@ func (a *uiStore) Entries(userID string, query model.EntryQuery) (model.Entries,
 	return a.store.Entries(userID, query)
 }
 
+// EntryNeighbours returns the entries adjacent to this one in the query's order.
+func (a *uiStore) EntryNeighbours(userID string, query model.EntryQuery, entry *model.Entry) (*model.Entry, *model.Entry, error) {
+	return a.store.EntryNeighbours(userID, query, entry)
+}
+
 // CountEntries returns how many rows the query selects.
 func (a *uiStore) CountEntries(userID string, query model.EntryQuery) (int, error) {
 	return a.store.CountEntries(userID, query)

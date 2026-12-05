@@ -82,17 +82,21 @@ a:hover {
     translate: -50% 0;
 }
 
-/* Smoother pages transition */
-@media not all and (prefers-reduced-motion: reduce) {
-    @view-transition {
-        navigation: auto;
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-  @view-transition {
-    navigation: none;
-  }
-}
+/* Smoother pages transition — DISABLED on this port.
+ *
+ * Upstream opts every page into cross-document view transitions here
+ * (`@view-transition { navigation: auto }`). Under this mount the browser starts
+ * the transition and then aborts it on every navigation:
+ *
+ *   InvalidStateError: Transition was aborted because of invalid state.
+ *   ViewTransition opt-in disabled
+ *
+ * The pages render correctly either way — the error is a console line, and the
+ * transition is cosmetic — but a red error on every load is worth more than a
+ * slightly smoother page turn. Re-enable this if the cause is ever identified;
+ * `common.css` is vendored from upstream and this is a deliberate deviation, not
+ * an oversight.
+ */
 
 /* Header and main menu */
 .header {

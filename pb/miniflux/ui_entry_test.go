@@ -1,10 +1,13 @@
 package miniflux
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,6 +32,25 @@ func seedEntry(t *testing.T, store *Store, feed *model.Feed, hash, title, status
 		Hash:    hash,
 		Status:  status,
 		Content: "<p>The body of " + title + ".</p>",
+	}
+	require.NoError(t, store.CreateEntry(entry))
+	return entry
+}
+
+// seedEntryAt stores one entry with a specific publication date, for the tests
+// that depend on the ORDER of a list.
+func seedEntryAt(t *testing.T, store *Store, feed *model.Feed, hash, title string, published time.Time) *model.Entry {
+	t.Helper()
+
+	entry := &model.Entry{
+		UserID:  feed.UserID,
+		FeedID:  feed.ID,
+		Title:   title,
+		URL:     "https://example.org/" + hash,
+		Hash:    hash,
+		Status:  model.EntryStatusUnread,
+		Content: "<p>The body of " + title + ".</p>",
+		Date:    published,
 	}
 	require.NoError(t, store.CreateEntry(entry))
 	return entry
@@ -272,4 +294,138 @@ func TestTags_TheEntryOpensInItsTagScope(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code,
 		"redirected to %q", recorder.Header().Get("Location"))
 	assert.Contains(t, body, "Tagged article")
+}
+
+// TestEntry_TheArrowsSurviveMarkAsReadOnView is the reported bug: with the
+// reader's mark-as-read-on-view preference ON, every article opened from the
+// unread list lost both arrows.
+//
+// The cause was an ordering mistake, not a missing feature: the entry was marked
+// read FIRST and the neighbours were then looked for in a list filtered to
+// UNREAD, so the entry had already removed itself from the list being searched.
+func TestEntry_TheArrowsSurviveMarkAsReadOnView(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
+
+	// Distinct dates, so the list order is the one this test assumes. Equal dates
+	// fall back to the record id, which is random.
+	base := time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)
+	newer := seedEntryAt(t, store, feed, "hash-n", "Newer", base.Add(2*time.Hour))
+	middle := seedEntryAt(t, store, feed, "hash-m", "Middle", base.Add(time.Hour))
+	older := seedEntryAt(t, store, feed, "hash-o", "Older", base)
+
+	prefs, err := store.UserPreferences(user.Id)
+	require.NoError(t, err)
+	prefs.MarkReadOnView = true
+	require.NoError(t, store.UpdateUserPreferences(prefs))
+
+	mux := mountTestModule(t, app)
+	session := signIn(t, mux)
+
+	body, recorder := signedInGet(t, mux, session, "/flux/unread/entry/"+middle.ID)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.NotContains(t, body, "pagination-prev disabled",
+		"marking the entry read must not remove the arrows")
+	assert.Contains(t, body, "/unread/entry/"+newer.ID, "the newer neighbour must be offered")
+	assert.Contains(t, body, "/unread/entry/"+older.ID, "the older neighbour must be offered")
+
+	// The preference must still be honoured: the arrows must not be kept by
+	// quietly ignoring the setting.
+	stored, err := store.EntryByID(user.Id, middle.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.EntryStatusRead, stored.Status)
+}
+
+// TestEntry_ANeighbourIsFoundPastTheOldScanWindow pins that the lookup is
+// relative to the entry rather than a scan of the newest page.
+//
+// The previous implementation listed at most 200 entries and located the entry
+// in them, so a reader with a few hundred unread items got no arrows on anything
+// older than the newest 200 — with no error to explain why.
+func TestEntry_ANeighbourIsFoundPastTheOldScanWindow(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
+
+	const total = 205
+	seeded := make([]*model.Entry, 0, total)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for index := range total {
+		entry := &model.Entry{
+			UserID:  user.Id,
+			FeedID:  feed.ID,
+			Title:   fmt.Sprintf("Article %03d", index),
+			URL:     fmt.Sprintf("https://example.org/%03d", index),
+			Hash:    fmt.Sprintf("hash-%03d", index),
+			Status:  model.EntryStatusUnread,
+			Content: "<p>body</p>",
+			// Ascending dates, so the LAST row is the newest.
+			Date: base.Add(time.Duration(index) * time.Hour),
+		}
+		require.NoError(t, store.CreateEntry(entry))
+		seeded = append(seeded, entry)
+	}
+
+	// The oldest article: 204 newer rows sit between it and the top of the list.
+	oldest := seeded[0]
+	query := model.EntryQuery{Order: "published_at", Direction: "desc", Status: model.EntryStatusUnread}
+
+	prev, next, err := store.EntryNeighbours(user.Id, query, oldest)
+	require.NoError(t, err)
+
+	// In a newest-first list "previous" is the NEWER article — the one above it —
+	// which is the same pair upstream returns for a `desc` direction.
+	require.NotNil(t, prev, "the oldest article must still reach the article above it")
+	assert.Equal(t, seeded[1].ID, prev.ID)
+	assert.Nil(t, next, "nothing is older than the oldest article")
+}
+
+// TestEntry_NeighboursSurviveATiedTimestamp pins the (column, id) cursor.
+//
+// A feed that publishes a batch stamps every item with the same date, and a
+// cursor on the date alone is neither greater nor less than its equal siblings —
+// so every member of such a batch would look like it had no neighbours.
+func TestEntry_NeighboursSurviveATiedTimestamp(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	feed := newTestFeed(t, store, user.Id, "https://example.org/feed.xml")
+
+	stamp := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+
+	seeded := make(model.Entries, 0, 3)
+	for index, title := range []string{"First", "Second", "Third"} {
+		entry := &model.Entry{
+			UserID:  user.Id,
+			FeedID:  feed.ID,
+			Title:   title,
+			URL:     fmt.Sprintf("https://example.org/tie-%d", index),
+			Hash:    fmt.Sprintf("tie-%d", index),
+			Status:  model.EntryStatusUnread,
+			Content: "<p>body</p>",
+			Date:    stamp,
+		}
+		require.NoError(t, store.CreateEntry(entry))
+		seeded = append(seeded, entry)
+	}
+
+	// The tie is broken by the record id, so the middle of the list is the middle
+	// of the ids — not the middle of the insertion order.
+	slices.SortFunc(seeded, func(a, b *model.Entry) int { return strings.Compare(b.ID, a.ID) })
+	middle := seeded[1]
+
+	query := model.EntryQuery{Order: "published_at", Direction: "desc", Status: model.EntryStatusUnread}
+	prev, next, err := store.EntryNeighbours(user.Id, query, middle)
+	require.NoError(t, err)
+
+	assert.NotNil(t, prev, "a tied timestamp must still have a neighbour above it")
+	assert.NotNil(t, next, "a tied timestamp must still have a neighbour below it")
+	assert.Equal(t, seeded[0].ID, prev.ID, "the neighbour above is the next id up")
+	assert.Equal(t, seeded[2].ID, next.ID, "the neighbour below is the next id down")
+	assert.NotEqual(t, middle.ID, prev.ID, "the entry is not its own neighbour")
+	assert.NotEqual(t, middle.ID, next.ID)
 }

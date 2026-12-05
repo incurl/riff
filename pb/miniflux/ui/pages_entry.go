@@ -35,14 +35,6 @@ type entryScope struct {
 	query model.EntryQuery
 }
 
-// neighbourWindow bounds how far the page looks for the previous/next entry.
-//
-// Neighbours are found by scanning the scope and locating this entry in it, which
-// is one query rather than two clever ones. The bound is what keeps "one query"
-// from meaning "the whole archive": a reader past this many articles simply gets
-// no arrow, which is what an unreachable neighbour would give them anyway.
-const neighbourWindow = 200
-
 // entryPageHandler renders one entry, in a scope.
 func (s *Server) entryPageHandler(e *core.RequestEvent, scope entryScope) error {
 	user, ok := s.requireUser(e)
@@ -53,6 +45,22 @@ func (s *Server) entryPageHandler(e *core.RequestEvent, scope entryScope) error 
 	entry, err := s.store.EntryByID(user.ID, pathValue(e, "entryID"))
 	if err != nil || entry == nil {
 		return e.NotFoundError("This entry does not exist.", nil)
+	}
+
+	// # The arrows are computed BEFORE the status is written
+	//
+	// The scope of an unread or history page is a STATUS filter, so marking the
+	// entry read first takes it out of the very list the arrows are drawn from.
+	// Measured with MarkReadOnView on: every article opened from the unread list
+	// lost both arrows. The store's lookup is relative to the entry, so it
+	// tolerates the status either way — but asking first is what states the
+	// intent, and it keeps the answer describing the list as the reader saw it.
+	neighbourQuery := scope.query
+	neighbourQuery.GloballyVisibleOnly = true
+
+	prev, next, err := s.store.EntryNeighbours(user.ID, neighbourQuery, entry)
+	if err != nil {
+		return e.InternalServerError(err.Error(), nil)
 	}
 
 	// Marking read happens on VIEW unless the reader asked otherwise, and only
@@ -66,8 +74,6 @@ func (s *Server) entryPageHandler(e *core.RequestEvent, scope entryScope) error 
 		}
 		entry.Status = model.EntryStatusRead
 	}
-
-	prev, next := s.entryNeighbours(user.ID, scope, entry.ID)
 
 	view := s.newView(e, user)
 	view.Set("menu", scope.menu)
@@ -89,43 +95,6 @@ func (s *Server) entryPageHandler(e *core.RequestEvent, scope entryScope) error 
 	view.Set("searchUnreadOnly", e.Request.URL.Query().Get("unread") != "")
 
 	return view.render("entry")
-}
-
-// entryNeighbours returns the entries before and after this one in the scope.
-//
-// The scan is content-free on purpose: the neighbours only supply an id and a
-// title for the arrow, and loading a few hundred article bodies to draw two links
-// would be the most expensive thing on the page.
-func (s *Server) entryNeighbours(userID string, scope entryScope, entryID string) (*model.Entry, *model.Entry) {
-	query := scope.query
-	query.Limit = neighbourWindow
-	query.WithContent = false
-	query.GloballyVisibleOnly = true
-
-	entries, err := s.store.Entries(userID, query)
-	if err != nil {
-		return nil, nil
-	}
-
-	for index, entry := range entries {
-		if entry == nil || entry.ID != entryID {
-			continue
-		}
-
-		var prev, next *model.Entry
-		if index > 0 {
-			prev = entries[index-1]
-		}
-		if index+1 < len(entries) {
-			next = entries[index+1]
-		}
-		return prev, next
-	}
-
-	// The entry is not in the window — it is older than the bound, or the scope's
-	// filter excludes it (a read entry opened from the unread list, say). No
-	// arrows, and no error: the page still renders.
-	return nil, nil
 }
 
 // The six scoped entry routes.

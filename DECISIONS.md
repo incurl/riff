@@ -13745,3 +13745,75 @@ Comparing riff's emitted shape against both clients' decoders:
    `v0IDFromV1` round-trips them, so it works — but any code that
    reads a V0 id through a `float64` JSON hop corrupts it. Always
    decode V0 ids with `json.Decoder.UseNumber`.
+
+## MINIFLUX, PART SEVEN: THE ARROWS THAT DISAPPEARED (2026-12-06)
+
+**Reported: `prev/next is disabled on all entries`, and separately a
+`ViewTransition opt-in disabled` error on every load. Two unrelated faults; the
+first one was mine twice over.**
+
+### The entry erased itself from the list it was searching
+
+The entry page computes its previous/next links from the scope it was opened in,
+and an unread or history scope is a STATUS FILTER. The handler marked the entry
+read **first** and looked for its neighbours **second** — so by the time the scan
+ran, the entry had already left the set being scanned, was never found, and both
+arrows were suppressed.
+
+Measured before the fix, same harness, one variable changed:
+
+    markOnView=false  prevDisabled=false hasPrev=true hasNext=true
+    markOnView=true   prevDisabled=true  hasPrev=false hasNext=false
+
+That is why it looked like "all entries": the unread list is the home page, so
+every article opened from it lost its navigation.
+
+Upstream does it the other way round (`internal/ui/entry_unread.go`): ensure the
+entry is in the unread set, paginate, and only then apply the status. The port
+now does the same, and the store's lookup is also *relative* to the entry, so it
+tolerates either order rather than depending on it.
+
+### The scan was bounded, which is the second half of the same bug
+
+The previous implementation fetched at most 200 entries and located the entry in
+that page. So even with mark-on-view OFF, a reader with a few hundred unread
+items got no arrows on anything older than the newest 200 — silently, because
+"not in the window" and "neighbour does not exist" produce the same empty link.
+
+Upstream uses a `lag`/`lead` window function. This port uses two bounded queries
+with a **compound cursor**, `(published_at, id)`, against the same conditions the
+list uses — the conditions were extracted into `entryConditions` precisely so the
+list and the arrows cannot disagree about a filter.
+
+**The `id` in the cursor is load-bearing.** A feed that publishes a batch stamps
+every item with the same timestamp, and a cursor on the date alone is neither
+greater nor less than its equals — so every member of such a batch would report
+no neighbours on either side. Mutation-checked: dropping the id from the cursor
+turns `TestEntry_NeighboursSurviveATiedTimestamp` red with both arrows missing.
+
+### Two mistakes in my own tests, found by running them
+
+- **"Previous" is the NEWER article** in a newest-first list. Upstream flips the
+  pair for `desc` the same way. My first assertion had it backwards and the code
+  was right.
+- **`seedEntry` sets no date**, so seeds tie and the record id (random) decides
+  the order. A test that assumed insertion order was asserting something the
+  data does not guarantee. `seedEntryAt` exists now, and the tie test derives the
+  expected order from the ids instead of assuming it.
+
+### `OrderBy` takes one term per column
+
+`OrderBy("published_at asc, id asc")` quotes the whole string as ONE column name
+and fails at runtime with `no such column: published_at asc, id`. It is variadic:
+`OrderBy("published_at asc", "id asc")`. Caught by the query actually running —
+nothing about the call site looks wrong.
+
+### The view transitions are off, deliberately
+
+Upstream opts every page into cross-document view transitions in `common.css`.
+Under this mount the browser starts the transition and aborts it on every
+navigation (`InvalidStateError: ... ViewTransition opt-in disabled`). Purely
+cosmetic, but a red console line on every load is worth more than a slightly
+smoother page turn, so the opt-in is removed with the reason in place. `common.css`
+is vendored from upstream, so this is a recorded deviation — re-enable it if the
+cause is ever found.

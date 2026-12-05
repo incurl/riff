@@ -24,6 +24,13 @@ type Store interface {
 
 	// Entries returns the entries a query selects, with their feeds resolved.
 	Entries(userID string, query model.EntryQuery) (model.Entries, error)
+	// EntryNeighbours returns the entries adjacent to this one in the query's
+	// ordering, for the page's previous/next arrows.
+	//
+	// It is a store call rather than two list fetches because the neighbours are
+	// found RELATIVE to the entry: a scan of the list would be bounded, and the
+	// arrows would go dead for any article past that bound.
+	EntryNeighbours(userID string, query model.EntryQuery, entry *model.Entry) (*model.Entry, *model.Entry, error)
 	// CountEntries returns how many rows the query selects, ignoring its paging.
 	CountEntries(userID string, query model.EntryQuery) (int, error)
 	// EntryByID returns one of a user's entries.

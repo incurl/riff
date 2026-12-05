@@ -40,11 +40,18 @@ func sortDirection(direction string) string {
 	return "asc"
 }
 
-// Entries returns the entries a query selects, with their feeds resolved.
+// entryConditions builds the WHERE clause a query selects.
 //
-// Every row is scoped to the caller: the query can only ever narrow a user's
-// OWN entries, never reach across users.
-func (s *Store) Entries(userID string, query model.EntryQuery) (model.Entries, error) {
+// It is shared by Entries and EntryNeighbours on purpose: the previous/next
+// arrows must walk exactly the list the reader was looking at, and two copies of
+// these rules would eventually disagree about a filter — the arrows would then
+// offer an article the list it came from does not contain.
+//
+// The bool reports "this query cannot match anything" (a category with no feeds,
+// a reader whose feeds are all hidden). That is not an error, but it must not
+// reach the database: an empty `IN ()` is a SQL syntax error rather than an
+// empty result.
+func (s *Store) entryConditions(userID string, query model.EntryQuery) ([]dbx.Expression, bool, error) {
 	conditions := []dbx.Expression{
 		dbx.NewExp("user = {:user}", dbx.Params{"user": userID}),
 	}
@@ -73,12 +80,10 @@ func (s *Store) Entries(userID string, query model.EntryQuery) (model.Entries, e
 	if query.CategoryID != "" {
 		feedIDs, err := s.feedIDsInCategory(userID, query.CategoryID)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(feedIDs) == 0 {
-			// No feeds in the category means no entries, and an empty `IN`
-			// list is a SQL syntax error rather than an empty result.
-			return model.Entries{}, nil
+			return nil, true, nil
 		}
 		conditions = append(conditions, dbx.In("feed", listOf(feedIDs)...))
 	}
@@ -86,10 +91,10 @@ func (s *Store) Entries(userID string, query model.EntryQuery) (model.Entries, e
 	if query.GloballyVisibleOnly {
 		visibleFeedIDs, err := s.globallyVisibleFeedIDs(userID)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(visibleFeedIDs) == 0 {
-			return model.Entries{}, nil
+			return nil, true, nil
 		}
 		conditions = append(conditions, dbx.In("feed", listOf(visibleFeedIDs)...))
 	}
@@ -155,6 +160,22 @@ func (s *Store) Entries(userID string, query model.EntryQuery) (model.Entries, e
 		))
 	}
 
+	return conditions, false, nil
+}
+
+// Entries returns the entries a query selects, with their feeds resolved.
+//
+// Every row is scoped to the caller: the query can only ever narrow a user's
+// OWN entries, never reach across users.
+func (s *Store) Entries(userID string, query model.EntryQuery) (model.Entries, error) {
+	conditions, empty, err := s.entryConditions(userID, query)
+	if err != nil {
+		return nil, err
+	}
+	if empty {
+		return model.Entries{}, nil
+	}
+
 	limit := query.Limit
 	if limit <= 0 || limit > model.MaxEntryLimit {
 		limit = model.MaxEntryLimit
@@ -187,6 +208,138 @@ func (s *Store) Entries(userID string, query model.EntryQuery) (model.Entries, e
 	}
 
 	return entries, nil
+}
+
+// EntryNeighbours returns the entries adjacent to this one in a query's
+// ordering. Either may be nil at the ends of the list.
+//
+// # Why this is not a scan of the list
+//
+// The obvious implementation — fetch the scope and locate the entry in it —
+// is bounded, so it silently stops working for anything but the newest page:
+// a reader with a few hundred unread items opens an older one and both arrows
+// are disabled, which reads as "navigation is broken" rather than "you are past
+// a limit". Upstream avoids it with a `lag`/`lead` window function
+// (internal/storage/entry_pagination_builder.go); two bounded queries against
+// the same ordering give the same answer here and read plainly.
+//
+// # The cursor is (column, id), not the column alone
+//
+// A feed that publishes a batch of items stamps them with the SAME timestamp,
+// which is common. Comparing on the date alone makes every member of such a
+// batch look like it has no neighbour on either side, because the comparison
+// against an equal date is neither greater nor less. Pairing the column with the
+// record id makes the ordering total, and it matches the ORDER BY below.
+//
+// # The entry's own status cannot hide it
+//
+// The cursor bounds the search RELATIVE to the entry, so the entry never has to
+// be found in the result set. That is what makes it safe for the caller to mark
+// the entry read before asking: the arrows describe the list as it was when the
+// reader clicked, and marking read must not erase them. (Upstream needs
+// WithStatusOrEntryID for the same reason.)
+func (s *Store) EntryNeighbours(userID string, query model.EntryQuery, entry *model.Entry) (*model.Entry, *model.Entry, error) {
+	if entry == nil {
+		return nil, nil, nil
+	}
+
+	conditions, empty, err := s.entryConditions(userID, query)
+	if err != nil {
+		return nil, nil, err
+	}
+	if empty {
+		return nil, nil, nil
+	}
+
+	column := sortColumn(query.Order)
+	if column == "title" {
+		// Nothing in this module orders entries by title, and a text cursor
+		// would need its own collation rules. Keep the cursor on a date.
+		column = "published_at"
+	}
+
+	newer, err := s.adjacentEntry(userID, conditions, column, entry, true)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	older, err := s.adjacentEntry(userID, conditions, column, entry, false)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// In a newest-first list the entry above is the NEWER one; in an oldest-first
+	// list it is the older one. Upstream flips the pair the same way.
+	if sortDirection(query.Direction) == "desc" {
+		return newer, older, nil
+	}
+	return older, newer, nil
+}
+
+// adjacentEntry finds the single row next to an entry in one direction.
+//
+// `column` is a whitelisted column name from sortColumn, never caller text.
+func (s *Store) adjacentEntry(
+	userID string,
+	conditions []dbx.Expression,
+	column string,
+	entry *model.Entry,
+	wantNewer bool,
+) (*model.Entry, error) {
+	operator := ">"
+	order := []string{column + " asc", "id asc"}
+	if !wantNewer {
+		operator = "<"
+		order = []string{column + " desc", "id desc"}
+	}
+
+	expressions := make([]dbx.Expression, 0, len(conditions)+1)
+	expressions = append(expressions, conditions...)
+	expressions = append(expressions, dbx.NewExp(
+		"("+column+", id) "+operator+" ({:cursorValue}, {:cursorID})",
+		dbx.Params{"cursorValue": entryCursorValue(entry, column), "cursorID": entry.ID},
+	))
+
+	records := []*core.Record{}
+	// OrderBy takes one term PER COLUMN: a single "a asc, b asc" string is
+	// quoted as one column name and the query fails with
+	// "no such column: a asc, b".
+	neighbourQuery := s.app.RecordQuery(collectionEntries).
+		Where(dbx.And(expressions...)).
+		OrderBy(order...).
+		Limit(1)
+
+	if err := neighbourQuery.All(&records); err != nil {
+		return nil, errors.Wrap(err, "miniflux: could not find the neighbouring entry")
+	}
+
+	if len(records) == 0 {
+		return nil, nil
+	}
+
+	neighbour := recordToEntry(records[0])
+	// The arrow needs a title and an id, not an article body.
+	neighbour.Content = ""
+
+	if err := s.attachFeeds(userID, model.Entries{neighbour}); err != nil {
+		return nil, err
+	}
+
+	return neighbour, nil
+}
+
+// entryCursorValue is the entry's value for the column it is being ordered by,
+// in the same text form the column is stored as, so the comparison is the one
+// the index can serve.
+func entryCursorValue(entry *model.Entry, column string) string {
+	switch column {
+	case "changed_at":
+		return entry.ChangedAt.UTC().Format(pocketBaseDateLayout)
+	case "created":
+		return entry.CreatedAt.UTC().Format(pocketBaseDateLayout)
+	default:
+		return entry.Date.UTC().Format(pocketBaseDateLayout)
+	}
 }
 
 // CountEntries returns how many rows a query selects, ignoring its paging.
