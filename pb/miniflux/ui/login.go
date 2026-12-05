@@ -38,14 +38,12 @@ func (s *Server) loginHandler(e *core.RequestEvent) error {
 		return e.Redirect(http.StatusFound, s.routePath("/unread"))
 	}
 
-	csrf, err := newCSRFToken()
-	if err != nil {
-		return e.InternalServerError(err.Error(), nil)
-	}
-	s.setCSRFCookie(e, csrf)
-
+	// The CSRF token AND its cookie are both minted by newView, and the form
+	// reads `.csrf` from it. Minting a second one here would send TWO
+	// `Set-Cookie: miniflux_csrf` headers: the browser keeps the last and the form
+	// field would carry the first, so the double submit could never match. The
+	// httptest-based suite would not notice, because it reads the first cookie.
 	view := s.newView(e, nil)
-	view.Set("csrf", csrf)
 	view.Set("redirectURL", redirectSafe(loginRedirectTarget(e)))
 	// The form's zero value, so the template's value attributes render empty.
 	view.Set("form", map[string]string{"Username": "", "Password": ""})
@@ -125,14 +123,10 @@ func (s *Server) logoutHandler(e *core.RequestEvent) error {
 // showing an error page would lose what the reader typed. The message is what
 // tells them it failed.
 func (s *Server) renderLoginError(e *core.RequestEvent, message, redirectTo, username string) error {
-	csrf, err := newCSRFToken()
-	if err != nil {
-		return e.InternalServerError(err.Error(), nil)
-	}
-	s.setCSRFCookie(e, csrf)
-
+	// Same rule as loginHandler: newView owns the token and its cookie. A second
+	// mint here would leave the form carrying a token the browser does not hold,
+	// so the reader's NEXT attempt would fail on the double submit.
 	view := s.newView(e, nil)
-	view.Set("csrf", csrf)
 	view.Set("redirectURL", redirectSafe(redirectTo))
 	view.Set("errorMessage", message)
 	view.Set("form", map[string]string{"Username": username, "Password": ""})

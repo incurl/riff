@@ -186,3 +186,53 @@ func TestLogout_ClearsTheCookieAtThePathItWasSetWith(t *testing.T) {
 	assert.Empty(t, cleared.Value)
 	assert.Negative(t, cleared.MaxAge, "a negative MaxAge is what expires it")
 }
+
+// TestCSRF_OneCookieAndTheFormMatchesIt pins the invariant that a double submit
+// depends on, and that two separate bugs each broke.
+//
+// A response may carry `miniflux_csrf` more than once (one page minting its own
+// token on top of newView's), and a browser keeps the LAST. Meanwhile the form
+// echoes whichever token the handler chose. If those two disagree the reader can
+// never pass the check — and an httptest-based suite will not notice, because
+// `Result().Cookies()` hands back the FIRST.
+//
+// So this asserts on the LAST cookie, which is the one a browser keeps.
+func TestCSRF_OneCookieAndTheFormMatchesIt(t *testing.T) {
+	app := newTestApp(t)
+	store := NewStore(app)
+	user := newTestUser(t, app, "reader")
+	testCategory(t, store, user.Id)
+
+	mux := mountTestModule(t, app)
+
+	for _, path := range []string{"/flux/login", "/flux/category/create"} {
+		t.Run(path, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			if path != "/flux/login" {
+				request.AddCookie(signIn(t, mux))
+			}
+
+			recorder := httptest.NewRecorder()
+			mux.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+			var csrfCookies []string
+			for _, cookie := range recorder.Result().Cookies() {
+				if cookie.Name == "miniflux_csrf" {
+					csrfCookies = append(csrfCookies, cookie.Value)
+				}
+			}
+
+			require.NotEmpty(t, csrfCookies, "the page must hand the browser a CSRF cookie")
+			assert.Len(t, csrfCookies, 1,
+				"one page must set the cookie ONCE; a second Set-Cookie means the browser and the form disagree")
+
+			match := csrfInputPattern.FindStringSubmatch(recorder.Body.String())
+			if len(match) == 2 {
+				// The browser keeps the last one. The form must echo that one.
+				assert.Equal(t, csrfCookies[len(csrfCookies)-1], match[1],
+					"the form's token must be the cookie the browser keeps")
+			}
+		})
+	}
+}
