@@ -29,6 +29,9 @@ type entryListPage struct {
 	route string
 	// query is the filter, without its paging.
 	query model.EntryQuery
+	// extra carries the page-specific values a template reads beyond the
+	// shared list ones — `category_entries` needs `.category`, for example.
+	extra map[string]any
 }
 
 // renderEntryList renders one of the list pages.
@@ -85,6 +88,10 @@ func (s *Server) renderEntryList(e *core.RequestEvent, page entryListPage) error
 	view.Set("total", total)
 	view.Set("countUnread", countUnread(s, user.ID))
 	view.Set("pagination", getPagination(s.routePath(page.route), total, offset, perPage))
+
+	for name, value := range page.extra {
+		view.Set(name, value)
+	}
 
 	return view.render(page.name)
 }

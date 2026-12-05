@@ -139,3 +139,33 @@ func (a *uiStore) CategoryByTitle(userID, title string) (*model.Category, error)
 func (a *uiStore) CreateCategory(category *model.Category) error {
 	return a.store.CreateCategory(category)
 }
+
+// Category returns one of a reader's categories.
+func (a *uiStore) Category(userID, categoryID string) (*model.Category, error) {
+	return a.store.Category(userID, categoryID)
+}
+
+// UpdateCategory renames a category.
+func (a *uiStore) UpdateCategory(category *model.Category) error {
+	return a.store.UpdateCategory(category)
+}
+
+// RemoveCategory deletes a category and its feeds.
+func (a *uiStore) RemoveCategory(userID, categoryID string) error {
+	return a.store.RemoveCategory(userID, categoryID)
+}
+
+// AnotherCategoryExists reports whether the title is taken by a DIFFERENT row.
+func (a *uiStore) AnotherCategoryExists(userID, categoryID, title string) (bool, error) {
+	return a.store.AnotherCategoryExists(userID, categoryID, title)
+}
+
+// UpdateFeed saves a feed's changed settings.
+func (a *uiStore) UpdateFeed(feed *model.Feed) error {
+	return a.store.UpdateFeed(feed)
+}
+
+// RemoveFeed deletes a feed and its entries.
+func (a *uiStore) RemoveFeed(userID, feedID string) error {
+	return a.store.RemoveFeed(userID, feedID)
+}

@@ -86,6 +86,18 @@ func (s *Server) categoriesHandler(e *core.RequestEvent) error {
 		entry.UnreadCount += feed.UnreadCount
 	}
 
+	// The template renders the counts OFF THE CATEGORY (`deRef .TotalUnread`), not
+	// off the `counts` map, so the same numbers are written back onto the rows. The
+	// map stays because the per-feed grouping above is keyed by it.
+	for index := range categories {
+		if entry, ok := counts[categories[index].ID]; ok {
+			feedCount := entry.FeedCount
+			unread := entry.UnreadCount
+			categories[index].FeedCount = &feedCount
+			categories[index].TotalUnread = &unread
+		}
+	}
+
 	view := s.newView(e, user)
 	view.Set("menu", "categories")
 	view.Set("categories", categories)

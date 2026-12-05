@@ -73,4 +73,25 @@ type Store interface {
 	CategoryByTitle(userID, title string) (*model.Category, error)
 	// CreateCategory inserts a category an import needed.
 	CreateCategory(category *model.Category) error
+
+	// The category-management methods the category pages need.
+	//
+	// They are declared here rather than reached for through `CategoryByTitle`
+	// because the pages operate on an id: a reader who renames a category must
+	// not be found by a title that is about to change.
+
+	// Category returns one of a reader's categories.
+	Category(userID, categoryID string) (*model.Category, error)
+	// UpdateCategory saves a renamed category.
+	UpdateCategory(category *model.Category) error
+	// RemoveCategory deletes a category and its feeds.
+	RemoveCategory(userID, categoryID string) error
+	// AnotherCategoryExists reports whether a title is taken by a DIFFERENT row,
+	// so a rename to the row's own current title is allowed.
+	AnotherCategoryExists(userID, categoryID, title string) (bool, error)
+
+	// UpdateFeed saves a feed's changed settings.
+	UpdateFeed(feed *model.Feed) error
+	// RemoveFeed deletes a feed and its entries.
+	RemoveFeed(userID, feedID string) error
 }

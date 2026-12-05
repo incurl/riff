@@ -68,6 +68,19 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	// would land in an unrelated application, which reads as a broken UI.
 	r.GET(prefix+"/feeds", s.feedsHandler)
 	r.GET(prefix+"/categories", s.categoriesHandler)
+
+	// The category list's own links: create, rename, remove, and the two pages
+	// scoped to one category. Every one of them was missing, and an unmounted
+	// path under /flux/ answers the reader's root handler instead of a 404 — so
+	// "Add category" looked like a button that does nothing.
+	r.GET(prefix+"/category/create", s.createCategoryPageHandler)
+	r.POST(prefix+"/category/save", s.createCategoryHandler)
+	r.GET(prefix+"/category/{categoryID}/edit", s.editCategoryPageHandler)
+	r.POST(prefix+"/category/{categoryID}/update", s.updateCategoryHandler)
+	r.POST(prefix+"/category/{categoryID}/remove", s.removeCategoryHandler)
+	r.POST(prefix+"/category/{categoryID}/mark-all-as-read", s.markCategoryReadHandler)
+	r.GET(prefix+"/category/{categoryID}/entries", s.categoryEntriesPageHandler)
+	r.GET(prefix+"/category/{categoryID}/feeds", s.categoryFeedsPageHandler)
 	r.GET(prefix+"/settings", s.settingsHandler)
 	r.GET(prefix+"/subscribe", s.subscribeHandler)
 	r.POST(prefix+"/subscribe", s.subscribeSubmit)

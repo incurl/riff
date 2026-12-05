@@ -88,11 +88,31 @@ func (f *funcMap) Map() template.FuncMap {
 		"hasAuthProxy": func() bool {
 			return false // this port has no auth proxy
 		},
+		// routePath builds an absolute link under the module's mount point.
+		//
+		// # The numeric verb is normalised, and that is load-bearing
+		//
+		// Upstream's record ids are int64, so its templates spell every id
+		// `%d` — `/category/%d/entries`, `/feed/%d/edit`, `/entry/star/%d`. This
+		// port's ids are PocketBase record ids: STRINGS. Handing a string to
+		// `%d` does not fail loudly, it renders Go's error marker, so the link
+		// becomes `/flux/category/%!d(string=abc123)/entries` and every category
+		// and feed link on every page is broken while the page itself renders
+		// perfectly. Normalising the verb to `%s` and stringifying the arguments
+		// keeps upstream's templates untouched, which is the point of porting
+		// them.
 		"routePath": func(format string, args ...any) string {
-			if len(args) > 0 {
-				return f.basePath + fmt.Sprintf(format, args...)
+			if len(args) == 0 {
+				return f.basePath + format
 			}
-			return f.basePath + format
+
+			normalised := strings.ReplaceAll(format, "%d", "%s")
+			values := make([]any, len(args))
+			for index, arg := range args {
+				values[index] = fmt.Sprint(arg)
+			}
+
+			return f.basePath + fmt.Sprintf(normalised, values...)
 		},
 		"untrustedURL": untrustedURL,
 		"safeCSS": func(str string) template.CSS {
@@ -127,9 +147,17 @@ func (f *funcMap) Map() template.FuncMap {
 		"theme_color": model.ThemeColor,
 		"iconPath":    f.iconPath,
 		"icon":        f.iconFunc(),
-		"deRef":       func(i *int) int { return *i },
-		"duration":    duration,
-		"urlEncode":   url.PathEscape,
+		"deRef": func(i *int) int {
+			// A nil counter is how the model says "not computed" — the category
+			// list omits its counts unless asked. Dereferencing it panicked, which
+			// took the whole page down for a value that is legitimately absent.
+			if i == nil {
+				return 0
+			}
+			return *i
+		},
+		"duration":  duration,
+		"urlEncode": url.PathEscape,
 		"subtract": func(a, b int) int {
 			return a - b
 		},

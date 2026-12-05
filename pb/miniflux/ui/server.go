@@ -166,12 +166,18 @@ func (s *Server) newView(e *core.RequestEvent, user *model.User) *view {
 	// keeps the rendered markup identical whether or not a handler set it.
 	v.Set("flashErrorMessage", "")
 	v.Set("flashSuccessMessage", "")
-	// The layout's logout form posts a CSRF token on EVERY page, and an unset
-	// value renders as "<no value>" in the markup. The login page mints a real
-	// one; elsewhere a fresh token is enough, because the logout POST is the only
-	// form that carries it.
-	csrf, _ := newCSRFToken()
-	v.Set("csrf", csrf)
+	// The layout's logout form posts a CSRF token on EVERY page, and so does
+	// every create/edit form, so the token is minted here rather than per page.
+	//
+	// THE COOKIE IS SET HERE TOO, and that is the half that makes it work: the
+	// double submit compares the submitted field against a COOKIE, so a page that
+	// rendered a token without handing the browser one could never pass its own
+	// check — every form POST answered "invalid CSRF token". Only the login page
+	// used to set the cookie, which is why only login ever worked.
+	if csrf, err := newCSRFToken(); err == nil {
+		v.Set("csrf", csrf)
+		s.setCSRFCookie(e, csrf)
+	}
 
 	return v
 }
