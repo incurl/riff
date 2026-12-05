@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	connectrpc.com/connect/v2 v2.0.2
 	github.com/PuerkitoBio/goquery v1.14.0
+	github.com/andybalholm/brotli v1.3.0
 	github.com/andybalholm/cascadia v1.3.5
 	github.com/centrifugal/centrifuge v0.40.1
 	github.com/disintegration/imaging v1.6.2
@@ -30,6 +31,7 @@ require (
 	google.golang.org/genproto/googleapis/api v0.0.0-20261118221215-c8830f628b3f
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
+	miniflux.app/v2 v2.3.6
 )
 
 require (
