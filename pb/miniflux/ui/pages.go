@@ -79,6 +79,10 @@ func (s *Server) renderEntryList(e *core.RequestEvent, page entryListPage) error
 	view := s.newView(e, user)
 	view.Set("entries", entries)
 	view.Set("menu", page.menu)
+	// The page header renders the total at the top level, and the pagination
+	// controls read it off the pagination struct: the same number, read in two
+	// places the template does not share.
+	view.Set("total", total)
 	view.Set("countUnread", countUnread(s, user.ID))
 	view.Set("pagination", getPagination(s.routePath(page.route), total, offset, perPage))
 
@@ -178,6 +182,7 @@ func (s *Server) searchHandler(e *core.RequestEvent) error {
 	view := s.newView(e, user)
 	view.Set("entries", entries)
 	view.Set("menu", page.menu)
+	view.Set("total", total)
 	view.Set("searchQuery", term)
 	view.Set("countUnread", countUnread(s, user.ID))
 	view.Set("pagination", pager)

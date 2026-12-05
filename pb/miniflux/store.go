@@ -422,6 +422,9 @@ func recordToIcon(record *core.Record) *model.Icon {
 		Hash:       record.GetString("hash"),
 		MimeType:   record.GetString("mime_type"),
 		ExternalID: record.GetString("external_id"),
+		// Presence flag and the id the icon route serves — see model.Icon.
+		IconID:         1,
+		ExternalIconID: record.Id,
 	}
 
 	if encoded := record.GetString("content"); encoded != "" {

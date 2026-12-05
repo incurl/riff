@@ -451,6 +451,18 @@ type Icon struct {
 	MimeType   string `json:"mime_type"`
 	Content    []byte `json:"-"`
 	ExternalID string `json:"external_id"`
+
+	// IconID is a PRESENCE FLAG, not an id: 1 when the feed has an icon, 0 when
+	// it does not.
+	//
+	// Upstream's ids are int64 and its feed list compares `gt .Icon.IconID 0` to
+	// decide whether to draw the favicon. This port's ids are strings, so a
+	// string there would be an invalid comparison and would take the whole page
+	// down; the flag keeps the template's test meaningful.
+	IconID int `json:"icon_id"`
+	// ExternalIconID is the id the `/feed-icon/{id}` route serves, which is this
+	// port's record id.
+	ExternalIconID string `json:"external_icon_id"`
 }
 
 // User is a reader's preferences.

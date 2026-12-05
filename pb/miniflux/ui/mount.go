@@ -62,6 +62,16 @@ func (s *Server) Mount(r *router.Router[*core.RequestEvent]) {
 	r.GET(prefix+"/import", s.opmlImportPageHandler)
 	r.POST(prefix+"/upload", s.opmlUploadHandler)
 
+	// --- the management pages ----------------------------------------
+	// These are the sidebar's remaining destinations. They are mounted because
+	// a link that is not answers with the SPA shell: a reader clicking "Feeds"
+	// would land in an unrelated application, which reads as a broken UI.
+	r.GET(prefix+"/feeds", s.feedsHandler)
+	r.GET(prefix+"/categories", s.categoriesHandler)
+	r.GET(prefix+"/settings", s.settingsHandler)
+	r.GET(prefix+"/subscribe", s.subscribeHandler)
+	r.POST(prefix+"/subscribe", s.subscribeSubmit)
+
 	// --- About -------------------------------------------------------
 	r.GET(prefix+"/about", s.aboutHandler)
 }

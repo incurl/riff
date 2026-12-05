@@ -58,6 +58,7 @@ func (m *Module) mountUI(r *router.Router[*core.RequestEvent]) error {
 		APIEnabled:              true,
 		MediaProxyMode:          m.settings.MediaProxyMode,
 		MediaProxyResourceTypes: m.settings.MediaProxyResourceTypes,
+		DefaultUserAgent:        m.settings.UserAgent,
 	})
 	if err != nil {
 		return errors.Wrap(err, "miniflux: could not build the web interface")

@@ -32,6 +32,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/incurl/riff/pb/miniflux/locale"
 	"github.com/incurl/riff/pb/miniflux/model"
 	"github.com/incurl/riff/pb/miniflux/template"
 	"github.com/incurl/riff/pb/miniflux/ui/static"
@@ -51,6 +52,9 @@ type Options struct {
 	// The media proxy's settings.
 	MediaProxyMode          string
 	MediaProxyResourceTypes []string
+	// The reference User-Agent that a new subscription's form shows as a
+	// placeholder. It is optional per feed, so the form only needs the default.
+	DefaultUserAgent string
 }
 
 // Server is the reader's web interface.
@@ -162,6 +166,12 @@ func (s *Server) newView(e *core.RequestEvent, user *model.User) *view {
 	// keeps the rendered markup identical whether or not a handler set it.
 	v.Set("flashErrorMessage", "")
 	v.Set("flashSuccessMessage", "")
+	// The layout's logout form posts a CSRF token on EVERY page, and an unset
+	// value renders as "<no value>" in the markup. The login page mints a real
+	// one; elsewhere a fresh token is enough, because the logout POST is the only
+	// form that carries it.
+	csrf, _ := newCSRFToken()
+	v.Set("csrf", csrf)
 
 	return v
 }
@@ -259,4 +269,13 @@ func newNonce() string {
 		return ""
 	}
 	return hex.EncodeToString(buffer)
+}
+
+// localeAvailable returns the translation catalogues this port ships.
+//
+// It is the locale package's own list, so the settings page offers a language
+// exactly when a catalogue exists for it: a selector offering a language with no
+// catalogue would render every label as its raw key.
+func localeAvailable() map[string]string {
+	return locale.AvailableLanguages
 }
