@@ -167,6 +167,59 @@ right for their caller, so neither was bent to match the other: `adapter.go` and
 `ui_store.go` are where they meet, with compile-time assertions so a change to
 any reader's contract fails there rather than deep in a refresh.
 
+## MINIFLUX, PART THREE: AN UNMOUNTED LINK IS NOT A 404 (2026-12-05)
+
+The layout links ten destinations. Six were mounted. The other four
+(`/feeds`, `/categories`, `/settings`, `/subscribe`) were not — and in
+this app an unmounted `/flux/...` path does not 404: the SPA catch-all
+is the least specific route in the mux and answers it with the Memos
+`index.html` and a 200. So a reader clicking "Feeds" left the reader
+and landed in an unrelated application, with a clean console.
+
+That is the failure this codebase has hit before (the wiki's
+`/api/user-settings`, the forum's admin payload): the shape of the bug
+is "a route that is not mounted answers 200 with the wrong program",
+and it can only be caught by asserting on the BODY, never the status.
+`TestUINav_EverySidebarLinkRenders` therefore checks both: a 200 AND
+that the markup carries the Miniflux layout (`header-menu`, and a
+`/flux/unread` link). A status-only assertion passes against the SPA.
+
+### `html/template` checks nothing at build time
+
+Three of the four new pages 500'd on their first render, all for the
+same reason as the first five: a map key the template compares or
+dereferences. `html/template` is silent about a MISSING key right up
+until the operator it is applied to demands a type — so the page
+renders or dies on the SHAPE of the data, and nothing in the build
+notices.
+
+  - **`.total` is read in two shapes.** The page header renders it at
+the TOP level (the shared `page_header` partial is passed a `dict` and
+  type-checks an int) while the pagination controls read it off the
+  pagination struct. The list pages set both, and a comment says why:
+  they are the same number read in two places the template does not
+  share.
+  - **Every page needs `.csrf`**, because the layout's logout form posts
+  it. Unset, it renders as `<no value>` in the markup — not an error,
+  which is why it survived the earlier pages.
+  - **`model.Icon.IconID` is a PRESENCE FLAG, not an id** (`1` when the
+  feed has an icon, `0` otherwise). The feed list decides whether to
+  draw a favicon with `gt .Icon.IconID 0`, and that comparison is
+  against an int. Upstream's ids are int64 so its field is genuinely an
+  id; this port's ids are strings, so a string there is an invalid
+  comparison that takes the whole page down. `ExternalIconID` carries
+  the id the `/feed-icon/{id}` route actually serves.
+
+### Two tallies are computed in Go, not in the template
+
+The category page shows a feed count and an unread count per category.
+The obvious template does that by walking the feed list once per
+category, which is quadratic in the number of categories; the handler
+groups them in one pass instead. The same reasoning already decided
+the feeds page's error count — it is the number `/flux/status`
+reports, computed from the rows rather than stored.
+
+
 ## A BOUND THAT MUST BE ENABLED IS OFF WHEN NEEDED (2026-12-04)
 
 A Fly.io machine became unusable with no error anywhere. The cause was not

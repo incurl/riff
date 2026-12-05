@@ -139,6 +139,25 @@
 		}
 	}
 
+	# /flux/* is the Miniflux reader module, a SIBLING of /memos/ — the
+	# public URL is https://<host>/flux/, not https://<host>/memos/flux/.
+	#
+	# The path is NOT rewritten: riff mounts the reader at /flux on its own
+	# listener, and its templates build ABSOLUTE /flux/... URLs from the
+	# module's base path (routePath). A handle_path that stripped /flux
+	# would make riff answer /unread — the SPA's route — for a page that
+	# asked for /flux/unread.
+	@flux {
+		path /flux
+		path /flux/*
+	}
+	handle @flux {
+		reverse_proxy localhost:8090 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
 	# RIFF'S OWN SURFACE at the host root: /_/ is the PocketBase dashboard
 	# (admin UI), /api/* its REST API, and /mcp the MCP endpoint. They are
 	# the same handlers the /memos/* block above reaches through its prefix

@@ -217,6 +217,7 @@ func main() {
 			mountPaths := proxy.MountPaths{
 				Forum: prof.ForumBasePath,
 				Wiki:  leafwiki.DefaultPrefix,
+				Flux:  miniflux.DefaultPrefix,
 				Bark:  bark.DefaultPrefix,
 				SPA:   "/memos",
 			}

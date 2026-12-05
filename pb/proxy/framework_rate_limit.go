@@ -22,6 +22,9 @@ type MountPaths struct {
 	// Wiki is the wiki's mount path (its default is "/wiki").
 	Wiki string
 
+	// Flux is the Miniflux reader's mount path (its default is "/flux").
+	Flux string
+
 	// Bark is the Bark extension's mount path (its default is "/bark").
 	Bark string
 
@@ -50,6 +53,7 @@ type MountPaths struct {
 func frameworkRateLimitRules(paths MountPaths) []core.RateLimitRule {
 	forumPath := normalizeMountPath(paths.Forum, "/forum")
 	wikiPath := normalizeMountPath(paths.Wiki, "/wiki")
+	fluxPath := normalizeMountPath(paths.Flux, "/flux")
 	barkPath := normalizeMountPath(paths.Bark, bark.DefaultPrefix)
 	spaPath := normalizeMountPath(paths.SPA, "/memos")
 
@@ -80,6 +84,16 @@ func frameworkRateLimitRules(paths MountPaths) []core.RateLimitRule {
 		{Label: "PUT " + wikiPath + "/api/branding", MaxRequests: 20, Duration: 60},
 		{Label: "POST " + wikiPath + "/api/branding/", MaxRequests: 20, Duration: 60},
 		{Label: "DELETE " + wikiPath + "/api/branding/", MaxRequests: 20, Duration: 60},
+
+		// The reader's login (pb/miniflux/ui mints a PocketBase session from
+		// its own form) and its subscription create, which is the one route
+		// there that reaches out to a third-party site on the caller's word.
+		//
+		// The Form POST is spelled without the trailing slash because it is
+		// an exact route; the GET of the same path is the form itself and is
+		// not throttled — a reader reloading a form is not a guesser.
+		{Label: "POST " + fluxPath + "/login", MaxRequests: 20, Duration: 60},
+		{Label: "POST " + fluxPath + "/subscribe", MaxRequests: 30, Duration: 60},
 
 		// Bark: the device registration and the push. Both are the softest
 		// endpoints in the binary — an open registration endpoint and a

@@ -224,6 +224,19 @@
 		import proxy
 	}
 
+	# 2c-bis. /flux/*: the Miniflux reader, mounted by riff at /flux INSIDE
+	# the listener — also a SIBLING of /memos. `handle`, not handle_path:
+	# the reader's templates build ABSOLUTE /flux/... URLs from the
+	# module's base path, so stripping the prefix would make riff answer
+	# /unread (the Memos SPA's route) for a page that asked for
+	# /flux/unread.
+	handle /flux {
+		redir * /flux/ 308
+	}
+	handle /flux/* {
+		import proxy
+	}
+
 	# 2d. PocketBase's OWN endpoints, at the host root: /_/ is the
 	# dashboard (admin UI) and /api/* the REST API. They are the same
 	# handlers the /memos/* prefix strip reaches at /memos/_/ and
@@ -319,7 +332,7 @@
 	# configured with, and a 308 into /memos/mcp is a URL it never asked
 	# for — one that a strict client will not follow with the body intact.
 	@spa {
-		not path / /memos /memos/* /community /community/* /wiki /wiki/* /forum /forum/* /_ /_/* /api /api/* /mcp /mcp/* /assets /assets/* /docs /docs/* /download /download/* /firmware /firmware/* /hardware /hardware/* /reader /reader/* /workflow /workflow/* /youtube /youtube/* /favicon.svg /CNAME /index.html
+		not path / /memos /memos/* /community /community/* /wiki /wiki/* /forum /forum/* /flux /flux/* /_ /_/* /api /api/* /mcp /mcp/* /assets /assets/* /docs /docs/* /download /download/* /firmware /firmware/* /hardware /hardware/* /reader /reader/* /workflow /workflow/* /youtube /youtube/* /favicon.svg /CNAME /index.html
 	}
 	handle @spa {
 		redir * /memos{uri} 308
