@@ -589,7 +589,7 @@ function markPageAsReadAction() {
     const items = getVisibleEntries();
     if (items.length === 0) return;
 
-    const entryIDs = items.map((element) => parseInt(element.dataset.id, 10));
+    const entryIDs = items.map((element) => element.dataset.id);
 
     // Batch DOM writes after all reads
     items.forEach((element) => element.classList.add("item-status-read"));
@@ -642,7 +642,7 @@ function handleEntryStatus(navigationDirection, element, setToRead) {
  * @param {boolean} toasting If true, show a toast notification after toggling the status.
  */
 function toggleEntryStatus(element, toasting) {
-    const entryID = parseInt(element.dataset.id, 10);
+    const entryID = element.dataset.id;
     const buttonElement = element.querySelector(":is(a, button)[data-toggle-status]");
     if (!buttonElement) return;
 
@@ -857,7 +857,7 @@ function openOriginalLinkFromListView() {
 
     // Mark as read if currently unread
     if (currentItem.classList.replace("item-status-unread", "item-status-read")) {
-        const entryID = parseInt(currentItem.dataset.id, 10);
+        const entryID = currentItem.dataset.id;
         updateEntriesStatus([entryID], "read");
     }
 }

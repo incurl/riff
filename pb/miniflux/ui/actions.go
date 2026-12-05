@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -37,6 +38,22 @@ func (s *Server) toggleStarHandler(e *core.RequestEvent) error {
 //
 // The list pages post the WHOLE VISIBLE SET, which is how "mark all as read"
 // works without a second endpoint: the form carries the ids it rendered.
+// updateEntriesStatusHandler sets the read state of a set of entries.
+//
+// # The wire format is the SCRIPT's, and it is JSON both ways
+//
+// `app.js::updateEntriesStatus` sends `{entry_ids: [...], status: "read"}` as a JSON
+// body and reads the response as a bare NUMBER — the count of entries that actually
+// changed — which it uses to adjust the unread counter without a reload. A handler
+// that reads FORM values sees an empty status and answers 400, and one that
+// redirects gives the script HTML where it expects a number; either way the entry
+// stays unread on screen, which is what "entries read not marked accordingly"
+// looked like.
+//
+// The ids are STRINGS here. Upstream's script parsed them as integers, so
+// `parseInt("jpz1bx2a0itw5h2", 10)` was NaN — JSON `null` — and the server was
+// asked to mark an entry that does not exist. Both halves had to change; this is the
+// handler's.
 func (s *Server) updateEntriesStatusHandler(e *core.RequestEvent) error {
 	if !s.checkFormCSRF(e) {
 		return e.ForbiddenError("invalid CSRF token", nil)
@@ -46,25 +63,28 @@ func (s *Server) updateEntriesStatusHandler(e *core.RequestEvent) error {
 		return nil
 	}
 
-	if err := e.Request.ParseForm(); err != nil {
-		return e.BadRequestError("invalid form", nil)
+	var body struct {
+		EntryIDs []string `json:"entry_ids"`
+		Status   string   `json:"status"`
+	}
+	if decodeErr := json.NewDecoder(e.Request.Body).Decode(&body); decodeErr != nil {
+		return e.BadRequestError("invalid request body", nil)
 	}
 
-	status := e.Request.PostFormValue("status")
-	if status != model.EntryStatusRead && status != model.EntryStatusUnread {
+	if body.Status != model.EntryStatusRead && body.Status != model.EntryStatusUnread {
 		return e.BadRequestError("invalid status", nil)
 	}
 
-	// `entry_ids` is the repeated field the forms emit. An empty list is a
-	// no-op rather than an error: a page with no entries still renders the form.
-	entryIDs := e.Request.PostForm["entry_ids"]
-	if len(entryIDs) > 0 {
-		if _, err := s.store.SetEntriesStatus(user.ID, entryIDs, status); err != nil {
-			return e.InternalServerError(err.Error(), nil)
-		}
+	// An empty list is a no-op rather than an error: a page with no entries still
+	// renders the control, and the answer is legitimately zero.
+	changed, err := s.store.SetEntriesStatus(user.ID, body.EntryIDs, body.Status)
+	if err != nil {
+		return e.InternalServerError(err.Error(), nil)
 	}
 
-	return e.Redirect(http.StatusFound, s.backTo(e))
+	// A bare number, because that is what the script reads.
+	s.writeJSON(e, http.StatusOK, changed)
+	return nil
 }
 
 // shareEntryHandler mints an entry's share link.
