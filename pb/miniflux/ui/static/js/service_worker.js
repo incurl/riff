@@ -4,6 +4,15 @@
 const OFFLINE_VERSION = 1;
 const CACHE_NAME = "offline";
 
+// The offline page, resolved against this worker's SCOPE rather than written out.
+//
+// The reader is mounted under a configurable base path (`/flux` by default, and
+// moved by an operator), so a hardcoded "/offline" points at the wrong place on any
+// deployment that is not the default. It was in fact not defined at all — the
+// reference below threw `OFFLINE_URL is not defined` during install, so the worker
+// never installed and the offline page never existed.
+const OFFLINE_URL = new URL("offline", self.registration.scope).href;
+
 self.addEventListener("install", (event) => {
     event.waitUntil(
         (async () => {

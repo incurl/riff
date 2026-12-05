@@ -71,12 +71,26 @@ func (*Server) stylesheetHandler(e *core.RequestEvent) error {
 }
 
 // javascriptHandler serves a JavaScript bundle.
-func (*Server) javascriptHandler(e *core.RequestEvent) error {
+func (s *Server) javascriptHandler(e *core.RequestEvent) error {
 	filename := e.Request.PathValue("filename")
 	bundle, found := static.JavascriptBundles[filename]
 	if !found {
 		return e.NotFoundError("script not found", nil)
 	}
+
+	// # The service worker needs its scope GRANTED, not just requested
+	//
+	// A worker may only control requests under its scope, and the default scope is
+	// the directory it was served from — here `/flux/js/<checksum>/`, which covers no
+	// page at all. The registration asks for the reader's base path instead, and the
+	// browser REFUSES that with a SecurityError unless this header allows it. Without
+	// the header the worker never registers, so nothing is cached and the offline
+	// page never appears — all silently, because the registration's `.catch` only
+	// logs.
+	if filename == "service-worker.js" {
+		e.Response.Header().Set("Service-Worker-Allowed", s.routePath("/"))
+	}
+
 	return serveBundle(e, e.Request.PathValue("checksum"), bundle.Checksum,
 		"text/javascript; charset=utf-8", bundle.Data)
 }

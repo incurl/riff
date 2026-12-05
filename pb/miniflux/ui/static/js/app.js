@@ -1126,7 +1126,12 @@ function initializeServiceWorker() {
         if (serviceWorkerURL) {
             const ttpolicy = trustedTypes.createPolicy('url', {createScriptURL: src => src});
             navigator.serviceWorker.register(ttpolicy.createScriptURL(serviceWorkerURL), {
-                type: "module"
+                type: "module",
+                // A worker controls requests only under its SCOPE, and the default
+                // scope is the directory the script was served from — here the
+                // checksum folder, which covers no page. The reader's base path is
+                // published on the body for exactly this.
+                scope: document.body.dataset.serviceWorkerScope || "/"
             }).catch((error) => {
                 console.error("Service Worker registration failed:", error);
             });
