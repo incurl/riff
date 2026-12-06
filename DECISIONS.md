@@ -128,9 +128,8 @@ outside the images directory. A function nobody calls is a guard nobody has.
 
 * **Translation, reverse-spec inference and style analysis are not ported.**
   Those are capabilities that run, not declarations that describe.
-* **The provider and stage settings have no form.** `Options.Providers` and
-  `Options.Stages` are code-only today, so an operator cannot change a model
-  without a rebuild.
+* **Translation, reverse-spec inference and style analysis are not ported.** Those
+  are capabilities that run, not declarations that describe.
 
 ### A note on the shell
 
@@ -140,6 +139,67 @@ turned `\n` inside a string literal into a real newline. The compiler caught
 every one within seconds, and the cost was low — but the lesson is that the
 escaping layer is where the bug goes, and the editor tool is the right tool
 for writing code.
+
+## THE SETTINGS LIVE IN THE MODULE'S OWN COLLECTION (2026-12-07)
+
+The InkOS module shipped unable to do the one thing it is for. `main.go` passed
+no providers, and the router was assembled ONCE at construction from `Options` —
+so `HasModel()` was false and every chapter write answered 503 "no model is
+configured". There was no way to configure one without a rebuild, because
+`Options.Providers` and `Options.Stages` were code-only.
+
+### THE ROUTER IS READ PER RUN
+
+A chapter is minutes of model calls, so one row read per run is nothing next to
+the work it gates — and it is what makes an operator's save apply to the NEXT
+CHAPTER rather than the next deploy.
+
+The code-supplied `Options` still win where they are set, so a container can ship
+with a working default and an operator can override it. `HasModel()` answers
+correctly for both, which the existing queue-worker test caught: it builds a
+module with a fake provider and asserts the answer, and a `HasModel()` that only
+read the stored settings would have failed it. The fallback is not decoration —
+it is the thing that kept a passing test honest.
+
+### THE SETTINGS ARE NOT IN `instance_settings`
+
+The payload carries a model API key — a bearer credential. `instance_settings` is
+the instance's SHARED table, read by the umbrella title, the mailer, the reader
+and the download signer. A credential belonging to one module does not belong
+there, and a reader of that table is a reader of every module's settings.
+
+Every rule on `inkos_settings` is nil, so the generic collection REST API refuses
+everybody but a superuser and the module's handler is the authority on who may
+write. A rule string a caller could probe is the wrong place to decide who may
+read a credential.
+
+### THE KEY IS NEVER RETURNED, AND AN OMITTED KEY KEEPS THE STORED ONE
+
+Both halves are the instance-settings lesson applied here, and the second half
+exists BECAUSE of the first.
+
+A read removes the key and sets `api_key_set` beside it, so a form can tell "no
+key" from "a key is stored" without ever receiving one. But that makes a form
+that read the settings and saved them back send an EMPTY key — because that is
+what it was given. Writing that verbatim would CLEAR the credential, and the next
+chapter would fail with an auth error the author never sees.
+
+Mutation-checked: removing the preservation fails the test with "an omitted key
+must keep the stored one".
+
+### A CONFIGURATION THAT WOULD FAIL AT RUN TIME IS REFUSED AT THE SAVE
+
+A stage naming a provider that does not exist surfaces MINUTES into a chapter, as
+a job failure the author reads long after the cause. Six shapes are refused at the
+save instead: a provider with no name, no base URL, a duplicate name, and a stage
+with no provider, an unknown provider, or no model.
+
+### THE CACHE IS INVALIDATED BY A RECORD HOOK
+
+A migration, a script, a direct edit and the module's own route all write the
+row, and only a record hook sees all of them. A TTL would serve a stale model for
+up to its window, and an operator who changes a model expects the change to apply
+to the next run.
 
 ## A WRAPPER THAT HIDES A CONTRACT BREAKS THE READER, NOT THE BODY (2026-12-07)
 
