@@ -4984,6 +4984,12 @@ components:
                 smtpPassword:
                     writeOnly: true
                     type: string
+                smtpPasswordSet:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        smtp_password_set indicates whether a password is stored. It is the
+                         field a client reads: the password itself is never returned.
                 fromEmail:
                     type: string
                 fromName:
@@ -5504,6 +5510,13 @@ components:
                 accessKeySecret:
                     writeOnly: true
                     type: string
+                accessKeySecretSet:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        access_key_secret_set indicates whether a secret is stored for this
+                         configuration. It is the field a client reads: the secret itself is
+                         never returned.
                 endpoint:
                     type: string
                 region:
@@ -5529,6 +5542,13 @@ components:
                 accessKeySecret:
                     writeOnly: true
                     type: string
+                accessKeySecretSet:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        access_key_secret_set indicates whether a secret is stored for this
+                         configuration. It is the field a client reads: the secret itself is
+                         never returned.
                 endpoint:
                     type: string
                 region:

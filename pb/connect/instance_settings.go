@@ -57,7 +57,7 @@ func (s *InstanceServer) GetInstanceSetting(ctx context.Context, req *v1.GetInst
 		// rather than silently returning the wrong default.
 		return nil, connect.NewError(connect.CodeNotFound, "setting not found")
 	}
-	return s.withLiveMailer(recordToInstanceSetting(row)), nil
+	return s.withLiveMailer(maskedInstanceSetting(recordToInstanceSetting(row))), nil
 }
 
 // BatchGetInstanceSettings fetches several settings in one round-trip.
@@ -92,7 +92,7 @@ func (s *InstanceServer) BatchGetInstanceSettings(ctx context.Context, req *v1.B
 			// sync, skip rather than 500.
 			continue
 		}
-		out = append(out, s.withLiveMailer(recordToInstanceSetting(row)))
+		out = append(out, s.withLiveMailer(maskedInstanceSetting(recordToInstanceSetting(row))))
 	}
 	return &v1.BatchGetInstanceSettingsResponse{Settings: out}, nil
 }
@@ -110,6 +110,19 @@ func (s *InstanceServer) UpdateInstanceSetting(ctx context.Context, req *v1.Upda
 	if err != nil {
 		return nil, err
 	}
+	// THE STORED SECRET IS PUT BACK BEFORE THE PAYLOAD IS WRITTEN.
+	//
+	// The secret fields are INPUT_ONLY, so a read masks them and a client that saves
+	// what it read sends an EMPTY secret. Writing that payload verbatim would clear
+	// the stored credential — while PocketBase's live S3 configuration kept it, so
+	// the instance would LOOK configured and the row would be empty.
+	//
+	// The stored payload is what the next boot reads, so the secret has to be in the
+	// payload that is written, not merely preserved in the live settings.
+	if existing, findErr := s.app.FindFirstRecordByFilter("instance_settings", "key={:k}", map[string]any{"k": key}); findErr == nil {
+		preserveStoredSecrets(req.GetSetting(), existing.GetString("payload"))
+	}
+
 	payload, err := marshalInstanceSettingPayload(req.GetSetting())
 	if err != nil {
 		return nil, err

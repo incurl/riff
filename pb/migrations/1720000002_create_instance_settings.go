@@ -42,9 +42,20 @@ func init() {
 			OnUpdate: true,
 		})
 
-		// List/View: public so the SPA can read settings on first paint.
-		is.ListRule = types.Pointer("")
-		is.ViewRule = types.Pointer("")
+		// List/View: SUPERUSER ONLY.
+		//
+		// These rules were public ("") with the comment "so the SPA can read
+		// settings on first paint" — but the SPA reads instance settings through
+		// the Connect surface, not through this collection's REST records route,
+		// and every in-process reader uses FindFirstRecordByFilter, which does not
+		// consult the rule engine. So the public rules served no reader and only
+		// exposed the payload: the AI api_key, the S3 secret, the SMTP password
+		// and the download signing key.
+		//
+		// See pb/migrations/2000000000_protect_instance_settings.go, which closes
+		// the same hole on instances that were created before this correction.
+		is.ListRule = types.Pointer("@request.auth.isSuperuser = true")
+		is.ViewRule = types.Pointer("@request.auth.isSuperuser = true")
 		// Mutate: superuser only. Connect goes through the record-request
 		// bridge; we additionally re-check inside the handler.
 		is.CreateRule = nil
