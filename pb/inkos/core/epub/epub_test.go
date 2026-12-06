@@ -305,3 +305,89 @@ func TestToXHTMLClosesVoidElements(t *testing.T) {
 		}
 	}
 }
+
+// TestAnImageNameCannotEscapeTheArchive pins the archive-name guard.
+//
+// The name decides where the file lands inside the archive. A name carrying a
+// separator would put the file outside the images directory, and a traversal would put
+// it anywhere at all — so the name is reduced to its base, and a name that reduces to
+// nothing is refused.
+func TestAnImageNameCannotEscapeTheArchive(t *testing.T) {
+	book := testBook()
+	book.Chapters[0].XHTML = `<p><img src="fig.png"/></p>`
+	book.Chapters[0].Images = []epub.Image{
+		{Source: "fig.png", Name: "../../escape.png", MediaType: "image/png", Data: []byte("PNG")},
+	}
+
+	reader := open(t, write(t, book))
+
+	// The file landed inside the images directory, under its base name.
+	assert := t
+	member(t, reader, "OEBPS/escape.png")
+
+	for _, file := range reader.File {
+		if file.Name == "OEBPS/../../escape.png" {
+			assert.Fatalf("the image escaped the archive: %s", file.Name)
+		}
+	}
+}
+
+// TestAnImageIsDeclaredInTheManifest pins the manifest entry.
+//
+// A file in the archive that the manifest does not name is a file the reader has no
+// reason to look at, and an image the manifest does not declare may be dropped by a
+// strict reader.
+func TestAnImageIsDeclaredInTheManifest(t *testing.T) {
+	book := testBook()
+	book.Chapters[0].XHTML = `<p><img src="fig.png"/></p>`
+	book.Chapters[0].Images = []epub.Image{
+		{Source: "fig.png", Name: "fig.png", MediaType: "image/png", Data: []byte("PNG")},
+	}
+
+	reader := open(t, write(t, book))
+
+	pkg := member(t, reader, "OEBPS/content.opf")
+	if !strings.Contains(pkg, `href="fig.png"`) {
+		t.Errorf("the manifest does not declare the image:\n%s", pkg)
+	}
+	if !strings.Contains(pkg, `media-type="image/png"`) {
+		t.Errorf("the manifest does not declare the image's type:\n%s", pkg)
+	}
+
+	// The bytes are in the archive.
+	if content := member(t, reader, "OEBPS/fig.png"); content != "PNG" {
+		t.Errorf("the image's bytes are %q, want PNG", content)
+	}
+}
+
+// TestTheSameImageInTwoChaptersIsWrittenOnce pins the deduplication.
+//
+// A cover or a recurring figure is referenced from more than one chapter, and writing
+// it twice would carry the same bytes twice under two names.
+func TestTheSameImageInTwoChaptersIsWrittenOnce(t *testing.T) {
+	book := testBook()
+	for index := range book.Chapters {
+		book.Chapters[index].XHTML = `<p><img src="fig.png"/></p>`
+		book.Chapters[index].Images = []epub.Image{
+			{Source: "fig.png", Name: "fig.png", MediaType: "image/png", Data: []byte("PNG")},
+		}
+	}
+
+	reader := open(t, write(t, book))
+
+	count := 0
+	for _, file := range reader.File {
+		if file.Name == "OEBPS/fig.png" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("the image is in the archive %d times, want 1", count)
+	}
+
+	// And the manifest declares it once.
+	pkg := member(t, reader, "OEBPS/content.opf")
+	if declared := strings.Count(pkg, `href="fig.png"`); declared != 1 {
+		t.Errorf("the manifest declares the image %d times, want 1:\n%s", declared, pkg)
+	}
+}

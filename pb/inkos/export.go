@@ -74,6 +74,11 @@ func (m *Module) exportBookHandler(e *core.RequestEvent) error {
 func (m *Module) buildEPUB(record *core.Record, chapters []storedChapter) (epub.Book, error) {
 	service := markdown.NewService()
 
+	bookDir, err := m.bookDir(record.Id)
+	if err != nil {
+		return epub.Book{}, err
+	}
+
 	rendered := make([]epub.Chapter, 0, len(chapters))
 
 	for _, chapter := range chapters {
@@ -82,12 +87,20 @@ func (m *Module) buildEPUB(record *core.Record, chapters []storedChapter) (epub.
 			return epub.Book{}, pkgerrors.Wrapf(err, "could not render chapter %d", chapter.Number)
 		}
 
+		// The references come from the MARKDOWN SOURCE, not from the rendered
+		// fragment: the extractor parses Markdown, and the fragment is HTML.
+		images := collectImages(bookDir, imageReferences(chapter.Body))
+
 		rendered = append(rendered, epub.Chapter{
 			Number: chapter.Number,
 			Title:  chapter.Title,
 			// The fragment is HTML5 (unclosed void elements), and an EPUB content
 			// document is XML: without this a chapter with a line break is a parse error.
 			XHTML: epub.ToXHTML(fragment),
+			// The images the prose refers to, read from the book's folder. A reader
+			// opens the ARCHIVE, so a reference to a file on disk would point at
+			// nothing.
+			Images: images,
 		})
 	}
 

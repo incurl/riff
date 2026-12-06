@@ -45,6 +45,12 @@ func (b Book) contentOPF() string {
 		fmt.Fprintf(&builder, "    <item id=\"%s\" href=\"%s\" media-type=\"application/xhtml+xml\"/>\n",
 			chapterID(index), chapterFileName(index, chapter.Number))
 	}
+	// Every embedded image is declared: a file in the archive that the manifest does
+	// not name is a file the reader has no reason to look at.
+	for index, image := range b.Images() {
+		fmt.Fprintf(&builder, "    <item id=\"image-%d\" href=\"%s\" media-type=\"%s\"/>\n",
+			index+1, image.Name, image.MediaType)
+	}
 	builder.WriteString("  </manifest>\n")
 
 	builder.WriteString("  <spine>\n")
@@ -87,8 +93,11 @@ func (b Book) chapterXHTML(index int, chapter Chapter) string {
 
 	// The fragment is inserted as XHTML and NOT re-escaped: it came from a renderer
 	// that escaped its own text, and escaping it again would print the markup.
+	//
+	// The image references are rewritten FIRST, so the document points at the copy
+	// inside the archive rather than at a path the reader cannot reach.
 	builder.WriteString("    ")
-	builder.WriteString(strings.TrimSpace(chapter.XHTML))
+	builder.WriteString(strings.TrimSpace(rewriteImageReferences(chapter.XHTML, chapter.Images)))
 	builder.WriteString("\n")
 
 	builder.WriteString("  </section>\n</body>\n</html>\n")

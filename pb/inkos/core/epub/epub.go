@@ -58,6 +58,31 @@ type Chapter struct {
 	// it. Callers rendering Markdown must self-close the HTML void elements — see
 	// ToXHTML.
 	XHTML string
+	// Images are the files the chapter's images point at.
+	//
+	// The chapter's XHTML refers to an image by a path the reader cannot resolve: a
+	// reader opens the archive, not the folder the book was written in. Each Image
+	// therefore carries the bytes to put IN the archive, and the writer rewrites the
+	// reference to point at the copy.
+	//
+	// An image the caller could not read is simply absent, and its reference is left
+	// alone: a broken image in a book is a blemish, while a failed export is not a
+	// book.
+	Images []Image
+}
+
+// Image is one file to embed, and the reference that points at it.
+type Image struct {
+	// Source is the path as the prose writes it, and the key a reference is matched
+	// by. It is what the writer looks for in the XHTML.
+	Source string
+	// Name is the file's name inside the archive, and what the reference is rewritten
+	// to.
+	Name string
+	// MediaType is the file's media type, which the manifest must declare.
+	MediaType string
+	// Data is the file's bytes.
+	Data []byte
 }
 
 // Book is what gets exported.
@@ -143,6 +168,21 @@ func Write(destination io.Writer, book Book) error {
 		}
 		if _, writeErr := io.WriteString(writer, entry.content); writeErr != nil {
 			return pkgerrors.Wrapf(writeErr, "inkos/epub: could not write %s", entry.name)
+		}
+	}
+
+	// The images go in AFTER the documents, so an image's member name is known before
+	// the document that references it is rendered.
+	for _, image := range book.Images() {
+		header := &zip.FileHeader{Name: image.archivePath(), Method: zip.Deflate, Modified: fixedModTime}
+		header.SetMode(0o644)
+
+		writer, createErr := archive.CreateHeader(header)
+		if createErr != nil {
+			return pkgerrors.Wrapf(createErr, "inkos/epub: could not write the image %s", image.Name)
+		}
+		if _, writeErr := writer.Write(image.Data); writeErr != nil {
+			return pkgerrors.Wrapf(writeErr, "inkos/epub: could not write the image %s", image.Name)
 		}
 	}
 

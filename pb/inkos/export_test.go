@@ -173,3 +173,100 @@ func TestExport_AnotherAccountCannotExportTheBook(t *testing.T) {
 	exported := call(t, mux, http.MethodGet, "/ink/api/books/"+bookID+"/export.epub", strangerToken, "")
 	assert.Equal(t, http.StatusNotFound, exported.Code, exported.Body.String())
 }
+
+// TestExport_AnImageIsEmbeddedAndItsReferenceRewritten pins the embedding.
+//
+// A reader opens the ARCHIVE, so a reference to a file on disk points at nothing. The
+// image must be inside the archive, the reference must point at the copy, and the
+// manifest must declare the file.
+func TestExport_AnImageIsEmbeddedAndItsReferenceRewritten(t *testing.T) {
+	app := newTestApp(t)
+	mux := mountTestModule(t, app)
+	_, token := newTestUser(t, app, "author")
+
+	bookID, bookDir := createBookForExport(t, app, mux, token)
+
+	// The picture lives in the book's assets tree, and the prose refers to it by the
+	// name the author wrote.
+	require.NoError(t, os.MkdirAll(filepath.Join(bookDir, "assets", "generated"), 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(bookDir, "assets", "generated", "fig.png"),
+		[]byte("\x89PNG\r\n\x1a\nfake"), 0o644))
+
+	seedChapter(t, bookDir, "0001.md", "# The Opening\n\nA figure:\n\n![a figure](fig.png)\n")
+
+	exported := call(t, mux, http.MethodGet, "/ink/api/books/"+bookID+"/export.epub", token, "")
+	require.Equal(t, http.StatusOK, exported.Code, exported.Body.String())
+
+	reader := openEPUB(t, exported.Body.Bytes())
+
+	// The bytes are IN the archive.
+	image := epubMember(t, reader, "OEBPS/fig.png")
+	assert.Contains(t, image, "PNG", "the image bytes must be in the archive")
+
+	// The reference points at the copy, not at the workspace path.
+	chapter := epubMember(t, reader, "OEBPS/chapter-0001.xhtml")
+	assert.Contains(t, chapter, `src="fig.png"`, "the reference must resolve inside the archive")
+	assert.NotContains(t, chapter, "assets/generated", "the reference must not name the workspace path")
+
+	// The manifest declares it, or the reader has no reason to look at the file.
+	pkg := epubMember(t, reader, "OEBPS/content.opf")
+	assert.Contains(t, pkg, `href="fig.png"`)
+	assert.Contains(t, pkg, "media-type=\"image/png\"")
+}
+
+// TestExport_AnImageThatCannotBeReadIsSkipped pins the failure mode.
+//
+// A picture the author referred to but nobody wrote is a blemish in the book, not a
+// failed export: the chapter still reads, and the reference is left as the author
+// wrote it.
+func TestExport_AnImageThatCannotBeReadIsSkipped(t *testing.T) {
+	app := newTestApp(t)
+	mux := mountTestModule(t, app)
+	_, token := newTestUser(t, app, "author")
+
+	bookID, bookDir := createBookForExport(t, app, mux, token)
+	seedChapter(t, bookDir, "0001.md", "# The Opening\n\nA missing figure:\n\n![a figure](absent.png)\n")
+
+	exported := call(t, mux, http.MethodGet, "/ink/api/books/"+bookID+"/export.epub", token, "")
+	require.Equal(t, http.StatusOK, exported.Code, exported.Body.String())
+
+	reader := openEPUB(t, exported.Body.Bytes())
+	chapter := epubMember(t, reader, "OEBPS/chapter-0001.xhtml")
+	assert.Contains(t, chapter, `src="absent.png"`, "the reference must be left as the author wrote it")
+	assert.NotContains(t, epubMember(t, reader, "OEBPS/content.opf"), "absent.png")
+}
+
+// TestExport_AReferenceMayNotEscapeTheBook pins the traversal guard.
+//
+// The prose is text an author — or a model — wrote, so `../../..` must not read a file
+// outside the workspace.
+func TestExport_AReferenceMayNotEscapeTheBook(t *testing.T) {
+	app := newTestApp(t)
+	mux := mountTestModule(t, app)
+	_, token := newTestUser(t, app, "author")
+
+	bookID, bookDir := createBookForExport(t, app, mux, token)
+
+	// A file OUTSIDE the book folder, which a traversal would reach.
+	outside := filepath.Join(app.DataDir(), "storage", "inkos", "secret.png")
+	require.NoError(t, os.MkdirAll(filepath.Dir(outside), 0o755))
+	require.NoError(t, os.WriteFile(outside, []byte("SECRET"), 0o644))
+
+	seedChapter(t, bookDir, "0001.md", "# The Opening\n\n![sneaky](../../secret.png)\n")
+
+	exported := call(t, mux, http.MethodGet, "/ink/api/books/"+bookID+"/export.epub", token, "")
+	require.Equal(t, http.StatusOK, exported.Code, exported.Body.String())
+
+	reader := openEPUB(t, exported.Body.Bytes())
+	for _, file := range reader.File {
+		handle, err := file.Open()
+		require.NoError(t, err)
+		content, err := io.ReadAll(handle)
+		require.NoError(t, handle.Close())
+		require.NoError(t, err)
+
+		assert.NotContains(t, string(content), "SECRET",
+			"%s must not carry a file from outside the book", file.Name)
+	}
+}
