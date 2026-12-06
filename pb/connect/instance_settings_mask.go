@@ -49,6 +49,8 @@ func maskInstanceSettingSecrets(setting *v1.InstanceSetting) {
 		maskNotificationSecrets(value.NotificationSetting)
 	case *v1.InstanceSetting_AiSetting:
 		maskAISecrets(value.AiSetting)
+	default:
+		// A setting that carries no secret (GENERAL, TAGS, MEMO_RELATED, ACCESS).
 	}
 }
 
