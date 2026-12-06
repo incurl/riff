@@ -68,13 +68,17 @@ func member(t *testing.T, reader *zip.Reader, name string) string {
 			continue
 		}
 
+		// Closed explicitly rather than deferred: this sits inside a loop, and a stack
+		// of deferred closes would outlive the read it belongs to.
 		handle, err := file.Open()
 		if err != nil {
 			t.Fatalf("open %s: %v", name, err)
 		}
-		defer func() { _ = handle.Close() }()
 
 		content, err := io.ReadAll(handle)
+		if closeErr := handle.Close(); closeErr != nil {
+			t.Fatalf("close %s: %v", name, closeErr)
+		}
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
