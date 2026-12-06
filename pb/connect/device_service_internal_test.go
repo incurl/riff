@@ -240,9 +240,9 @@ func TestDeviceIDFromResourceName_RejectsBad(t *testing.T) {
 		"",
 		"po33-devices",
 		"po33-devices/",
-		"po33-devices/abc",                  // too short
+		"po33-devices/abc", // too short
 		"po33-devices/" + strings.Repeat("a", 16), // too long
-		"po33-devices/abc-def",              // non-alnum
+		"po33-devices/abc-def",                    // non-alnum
 		"devices/abc",
 	} {
 		_, ok := deviceIDFromResourceName(bad)

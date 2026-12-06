@@ -39,18 +39,20 @@ import (
 	stderrors "errors"
 
 	"fmt"
-	"github.com/pkg/errors"
 	"io"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/pkg/errors"
+
 	"connectrpc.com/connect/v2"
 	"github.com/pocketbase/pocketbase/core"
 
+	httpbody "google.golang.org/genproto/googleapis/api/httpbody"
+
 	"github.com/incurl/riff/internal/version"
 	v1 "github.com/incurl/riff/proto/gen/api/v1"
-	httpbody "google.golang.org/genproto/googleapis/api/httpbody"
 )
 
 // ExportMemos writes every memo the user created, with

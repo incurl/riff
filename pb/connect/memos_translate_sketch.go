@@ -181,4 +181,3 @@ func memoSketchFromShape(in *sketchShape) *v1.SketchPayload {
 	}
 	return out
 }
-

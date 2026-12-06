@@ -11,10 +11,10 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	v1 "github.com/incurl/riff/proto/gen/api/v1"
 	"github.com/incurl/riff/internal/random"
 	"github.com/incurl/riff/internal/ratelimit"
 	"github.com/incurl/riff/internal/signedurl"
+	v1 "github.com/incurl/riff/proto/gen/api/v1"
 )
 
 // SignedSketchPathPrefix is the URL prefix the

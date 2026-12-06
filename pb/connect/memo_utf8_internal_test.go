@@ -9,8 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	v1 "github.com/incurl/riff/proto/gen/api/v1"
 	"google.golang.org/protobuf/encoding/protojson"
+
+	v1 "github.com/incurl/riff/proto/gen/api/v1"
 )
 
 // TestMemoContent_UTF8SurvivesTheResponse is the regression guard for a
