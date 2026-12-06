@@ -5,6 +5,117 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## INKOS, THE WRITING PIPELINE UNDER /ink: A CHAPTER THAT WAS WRITTEN AND THEN FORGOT (2026-12-07)
+
+InkOS's writing core (https://github.com/inkos) is integrated as a module of
+this application, served under `/ink/`, on branch `module-inkos`. A book is a
+folder on disk, a chapter is prose, and a run is a sequence of model stages over
+that book. It runs in the SAME process, like every other module here.
+
+### The pipeline ran, and the prose went nowhere
+
+The first version of the chapter worker took the pipeline's accepted draft,
+counted its tokens, logged the run and returned. The draft itself lived in
+`pipeline.Result.Content` and went out of scope with the function.
+
+Every chapter this instance "wrote" was therefore gone by the next request —
+a book that could be written, and read back as empty. Nothing failed. The job
+row said "completed", the token counts were right, and the folder held the
+truth files and the state, but not the prose. A reader looking at the book saw
+a table of contents for a book with no pages in it.
+
+This is the same class of defect this repository keeps meeting: the control
+worked, the write went somewhere that nothing read, and the success was
+reported. The fix is `writeChapter` — `chapters/0001.md`, upstream's layout, so
+a workspace is readable by either implementation — written through
+`fsatomic.Commit` rather than `os.WriteFile`, because a chapter is minutes of
+model work and a half-written file is a chapter lost.
+
+### It is written BEFORE the run is recorded
+
+The order is load-bearing, and it is a deliberate trade:
+
+```
+write the prose  ->  record the run
+```
+
+A failed write RETURNS THE ERROR, so the queue retries and the pipeline runs
+again — minutes of model calls spent twice. The alternative is to record the
+run and let the write fail quietly, which produces a job row saying
+"completed" for prose that does not exist. Re-running a chapter is a nuisance;
+a book that quietly loses one is the failure this branch keeps shipping.
+
+### The chapter file name is the chapter number
+
+Four digits, so `os.ReadDir`'s sorted order IS the reading order and the export
+needs no index to walk the folder. Upstream's own readers match
+`^(\d+)[_-]?.*\.md$` — a stricter pattern here would read a workspace upstream
+can read as an empty book, which is the kind of divergence that only shows up
+on someone else's files.
+
+### A chapter's opening heading is lifted, not rendered twice
+
+The prose opens with `# The Opening`. The renderer turns that into an `<h1>`.
+The EPUB writer emits its own `<h1>` from the chapter title. So the first
+export of every chapter printed its title twice, and no test failed: the tests
+asserted that the title was PRESENT, which it was.
+
+`chapterBody` now removes the opening heading before rendering, and only when
+it OPENS the prose — a heading further down is structure and must survive. The
+test asserts the count of `<h1>The Opening</h1>` is exactly one, not that it
+contains it.
+
+### Raw HTML is omitted, which is the better outcome than the one I expected
+
+The test asserted that `<br>` in the source would become `<br/>`. It never
+arrives: the renderer OMITS raw HTML, leaving `<!-- raw HTML omitted -->`.
+That is a property worth having — a chapter cannot inject markup into the book
+— so the test now pins the omission, and `ToXHTML` is exercised by the void
+elements Markdown really produces (`<hr>` from a thematic break, `<img>` from
+an image), both of which must be closed because an EPUB content document is
+XML, where an unclosed tag is a fatal parse error in a reader.
+
+### The EPUB writer takes XHTML, not Markdown
+
+`core/epub` takes XHTML so it stays a leaf whose tests use short fragments, and
+so the Markdown dependency sits in the adapter — where `markdown.Service.RenderHTML`
+renders and `epub.ToXHTML` closes the void elements. The alternative, teaching
+the writer about Markdown, would have put goldmark inside `core/` and made the
+format rules untestable without prose.
+
+### The export is deterministic, and the identifier is derived
+
+Every archive entry carries a fixed 1980 timestamp, because `archive/zip`
+stamps the current time by default: two exports of one book would differ, and
+an author could not tell "the book changed" from "the export changed". The
+OPF identifier is DERIVED from the book id rather than generated, because a
+reader keys its library on it and a fresh value per export makes every
+download look like a new book.
+
+The `mimetype` entry is FIRST and STORED, which is the format's one structural
+rule; the test was mutation-checked (flipping `Store` to `Deflate` fails it).
+
+### What is still missing, said plainly
+
+* **Images are referenced, not embedded.** A chapter with `![](fig.png)` produces
+  an `<img>` whose `src` is not in the archive, so a reader shows a broken
+  image. Embedding the workspace's `assets/` tree and rewriting the `src` is
+  not done.
+* **Translation, reverse-spec inference and style analysis are not ported.**
+  Those are capabilities that run, not declarations that describe.
+* **The provider and stage settings have no form.** `Options.Providers` and
+  `Options.Stages` are code-only today, so an operator cannot change a model
+  without a rebuild.
+
+### A note on the shell
+
+Four times on this branch, writing Go through a shell heredoc corrupted the
+source: a quoted heredoc wrote literal backslashes, and twice a Python patch
+turned `\n` inside a string literal into a real newline. The compiler caught
+every one within seconds, and the cost was low — but the lesson is that the
+escaping layer is where the bug goes, and the editor tool is the right tool
+for writing code.
+
 ## A WRAPPER THAT HIDES A CONTRACT BREAKS THE READER, NOT THE BODY (2026-12-07)
 
 The PocketBase admin UI's superuser login answered
