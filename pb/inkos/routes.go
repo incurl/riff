@@ -1,0 +1,389 @@
+package inkos
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/pocketbase/pocketbase/core"
+
+	"github.com/incurl/riff/pb/inkos/core/state"
+)
+
+// errInvalidBookID is returned for an id that could not name a folder.
+var errInvalidBookID = errors.New("inkos: invalid book id")
+
+// The request bodies this surface accepts.
+//
+// They are the shapes an MCP tool or a future CLI sends too: the routing layer
+// only parses, and every decision is made by the core.
+type createBookRequest struct {
+	Title            string `json:"title"`
+	Slug             string `json:"slug"`
+	Language         string `json:"language"`
+	TargetChapters   int    `json:"target_chapters"`
+	ChapterWordCount int    `json:"chapter_word_count"`
+}
+
+// applyDeltaRequest carries the patch a pipeline stage proposes.
+type applyDeltaRequest struct {
+	Delta        state.RuntimeStateDelta `json:"delta"`
+	AllowReapply bool                    `json:"allow_reapply"`
+	// Snapshot instructs the adapter to take the pre-apply snapshot, which is the
+	// rollback point. It defaults to true because a delta without a rollback point
+	// is an irreversible edit.
+	Snapshot *bool `json:"snapshot"`
+}
+
+// mount registers every `/ink/*` route.
+//
+// Every path is a METHODED pattern: a method-less registration would collide with
+// the SPA catch-all and panic `http.ServeMux` at startup, which is the trap the
+// reader's module documents.
+func (m *Module) mount(e *core.ServeEvent) error {
+	prefix := m.opts.Prefix
+	api := prefix + "/api"
+
+	e.Router.GET(prefix+"/health", m.healthHandler)
+
+	e.Router.GET(api+"/books", m.listBooksHandler)
+	e.Router.POST(api+"/books", m.createBookHandler)
+
+	e.Router.GET(api+"/books/{bookID}", m.getBookHandler)
+	e.Router.GET(api+"/books/{bookID}/state", m.getStateHandler)
+	e.Router.GET(api+"/books/{bookID}/projections", m.getProjectionsHandler)
+	e.Router.POST(api+"/books/{bookID}/delta", m.applyDeltaHandler)
+	e.Router.POST(api+"/books/{bookID}/rollback/{chapter}", m.rollbackHandler)
+
+	return nil
+}
+
+// healthHandler reports the mount and the books root.
+//
+// It is PUBLIC on purpose: it is a liveness probe for the mount, and it discloses
+// nothing but the two facts an operator already knows.
+func (m *Module) healthHandler(e *core.RequestEvent) error {
+	return e.JSON(http.StatusOK, map[string]any{
+		"status":  "ok",
+		"module":  "inkos",
+		"version": m.opts.Version,
+		"prefix":  m.opts.Prefix,
+	})
+}
+
+// listBooksHandler lists the caller's books.
+func (m *Module) listBooksHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+
+	records, err := m.app.FindRecordsByFilter(
+		collectionBooks,
+		"owner = {:owner}",
+		"-created",
+		0,
+		0,
+		map[string]any{"owner": owner.Id},
+	)
+	if err != nil {
+		return e.InternalServerError("could not list the books", err)
+	}
+
+	books := make([]map[string]any, 0, len(records))
+	for _, record := range records {
+		books = append(books, bookSummary(record))
+	}
+
+	return e.JSON(http.StatusOK, map[string]any{"items": books, "total": len(books)})
+}
+
+// createBookHandler registers a book and initialises its folder.
+//
+// # Two writes, one outcome
+//
+// The registry row must not exist without its folder, or a book would appear in
+// the list and 500 when opened. So: create the row, initialise the state, and
+// DELETE the row if the initialisation fails. The folder is created by the same
+// atomic set that writes the state, so a partial folder cannot survive either.
+func (m *Module) createBookHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+
+	var request createBookRequest
+	if err := decodeBody(e.Request, &request); err != nil {
+		return e.BadRequestError("invalid request body", err)
+	}
+
+	title := strings.TrimSpace(request.Title)
+	if title == "" {
+		return e.BadRequestError("a title is required", nil)
+	}
+	slug := slugify(request.Slug)
+	if slug == "" {
+		slug = slugify(title)
+	}
+	if slug == "" {
+		return e.BadRequestError("a slug is required", nil)
+	}
+
+	language := state.Language(strings.TrimSpace(request.Language))
+	if language == "" {
+		language = state.LanguageZH
+	}
+	if !language.Valid() {
+		return e.BadRequestError("language must be zh or en", nil)
+	}
+
+	collection, err := m.app.FindCachedCollectionByNameOrId(collectionBooks)
+	if err != nil {
+		return e.InternalServerError("the inkos_books collection is missing", err)
+	}
+
+	record := core.NewRecord(collection)
+	record.Set("owner", owner.Id)
+	record.Set("title", title)
+	record.Set("slug", slug)
+	record.Set("language", string(language))
+	record.Set("status", "active")
+	record.Set("target_chapters", request.TargetChapters)
+	record.Set("chapter_word_count", request.ChapterWordCount)
+
+	if err := m.app.Save(record); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return e.BadRequestError("a book with that slug already exists", nil)
+		}
+		return e.InternalServerError("could not create the book", err)
+	}
+
+	store, storeErr := m.stateStore(record.Id)
+	if storeErr != nil {
+		m.discardBook(record)
+		return e.InternalServerError("could not resolve the book folder", storeErr)
+	}
+
+	if _, err := store.CreateInitial(language, nil); err != nil {
+		// The row is meaningless without the folder it points at.
+		m.discardBook(record)
+		return e.InternalServerError("could not initialise the book state", err)
+	}
+
+	return e.JSON(http.StatusCreated, bookSummary(record))
+}
+
+// getBookHandler returns one book's registry row plus its state summary.
+//
+// The summary is read from the FILES, not from the row: the row does not know the
+// chapter count, because the truth is on disk.
+func (m *Module) getBookHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+
+	record, err := m.loadOwnedBook(e, owner.Id, pathParam(e, "bookID"))
+	if err != nil {
+		return err
+	}
+
+	response := bookSummary(record)
+
+	store, storeErr := m.stateStore(record.Id)
+	if storeErr != nil {
+		return e.InternalServerError("could not resolve the book folder", storeErr)
+	}
+
+	snapshot, err := store.Load()
+	if err != nil {
+		// The row exists but the folder does not read: report it rather than
+		// pretending the book is empty, because re-initialising would discard the
+		// author's truth.
+		response["state_error"] = err.Error()
+		return e.JSON(http.StatusOK, response)
+	}
+
+	response["last_applied_chapter"] = snapshot.Manifest.LastAppliedChapter
+	response["current_chapter"] = snapshot.CurrentState.Chapter
+	response["hook_count"] = len(snapshot.Hooks.Hooks)
+	response["summary_count"] = len(snapshot.ChapterSummaries.Rows)
+	response["language"] = string(snapshot.Manifest.Language)
+
+	return e.JSON(http.StatusOK, response)
+}
+
+// getStateHandler returns the authoritative snapshot as JSON.
+//
+// It is a READ of the truth files: an agent may fetch this to decide what to write
+// next, and it may not write it back — the only write path is /delta.
+func (m *Module) getStateHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+
+	record, err := m.loadOwnedBook(e, owner.Id, pathParam(e, "bookID"))
+	if err != nil {
+		return err
+	}
+
+	store, storeErr := m.stateStore(record.Id)
+	if storeErr != nil {
+		return e.InternalServerError("could not resolve the book folder", storeErr)
+	}
+
+	snapshot, err := store.Load()
+	if err != nil {
+		return e.InternalServerError("could not read the book state", err)
+	}
+
+	return e.JSON(http.StatusOK, map[string]any{
+		"manifest":          snapshot.Manifest,
+		"current_state":     snapshot.CurrentState,
+		"hooks":             snapshot.Hooks,
+		"chapter_summaries": snapshot.ChapterSummaries,
+	})
+}
+
+// getProjectionsHandler returns the three derived Markdown views.
+//
+// They are RENDERED on demand from the truth files rather than read from disk, so
+// a hand-edited projection can never be served as if it were current.
+func (m *Module) getProjectionsHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+
+	record, err := m.loadOwnedBook(e, owner.Id, pathParam(e, "bookID"))
+	if err != nil {
+		return err
+	}
+
+	store, storeErr := m.stateStore(record.Id)
+	if storeErr != nil {
+		return e.InternalServerError("could not resolve the book folder", storeErr)
+	}
+
+	snapshot, err := store.Load()
+	if err != nil {
+		return e.InternalServerError("could not read the book state", err)
+	}
+
+	currentState, hooks, summaries := state.Projections(snapshot)
+
+	return e.JSON(http.StatusOK, map[string]any{
+		"current_state":     currentState,
+		"pending_hooks":     hooks,
+		"chapter_summaries": summaries,
+	})
+}
+
+// applyDeltaHandler applies a state PATCH and returns the new summary.
+//
+// # The patch-only rule, enforced at the edge
+//
+// There is no endpoint that accepts a whole snapshot. A caller may only propose
+// upserts, expires, resolves and defers, which the core validates and folds in.
+// That is what stops an LLM from rewriting the world: the worst a bad patch can do
+// is add facts and hooks, which the reducer then refuses or the audit catches.
+func (m *Module) applyDeltaHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+
+	record, err := m.loadOwnedBook(e, owner.Id, pathParam(e, "bookID"))
+	if err != nil {
+		return err
+	}
+
+	var request applyDeltaRequest
+	if err := decodeBody(e.Request, &request); err != nil {
+		return e.BadRequestError("invalid request body", err)
+	}
+
+	store, storeErr := m.stateStore(record.Id)
+	if storeErr != nil {
+		return e.InternalServerError("could not resolve the book folder", storeErr)
+	}
+
+	current, err := store.Load()
+	if err != nil {
+		return e.InternalServerError("could not read the book state", err)
+	}
+
+	// A rollback point by default: a delta that cannot be undone is an
+	// irreversible edit to the author's book, and the pipeline takes one per
+	// chapter upstream.
+	takeSnapshot := request.Snapshot == nil || *request.Snapshot
+	if takeSnapshot {
+		if err := store.SaveSnapshot(current.Manifest.LastAppliedChapter+1, current); err != nil {
+			return e.InternalServerError("could not take the snapshot", err)
+		}
+	}
+
+	next, applyErr := state.ApplyDelta(current, request.Delta, request.AllowReapply)
+	if applyErr != nil {
+		var deltaErr *state.DeltaError
+		if errors.As(applyErr, &deltaErr) {
+			return e.JSON(http.StatusConflict, map[string]any{
+				"code":                  deltaErr.Code,
+				"message":               deltaErr.Message,
+				"last_applied_chapter":  deltaErr.LastAppliedChapter,
+				"requested_chapter":     deltaErr.RequestedChapter,
+				"first_pending_chapter": deltaErr.FirstPendingChapter,
+			})
+		}
+		return e.BadRequestError(applyErr.Error(), nil)
+	}
+
+	if err := store.Save(next); err != nil {
+		return e.InternalServerError("could not save the book state", err)
+	}
+
+	return e.JSON(http.StatusOK, map[string]any{
+		"last_applied_chapter": next.Manifest.LastAppliedChapter,
+		"fact_count":           len(next.CurrentState.Facts),
+		"hook_count":           len(next.Hooks.Hooks),
+		"summary_count":        len(next.ChapterSummaries.Rows),
+	})
+}
+
+// rollbackHandler restores the state as it stood before a chapter.
+func (m *Module) rollbackHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+
+	record, err := m.loadOwnedBook(e, owner.Id, pathParam(e, "bookID"))
+	if err != nil {
+		return err
+	}
+
+	chapter, convErr := strconv.Atoi(pathParam(e, "chapter"))
+	if convErr != nil || chapter < 0 {
+		return e.BadRequestError("the chapter must be a non-negative integer", nil)
+	}
+
+	store, storeErr := m.stateStore(record.Id)
+	if storeErr != nil {
+		return e.InternalServerError("could not resolve the book folder", storeErr)
+	}
+
+	snapshot, err := store.LoadAtChapter(chapter)
+	if err != nil {
+		return e.NotFoundError("there is no snapshot for that chapter", err)
+	}
+
+	if err := store.Save(snapshot); err != nil {
+		return e.InternalServerError("could not restore the snapshot", err)
+	}
+
+	return e.JSON(http.StatusOK, map[string]any{
+		"restored_chapter": snapshot.Manifest.LastAppliedChapter,
+	})
+}
