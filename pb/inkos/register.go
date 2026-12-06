@@ -161,7 +161,55 @@ func (m *Module) ChapterWorker() *ChapterWorker {
 // It exists so the enqueue path can refuse with a clear message instead of queueing
 // a task that is certain to fail: a chapter request on an instance with no model
 // configured is a 503, not a job that fills the failure list.
-func (m *Module) HasModel() bool { return m.router != nil }
+//
+// It reads the STORED settings, so an operator who configures a provider in the
+// admin surface is answered correctly without a restart — and it falls back to the
+// construction-time `Options`, so a deployment that configures a model through the
+// environment is answered correctly too.
+func (m *Module) HasModel() bool {
+	if m.router != nil {
+		return true
+	}
+
+	providers, stages := LoadSettings(m.app).RouterConfig()
+
+	return len(providers) > 0 && len(stages) > 0
+}
+
+// currentRouter returns the model router for the instance's CURRENT settings.
+//
+// # WHY IT IS NOT BUILT AT CONSTRUCTION
+//
+// The router used to be assembled once from `Options`, which `main.go` fills from
+// the environment — so an operator could not configure a model without a rebuild,
+// and the module shipped unable to write a chapter at all.
+//
+// The settings are read per run instead. A chapter is minutes of model calls, so
+// one row read per run is nothing next to the work it gates, and it is what makes
+// an operator's save take effect on the next chapter rather than the next deploy.
+//
+// The code-supplied `Options` still win where they are set: a deployment that
+// configures a provider through the environment keeps that provider, and the
+// stored settings are added beside it. That is what lets a container ship with a
+// working default and an operator override it.
+func (m *Module) currentRouter() *llm.Router {
+	settings := LoadSettings(m.app)
+
+	storedProviders, storedStages := settings.RouterConfig()
+	if len(storedProviders) == 0 || len(storedStages) == 0 {
+		return m.router
+	}
+
+	// A NEW router, not a mutation of the construction-time one: the router caches
+	// clients and quarantine state per provider, and a rebuild is what discards a
+	// client whose credentials changed.
+	return buildRouter(Options{
+		Providers:         storedProviders,
+		Stages:            storedStages,
+		Instructions:      m.opts.Instructions,
+		MaxRevisionRounds: m.opts.MaxRevisionRounds,
+	})
+}
 
 // buildRouter assembles the model router from the options.
 //

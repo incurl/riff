@@ -105,13 +105,14 @@ func (w *ChapterWorker) WriteChapter(ctx context.Context, task jobs.InkOSChapter
 // so re-resolving costs a map lookup, while holding a runner per book would hold a
 // reference to a folder an operator may have moved.
 func (m *Module) runnerFor(store *state.Store, bookID string) (*pipeline.Runner, error) {
-	if m.router == nil {
+	router := m.currentRouter()
+	if router == nil {
 		return nil, errNoModel
 	}
 
 	clients := make(map[pipeline.Stage]llm.Client, len(pipeline.StageOrder))
 	for _, stage := range pipeline.StageOrder {
-		client, err := m.router.Client(string(stage))
+		client, err := router.Client(string(stage))
 		if err != nil {
 			// A stage with no model is a configuration gap, and a run that silently
 			// skipped it would produce a chapter with no settled truth. Refuse.

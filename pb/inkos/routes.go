@@ -64,6 +64,12 @@ func (m *Module) mount(e *core.ServeEvent) error {
 	e.Router.GET(api+"/skills", m.skillsHandler)
 	e.Router.GET(api+"/skills/{skillID}", m.skillHandler)
 
+	// The operator surface. Both are administrator-only: the payload carries the
+	// provider credentials, and a caller who may not read a key must not be able to
+	// learn whether one is configured either.
+	e.Router.GET(api+"/settings", m.getSettingsHandler)
+	e.Router.PUT(api+"/settings", m.updateSettingsHandler)
+
 	return nil
 }
 

@@ -32,4 +32,9 @@ func (m *Module) registerHooks() {
 
 		return e.Next()
 	})
+
+	// The settings cache is invalidated by a RECORD hook, not by the handler: a
+	// migration, a script, a direct edit and this module's own route all write the
+	// row, and only a record hook sees all of them.
+	installSettingsInvalidation(m.app)
 }
