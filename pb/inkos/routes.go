@@ -8,6 +8,7 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/incurl/riff/pb/inkos/core/skill"
 	"github.com/incurl/riff/pb/inkos/core/state"
 	"github.com/incurl/riff/pb/jobs"
 )
@@ -58,6 +59,9 @@ func (m *Module) mount(e *core.ServeEvent) error {
 	e.Router.POST(api+"/books/{bookID}/rollback/{chapter}", m.rollbackHandler)
 	e.Router.POST(api+"/books/{bookID}/chapters/{chapter}/write", m.writeChapterHandler)
 	e.Router.GET(api+"/books/{bookID}/events", m.eventsHandler)
+
+	e.Router.GET(api+"/skills", m.skillsHandler)
+	e.Router.GET(api+"/skills/{skillID}", m.skillHandler)
 
 	return nil
 }
@@ -469,4 +473,90 @@ func unavailable(e *core.RequestEvent, message string) error {
 		"status":  http.StatusServiceUnavailable,
 		"message": message,
 	})
+}
+
+// skillsHandler serves the module's skill catalogue.
+//
+// # It is the resolution, not just a list
+//
+// A caller may pass `requested` and `disabled` (comma-separated) and gets upstream's
+// five answers back: what would be used, what was forced, what was requested and does
+// not exist, what the operator disabled, and what is available. A plain list would
+// make "I asked for a skill and got nothing" indistinguishable from "that skill does
+// not exist", which is the one thing a caller must be able to tell apart.
+//
+// The BODY of each skill is not served here: a menu does not need to download every
+// method. It is served on the single-skill endpoint.
+func (m *Module) skillsHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+	_ = owner
+
+	query := e.Request.URL.Query()
+	resolution := m.skills.Resolve(
+		splitList(query.Get("requested")),
+		splitList(query.Get("disabled")),
+	)
+
+	used := make([]map[string]any, 0, len(resolution.UsedSkills))
+	for _, item := range resolution.UsedSkills {
+		used = append(used, skill.Summary(item))
+	}
+
+	available := make([]map[string]any, 0, len(resolution.AvailableSkills))
+	for _, item := range resolution.AvailableSkills {
+		available = append(available, skill.Summary(item))
+	}
+
+	return e.JSON(http.StatusOK, map[string]any{
+		"used":          used,
+		"forced":        resolution.ForcedSkillIDs,
+		"missing":       resolution.MissingSkillIDs,
+		"disabled":      resolution.DisabledSkillIDs,
+		"available":     available,
+		"available_ids": resolution.AvailableSkillIDs,
+	})
+}
+
+// skillHandler serves one skill, including its body.
+func (m *Module) skillHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+	_ = owner
+
+	item, found := m.skills.Get(pathParam(e, "skillID"))
+	if !found {
+		// A miss is a 404, not an empty object: the caller asked for a method by name
+		// and there is no such method.
+		return e.NotFoundError("this skill does not exist", nil)
+	}
+
+	return e.JSON(http.StatusOK, map[string]any{
+		"id":          item.ID,
+		"name":        item.Name,
+		"description": item.Description,
+		"source":      string(item.Source),
+		"body":        item.Body,
+	})
+}
+
+// splitList parses a comma-separated query value.
+func splitList(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+
+	parts := strings.Split(value, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+
+	return out
 }

@@ -39,6 +39,7 @@ import (
 
 	"github.com/incurl/riff/pb/inkos/core/llm"
 	"github.com/incurl/riff/pb/inkos/core/pipeline"
+	"github.com/incurl/riff/pb/inkos/core/skill"
 	"github.com/incurl/riff/pb/inkos/core/state"
 )
 
@@ -78,6 +79,7 @@ type Module struct {
 	opts      Options
 	router    *llm.Router
 	progress  *progressBroker
+	skills    *skill.Registry
 	booksRoot string
 }
 
@@ -105,6 +107,7 @@ func NewModule(app core.App, opts Options) *Module {
 		opts:      opts,
 		router:    buildRouter(opts),
 		progress:  newProgressBroker(),
+		skills:    loadBuiltinSkills(),
 		booksRoot: filepath.Join(app.DataDir(), "storage", "inkos", "books"),
 	}
 
