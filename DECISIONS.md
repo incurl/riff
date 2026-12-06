@@ -13930,3 +13930,44 @@ unexercised.
    `internal/mcptools` all counted three; there are four now. Corrected in all
    three places, because a doc that under-counts the declared modules is how the
    next one gets missed.
+
+## INKOS: THERE IS NO GOROUTINE POOL, AND THAT IS DELIBERATE (2026-12-06)
+
+**The first draft of the pipeline carried `core/pipeline/pool.go` — a bounded
+`Pool` with a semaphore, a cancellable `Run` and its own tests. It was written to
+satisfy "bounded worker pool + job queue, with configurable concurrency caps" from
+the brief. It is gone, and this records why before somebody helpfully restores it.**
+
+### It had no caller, and its job had been taken
+
+`grep` for `NewPool` outside `pool_test.go` returned nothing. The refactor onto the
+instance's Backlite queue gave the module the thing the pool was written for, at a
+better level:
+
+| requirement | where it is satisfied now |
+| --- | --- |
+| bounded worker pool | `pb/jobs` — Backlite's workers |
+| configurable concurrency cap | `jobs.Options.NumWorkers` (default 4) |
+| queue rather than spawn | the `inkos_chapter` queue |
+| durability across a restart | Backlite's tables in PocketBase's SQLite |
+| operator visibility | the queue dashboard |
+
+### Keeping it would have been worse than dead code
+
+A second, independently-tunable cap MULTIPLIES with Backlite's. Seven concurrent
+chapters times a pool of N sub-tasks is 7N concurrent model calls on a 256 MB
+machine, and none of it appears in the queue's numbers — which is exactly the
+memory failure the requirement existed to prevent.
+
+And the tests made it worse than neutral: `TestPool_BoundsTheConcurrency` passed and
+read as "concurrency is handled here", while the thing that actually bounds
+concurrency is `NumWorkers`, which this module does not test at all. A green test
+over an uncalled type is the same false confidence this branch has hit repeatedly.
+
+### When it comes back, it comes back with a caller
+
+The pipeline's stages are strictly sequential by definition, so the only place
+intra-run parallelism can legitimately appear is the auditor's independent
+sub-checks. When those exist, they get a bounded helper — written against the
+concurrency budget that exists THEN, and with the numbers folded into the same
+reporting. Not before.
