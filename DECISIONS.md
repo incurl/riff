@@ -5,6 +5,190 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## A WRAPPER THAT HIDES A CONTRACT BREAKS THE READER, NOT THE BODY (2026-12-07)
+
+The PocketBase admin UI's superuser login answered
+
+```
+POST /api/collections/_superusers/auth-with-password
+400 {"data":{},"message":"Something went wrong while processing your request.","status":400}
+```
+
+with nothing in the server log, and the password was correct.
+
+### THE CAUSE WAS NOT WHERE THE MESSAGE POINTED
+
+The message is PocketBase's EMPTY-MESSAGE default
+(`tools/router/error.go::NewBadRequestError`), which means the error that
+reached the router was a PLAIN error rather than an `ApiError`. That rules out
+this endpoint's own three labelled errors — "An error occurred while loading the
+submitted data", "An error occurred while validating the submitted data", and
+"Failed to authenticate" — and puts the failure DOWNSTREAM of the password
+check.
+
+`ErrorHandler` writes the response and RETURNS, WITHOUT LOGGING IT
+(`tools/router/router.go:161`). So a plain error here is invisible: a generic
+400, a clean log, and a reading of "the administrator typed the wrong password".
+
+### POCKETBASE READS THE BODY TWICE
+
+The handler binds it, and then `RequestInfo` binds it again to build the
+`@request.*` filter context. The router makes that possible by wrapping the
+body in a `RereadableReadCloser`, whose `Reread()` rewinds it — and the
+framework calls `Reread()` after decoding, guarded by a type assertion on the
+request body:
+
+```go
+if body, ok := e.Request.Body.(Rereader); ok {
+    body.Reread()
+}
+```
+
+`boundedBody` — the resource guard's wrapper — EMBEDDED `io.ReadCloser`. An
+embedding hides the wrapped type's methods, so the wrapper had no `Reread()`
+of its own, the assertion failed, the body was never rewound, and the second
+read got `io.EOF`.
+
+`io.EOF` is a plain error. Hence the generic 400.
+
+### MEASURED
+
+With the guard bound on the router, exactly as `main.go` binds it:
+
+```
+LOGIN   without the guard: 200
+LOGIN   with    the guard: 400 {"data":{},"message":"Something went wrong...","status":400}
+```
+
+and the raw error, captured with a router-level middleware that sees what the
+router swallows:
+
+```
+RAW ERROR: *errors.errorString EOF
+```
+
+### THE BLAST RADIUS WAS EVERY WRITE
+
+Not only the login: `record_crud.go` calls `e.RequestInfo()` on every create,
+update, delete and list, and the read path binds the body first. The same
+generic 400 was on all of them.
+
+### THE FIX IS TO FORWARD THE CONTRACT
+
+`boundedBody` now defines `Reread()` and forwards it to the reader it wraps,
+so the wrapper always satisfies the framework's `Rereader` interface. A reader
+that cannot rewind makes the call a no-op — which is what the framework does
+with a body that was never rereadable anyway.
+
+The ceiling is NOT reset on a rewind: the limit bounds the bytes read from the
+wire, and a rewind replays the SAME bytes rather than fetching new ones, so
+the counter is already spent and resetting it would let a body be read twice
+past the ceiling.
+
+### MUTATION-CHECKED TWICE
+
+Removing the forwarding method fails the unit test with `EOF` and fails the
+end-to-end test through the real router with `EOF` as well.
+
+### THE LESSON IS THE GUARD'S OWN, APPLIED TO THE GUARD
+
+The guard exists because a bound an operator has to remember to enable is a
+bound that is off on the day it is needed. It was written to be unconditionally
+on — and a wrapper that changes a READER'S CONTRACT is not a transparent
+wrapper. It sat in the request path of every request on the instance, and the
+symptom it produced was a 400 that named nothing, in the one surface where a
+wrong answer locks an operator out of their own instance.
+
+## THE INSTANCE'S SECRETS WERE WORLD-READABLE (2026-12-07)
+
+I went looking for where to put InkOS's provider API keys, and found that every
+secret this instance holds was already readable by anyone, without a credential.
+
+### What it was
+
+```
+GET /api/collections/instance_settings/records        (no credential)
+200 {"items":[{"key":"AI","payload":{"providers":[{"api_key":"sk-SECRET-KEY"}]}},
+              {"key":"STORAGE","payload":{"s3_config":{"access_key_secret":"s3-SECRET"}}},
+              {"key":"NOTIFICATION","payload":{"email":{"smtp_password":"smtp-SECRET"}}},
+              {"key":"DOWNLOAD_SIGNING_KEY","payload":{"key":"hmac-SECRET"}}]}
+```
+
+The AI api_key, the S3 secret, the SMTP password, and the HMAC key that signs
+download URLs. The Connect surface leaked the same key for the same reason.
+
+### TWO LEAKS, TWO CAUSES
+
+The COLLECTION rules were public — `ListRule` and `ViewRule` were the empty
+string, with the comment "public so the SPA can read settings on first paint".
+
+But the SPA reads instance settings through the CONNECT surface, and every
+in-process reader — the umbrella title, the mailer, the miniflux settings, the
+download signer — uses `FindFirstRecordByFilter`, which does NOT consult the
+rule engine. So the public rules served no reader at all and only exposed the
+payload. The comment describes a world where the payload held no secrets; that
+world ended when the AI, storage and notification settings moved into it.
+
+The CONNECT converter never honoured the proto. `api_key` is marked
+INPUT_ONLY and its own comment says it "is never returned by
+GetInstanceSetting" — it was returned. And `api_key_set`, the field that would
+tell a client a key IS stored, was never set either, so the frontend's
+`apiKeySet` check was always false. The frontend had been written against the
+contract; the server had never implemented it.
+
+### THE FIX IS TWO HALVES
+
+The rules are closed to superusers — a MIGRATION for existing instances and the
+CREATE migration for fresh ones, because a recorded migration never runs again
+and editing only the create step would fix new installs alone.
+
+And the secrets are masked on the READ path, with a `*_set` companion beside
+each one. `api_key_set` already existed and the frontend already used it, so
+the shape was there and unimplemented; `access_key_secret_set` and
+`smtp_password_set` join it.
+
+The WRITE path is not masked, on purpose: an administrator saving a new secret
+is answered with what they saved, and a masked answer looks like a failed save.
+
+### MASKING THE READ MAKES A REGRESSION, AND THE EXISTING TESTS CAUGHT IT
+
+A client that reads the setting and saves it back now sends an EMPTY secret,
+because that is what it was given. Writing that payload verbatim CLEARS the
+stored credential — while PocketBase's live S3 configuration kept it, so the
+instance LOOKS configured and the row is empty. The row is what the next boot
+reads.
+
+So the stored secret is put back before the payload is written, matched by the
+scope that authorises it: the S3 credential by access key id, endpoint and
+region (the triple the frontend's `hasReusableS3Credential` already matches
+on), the AI key by provider id, and the SMTP password by relay host.
+
+The SMTP rule is `mail.WithPreservedPassword`'s own: a blank password on a NEW
+host means "this relay needs no auth", and carrying the old credential to a
+server the operator just typed would hand it over. My first version compared
+the host AND the port; `TestUpdateInstanceSetting_KeepsThePasswordTheFormOmitted`
+caught the difference, and the mailer is the authority — the same host on a
+different port is the same operator's relay, and a stricter comparison here
+would silently drop a credential the mailer had kept.
+
+That is the value of a test that was written before the change: it knew the
+rule I did not.
+
+### MUTATION-CHECKED BOTH WAYS
+
+Re-opening the rules in both migrations fails the collection test with the raw
+key in the body. Re-opening them in the protect step alone fails the migration
+test. The leak is not merely unasserted.
+
+### A NOTE ON THE ORDER
+
+I found this while choosing where to put a NEW secret. The instinct was to put
+InkOS's provider keys somewhere safe, and the choice was constrained by a leak
+somewhere else entirely. That is an argument for reading the existing storage
+before adding to it — and for assuming that a table holding secrets was
+probably scoped, rather than assuming the table was fine because it had a
+comment about being public for the SPA.
+
 ## MINIFLUX v2 PORTED ONTO POCKETBASE UNDER /flux (2026-12-05)
 
 Miniflux v2 (https://miniflux.app, Apache-2.0) is integrated as a submodule of
