@@ -95,12 +95,37 @@ download look like a new book.
 The `mimetype` entry is FIRST and STORED, which is the format's one structural
 rule; the test was mutation-checked (flipping `Store` to `Deflate` fails it).
 
+### The export referenced images it did not carry
+
+A chapter with `![](fig.png)` produced an `<img src="fig.png">` and the archive
+held no such file, so a reader opened the book and saw a broken picture. The
+reference was written for the folder the book was written in, and a reader opens
+the ARCHIVE.
+
+The image is now read out of the workspace, put in the archive, and the
+reference is rewritten to the copy. The manifest declares it, because a file the
+manifest does not name is a file the reader has no reason to look at.
+
+The references come from the MARKDOWN SOURCE, not the rendered fragment: the
+first run found no images at all, because `ExtractAll` parses Markdown and I was
+handing it HTML. The right tool, the wrong input.
+
+A reference is resolved against the BOOK, not the chapter — the prose writes
+`![a figure](fig.png)` and the figure is somewhere in the workspace, so the
+chapter's folder is searched first and then the book's `assets/` tree.
+
+**The traversal guard is mutation-checked.** The prose is text an author — or a
+model — wrote, so a reference must not read a file outside the workspace, and the
+guard is on CLEANED paths so `a/../b` and `a/b` are the same place. Removing it
+fails the test with `OEBPS/secret.png must not carry a file from outside the
+book`: the file is really there, not merely unasserted.
+
+The linter found the archive-name guard unwired: `safeArchiveName` existed and
+nothing called it, so an image name with a separator in it would have landed
+outside the images directory. A function nobody calls is a guard nobody has.
+
 ### What is still missing, said plainly
 
-* **Images are referenced, not embedded.** A chapter with `![](fig.png)` produces
-  an `<img>` whose `src` is not in the archive, so a reader shows a broken
-  image. Embedding the workspace's `assets/` tree and rewriting the `src` is
-  not done.
 * **Translation, reverse-spec inference and style analysis are not ported.**
   Those are capabilities that run, not declarations that describe.
 * **The provider and stage settings have no form.** `Options.Providers` and
