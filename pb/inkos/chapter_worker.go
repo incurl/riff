@@ -76,6 +76,16 @@ func (w *ChapterWorker) WriteChapter(ctx context.Context, task jobs.InkOSChapter
 	if len(result.Observations) > 0 {
 		status = "completed-with-observations"
 	}
+	// The prose is written to disk BEFORE the run is recorded. A chapter is minutes of
+	// model work held only in memory at this point: if the write fails, returning the
+	// error lets the queue retry, and a retried chapter is a nuisance while a silently
+	// dropped one is the book losing a chapter it was told was written.
+	if writeErr := module.writeChapter(task.BookID, result.Chapter, result.Content); writeErr != nil {
+		module.recordJob(task, "failed", result.Chapter, writeErr, elapsed)
+
+		return writeErr
+	}
+
 	module.recordRun(task, status, result, elapsed)
 
 	slog.Info("inkos: chapter written",
