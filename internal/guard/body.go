@@ -65,6 +65,36 @@ func ReadBodyDefault(r *http.Request) ([]byte, error) {
 // A body over the ceiling surfaces as [ErrBodyTooLarge] from Read, so
 // a streaming handler can distinguish "the client sent too much" from
 // "the network failed".
+//
+// # THE WRAPPER MUST FORWARD `Reread()`
+//
+// This is load-bearing and it was broken for the whole life of the guard.
+//
+// PocketBase reads a request body TWICE: the handler binds it, and then
+// `RequestInfo` binds it again to build the `@request.*` filter context. The
+// router makes that possible by wrapping the body in a `RereadableReadCloser`,
+// whose `Reread()` rewinds it — and whose `Reread()` the framework calls after
+// decoding.
+//
+// `boundedBody` EMBEDDED `io.ReadCloser`, so it did not have a `Reread()` method
+// of its own: the wrapped reader's method was HIDDEN, and the framework's
+// `e.Request.Body.(Rereader)` type assertion failed. The body was therefore
+// never rewound, and the second read got `io.EOF`.
+//
+// `io.EOF` is a plain error, and PocketBase's router renders a plain error as
+//
+//	{"data":{},"message":"Something went wrong while processing your request.","status":400}
+//
+// with NO log line (tools/router/router.go::ErrorHandler writes the response and
+// returns). So the guard broke every request whose body is read twice, and the
+// only symptom was a generic 400 with nothing in the log to explain it.
+//
+// The superuser login was the visible case:
+//
+//	POST /api/collections/_superusers/auth-with-password
+//	400 {"data":{},"message":"Something went wrong while processing your request.","status":400}
+//
+// which reads as "the administrator's password is wrong" and is not.
 func WrapBody(r *http.Request, limit int64) {
 	if r == nil || r.Body == nil {
 		return
@@ -83,6 +113,23 @@ type boundedBody struct {
 	io.ReadCloser
 	remaining int64
 	sticky    error
+}
+
+// Reread forwards the wrapped reader's rewind, if it has one.
+//
+// The method is defined on the wrapper unconditionally, so the wrapper always
+// satisfies the framework's `Rereader` interface. When the wrapped reader cannot
+// rewind, the call is a no-op — which is exactly what the framework does with a
+// body that was never rereadable in the first place.
+//
+// The ceiling is NOT reset on a rewind: the limit bounds the bytes read from
+// the wire, and a rewind replays the SAME bytes rather than fetching new ones,
+// so the counter is already spent and resetting it would let a body be read
+// twice past the ceiling.
+func (b *boundedBody) Reread() {
+	if rereader, ok := b.ReadCloser.(interface{ Reread() }); ok {
+		rereader.Reread()
+	}
 }
 
 func (b *boundedBody) Read(p []byte) (int, error) {
