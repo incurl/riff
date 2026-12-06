@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/incurl/riff/internal/testutil"
+	"github.com/incurl/riff/pb/inkos/core/state"
 	_ "github.com/incurl/riff/pb/migrations"
 )
 
@@ -259,4 +260,30 @@ func TestModule_ABookBelongsToOneAccount(t *testing.T) {
 	listed := call(t, mux, http.MethodGet, "/ink/api/books", strangerToken, "")
 	require.Equal(t, http.StatusOK, listed.Code)
 	assert.Equal(t, float64(0), decode(t, listed)["total"])
+}
+
+// TestModule_TheChapterRouteRefusesWithoutAModel pins the gate: a chapter request on
+// an instance with no model configured is a 503 at the door, not a queued task that
+// fills the failure list with work nobody could have completed.
+func TestModule_TheChapterRouteRefusesWithoutAModel(t *testing.T) {
+	app := newTestApp(t)
+	mux := mountTestModule(t, app)
+	_, token := newTestUser(t, app, "author")
+
+	created := call(t, mux, http.MethodPost, "/ink/api/books", token, `{"title":"No Model"}`)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	bookID, isString := decode(t, created)["id"].(string)
+	require.True(t, isString, "the response must carry the book id as a string")
+	require.NotEmpty(t, bookID)
+
+	recorder := call(t, mux, http.MethodPost,
+		"/ink/api/books/"+bookID+"/chapters/1/write", token, `{"brief":"begin"}`)
+
+	assert.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
+	assert.Contains(t, recorder.Body.String(), "no model is configured")
+
+	// Nothing was settled and nothing was queued.
+	store, err := state.NewStore(filepath.Join(app.DataDir(), "storage", "inkos", "books", bookID)).Load()
+	require.NoError(t, err)
+	assert.Equal(t, 0, store.Manifest.LastAppliedChapter)
 }

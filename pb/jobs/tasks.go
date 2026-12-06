@@ -29,6 +29,13 @@ const (
 	// is upstream's model, and sharing the poll would make one reader's
 	// conditional-GET headers decide what the other sees.
 	QueueMinifluxRefresh = "miniflux_refresh"
+	// QueueInkOSChapter writes one chapter of one book.
+	//
+	// One task per CHAPTER, not per book: chapters are strictly sequential (a
+	// chapter's patch is refused if it is not exactly one past the last applied
+	// one), so two tasks for one book are two tasks where the second can only
+	// fail. Concurrency belongs ACROSS books.
+	QueueInkOSChapter = "inkos_chapter"
 )
 
 // Retention keeps every finished task for a week, with its payload only when
@@ -182,6 +189,45 @@ func (MinifluxRefreshTask) Config() backlite.QueueConfig {
 		Name:        QueueMinifluxRefresh,
 		MaxAttempts: 1,
 		Timeout:     2 * time.Minute,
+		Retention:   retainedForAWeek,
+	}
+}
+
+// InkOSChapterTask writes one chapter through the InkOS pipeline.
+//
+// # Why MaxAttempts is 1, when the work is mostly LLM calls
+//
+// Because the pipeline is NOT idempotent: it settles a patch into authoritative
+// state. A retry after a failure that happened AFTER the patch was applied would
+// find the chapter already applied and be refused as a gap — so Backlite retrying
+// on its own would produce a row that fails for a misleading reason.
+//
+// The recovery path is explicit instead: every run takes a rollback snapshot BEFORE
+// generating, so an operator (or the caller) inspects the failure in the dashboard,
+// rolls back if the state moved, and enqueues again. That is the same rule the
+// webhook queue follows — the row owns its retry schedule, not the queue.
+type InkOSChapterTask struct {
+	// BookID names the book folder.
+	BookID string `json:"book_id"`
+	// Chapter is the chapter to write.
+	Chapter int `json:"chapter"`
+	// Brief is the author's direction for this chapter.
+	Brief string `json:"brief,omitempty"`
+	// TargetWords bounds the draft.
+	TargetWords int `json:"target_words,omitempty"`
+}
+
+// Config implements backlite.Task.
+//
+// The timeout is long on purpose: a chapter is seven model calls, and the drafting
+// one can run for minutes on a large book. A timeout shorter than the work would
+// kill a run that is progressing normally and leave its snapshot as the only
+// evidence.
+func (InkOSChapterTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{
+		Name:        QueueInkOSChapter,
+		MaxAttempts: 1,
+		Timeout:     30 * time.Minute,
 		Retention:   retainedForAWeek,
 	}
 }

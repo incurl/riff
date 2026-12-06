@@ -227,6 +227,12 @@ func (s *Service) start(opts Options) error {
 		}
 		return runMinifluxRefresh(ctx, workers.MinifluxRefresh, task)
 	}))
+	client.Register(backlite.NewQueue[InkOSChapterTask](func(ctx context.Context, task InkOSChapterTask) error {
+		if held, err := s.holdIfPaused(QueueInkOSChapter, task); held || err != nil {
+			return err
+		}
+		return runInkOSChapter(ctx, workers.InkOSChapter, task)
+	}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	client.Start(ctx)

@@ -37,6 +37,8 @@ import (
 
 	"github.com/pocketbase/pocketbase/core"
 
+	"github.com/incurl/riff/pb/inkos/core/llm"
+	"github.com/incurl/riff/pb/inkos/core/pipeline"
 	"github.com/incurl/riff/pb/inkos/core/state"
 )
 
@@ -57,12 +59,24 @@ type Options struct {
 	Prefix string
 	// Version is reported by the health endpoint.
 	Version string
+
+	// Providers are the model endpoints a stage may route to.
+	Providers []llm.ProviderConfig
+	// Stages assigns a model to each pipeline stage. A stage without an entry uses
+	// Stages["default"] when present.
+	Stages map[string]llm.StageConfig
+	// Instructions override a stage's prompt. An empty entry uses the package
+	// default, which states the stage's job and its answer contract.
+	Instructions map[pipeline.Stage]string
+	// MaxRevisionRounds bounds the audit->revise cycle. Zero means one.
+	MaxRevisionRounds int
 }
 
 // Module is the mounted InkOS adapter.
 type Module struct {
 	app       core.App
 	opts      Options
+	router    *llm.Router
 	booksRoot string
 }
 
@@ -72,6 +86,14 @@ type Module struct {
 // does not exist until PocketBase builds it — the same reason the wiki, the forum
 // and the reader mount from that hook.
 func Register(app core.App, opts Options) error {
+	return RegisterModule(NewModule(app, opts))
+}
+
+// NewModule builds the module without mounting anything.
+//
+// It exists so the queue worker can be exercised without a router, and so main.go
+// can hand `ChapterWorker()` to `jobs.Install` before the app serves.
+func NewModule(app core.App, opts Options) *Module {
 	if strings.TrimSpace(opts.Prefix) == "" {
 		opts.Prefix = DefaultPrefix
 	}
@@ -80,20 +102,11 @@ func Register(app core.App, opts Options) error {
 	module := &Module{
 		app:       app,
 		opts:      opts,
+		router:    buildRouter(opts),
 		booksRoot: filepath.Join(app.DataDir(), "storage", "inkos", "books"),
 	}
 
-	app.OnServe().BindFunc(func(e *core.ServeEvent) error {
-		if err := module.mount(e); err != nil {
-			return err
-		}
-		slog.Info("inkos: mounted", slog.String("prefix", opts.Prefix), slog.String("books", module.booksRoot))
-		return e.Next()
-	})
-
-	module.registerHooks()
-
-	return nil
+	return module
 }
 
 // BooksRoot returns the directory holding every book folder.
@@ -126,4 +139,79 @@ func (m *Module) stateStore(bookID string) (*state.Store, error) {
 		return nil, err
 	}
 	return state.NewStore(directory), nil
+}
+
+// ChapterWorker returns the queue worker that runs the pipeline.
+//
+// It is handed to `jobs.Install` from main.go, which is the only place that knows
+// both the module and the queue. A module that installed the queue itself would be
+// a module that could not run without one, and the other three modules' workers are
+// wired the same way.
+func (m *Module) ChapterWorker() *ChapterWorker {
+	return &ChapterWorker{module: m}
+}
+
+// HasModel reports whether a chapter can be written at all.
+//
+// It exists so the enqueue path can refuse with a clear message instead of queueing
+// a task that is certain to fail: a chapter request on an instance with no model
+// configured is a 503, not a job that fills the failure list.
+func (m *Module) HasModel() bool { return m.router != nil }
+
+// buildRouter assembles the model router from the options.
+//
+// No providers means NO router: the module still serves its read endpoints, and a
+// chapter request answers a clear 503. That is deliberate — an instance whose books
+// are committed to a repository is useful for reading and diffing before anybody
+// configures a model.
+func buildRouter(opts Options) *llm.Router {
+	if len(opts.Providers) == 0 || len(opts.Stages) == 0 {
+		return nil
+	}
+
+	router := llm.NewRouter()
+	for _, provider := range opts.Providers {
+		if err := router.RegisterProvider(provider); err != nil {
+			// A partial provider table is a configuration error worth failing loudly
+			// for: silently dropping one makes a stage that uses it unresolvable at
+			// run time, minutes into a chapter.
+			slog.Error("inkos: a provider is misconfigured",
+				slog.String("provider", provider.Name), slog.Any("error", err))
+		}
+	}
+
+	for stage, config := range opts.Stages {
+		if stage == "default" {
+			router.SetFallback(config)
+			continue
+		}
+		if err := router.SetStage(stage, config); err != nil {
+			slog.Error("inkos: a stage is misconfigured",
+				slog.String("stage", stage), slog.Any("error", err))
+		}
+	}
+
+	return router
+}
+
+// RegisterModule installs an ALREADY-BUILT module: the routes and the record hooks.
+//
+// It exists because the queue worker has to be handed to `jobs.Install` before the
+// app serves, and `jobs.Install` runs before the modules mount their routes — so
+// main.go builds the module first, gives its worker to the queue, and mounts it
+// afterwards. `Register` is the same thing in one step for a caller that does not
+// need that ordering.
+func RegisterModule(module *Module) error {
+	module.app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+		if err := module.mount(e); err != nil {
+			return err
+		}
+		slog.Info("inkos: mounted",
+			slog.String("prefix", module.opts.Prefix), slog.String("books", module.booksRoot))
+		return e.Next()
+	})
+
+	module.registerHooks()
+
+	return nil
 }

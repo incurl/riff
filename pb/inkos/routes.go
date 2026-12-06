@@ -9,6 +9,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 
 	"github.com/incurl/riff/pb/inkos/core/state"
+	"github.com/incurl/riff/pb/jobs"
 )
 
 // errInvalidBookID is returned for an id that could not name a folder.
@@ -55,6 +56,7 @@ func (m *Module) mount(e *core.ServeEvent) error {
 	e.Router.GET(api+"/books/{bookID}/projections", m.getProjectionsHandler)
 	e.Router.POST(api+"/books/{bookID}/delta", m.applyDeltaHandler)
 	e.Router.POST(api+"/books/{bookID}/rollback/{chapter}", m.rollbackHandler)
+	e.Router.POST(api+"/books/{bookID}/chapters/{chapter}/write", m.writeChapterHandler)
 
 	return nil
 }
@@ -385,5 +387,85 @@ func (m *Module) rollbackHandler(e *core.RequestEvent) error {
 
 	return e.JSON(http.StatusOK, map[string]any{
 		"restored_chapter": snapshot.Manifest.LastAppliedChapter,
+	})
+}
+
+// writeChapterHandler ENQUEUES a chapter write.
+//
+// # It enqueues; it does not run the pipeline
+//
+// A chapter is minutes of model calls. Running it inline would hold the request
+// open, and on a small machine it would make every concurrent chapter a second copy
+// of the pipeline in memory. The task goes on the instance's Backlite queue, which
+// already provides durability, a concurrency cap, retry bookkeeping and the operator
+// dashboard — so this module gets all four without a queue of its own.
+//
+// The answer is 202 Accepted, not 200: the chapter does not exist yet. The caller
+// polls the book (`last_applied_chapter`) or the dashboard.
+func (m *Module) writeChapterHandler(e *core.RequestEvent) error {
+	owner, err := requireOwner(e)
+	if err != nil {
+		return err
+	}
+
+	record, err := m.loadOwnedBook(e, owner.Id, pathParam(e, "bookID"))
+	if err != nil {
+		return err
+	}
+
+	chapter, conversionErr := strconv.Atoi(pathParam(e, "chapter"))
+	if conversionErr != nil || chapter < 1 {
+		return e.BadRequestError("the chapter must be a positive integer", nil)
+	}
+
+	// Refuse at the door rather than queue a task that cannot succeed. A queued
+	// failure would fill the dashboard's failure list with work nobody could have
+	// completed, and the caller would have been told 202.
+	if !m.HasModel() {
+		return unavailable(e, "no model is configured, so no chapter can be written")
+	}
+	if jobs.FromApp(m.app) == nil {
+		return unavailable(e, "the background queue is not running")
+	}
+
+	var request struct {
+		Brief       string `json:"brief"`
+		TargetWords int    `json:"target_words"`
+	}
+	if decodeErr := decodeBody(e.Request, &request); decodeErr != nil {
+		// An empty body is allowed: a brief is optional.
+		request = struct {
+			Brief       string `json:"brief"`
+			TargetWords int    `json:"target_words"`
+		}{}
+	}
+
+	task := jobs.InkOSChapterTask{
+		BookID:      record.Id,
+		Chapter:     chapter,
+		Brief:       request.Brief,
+		TargetWords: request.TargetWords,
+	}
+
+	if enqueueErr := jobs.EnqueueInkOSChapter(m.app, task); enqueueErr != nil {
+		return e.InternalServerError("could not queue the chapter", enqueueErr)
+	}
+
+	return e.JSON(http.StatusAccepted, map[string]any{
+		"book_id": record.Id,
+		"chapter": chapter,
+		"status":  "queued",
+		"queue":   jobs.QueueInkOSChapter,
+	})
+}
+
+// unavailable answers 503 with a message.
+//
+// PocketBase's RequestEvent has no ServiceUnavailableError helper, and a 500 would
+// be wrong: nothing failed, the instance is not configured to do this yet.
+func unavailable(e *core.RequestEvent, message string) error {
+	return e.JSON(http.StatusServiceUnavailable, map[string]any{
+		"status":  http.StatusServiceUnavailable,
+		"message": message,
 	})
 }
