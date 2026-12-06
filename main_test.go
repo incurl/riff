@@ -24,6 +24,7 @@ import (
 	"github.com/incurl/riff/pb/flarum"
 	"github.com/incurl/riff/pb/leafwiki"
 	_ "github.com/incurl/riff/pb/migrations"
+	"github.com/incurl/riff/pb/miniflux"
 
 	"github.com/incurl/riff/internal/testutil"
 	"github.com/incurl/riff/server/mcp"
@@ -430,11 +431,15 @@ func TestMCP_DeclaredModuleToolsAreCallable(t *testing.T) {
 	require.NoError(t, leafwiki.Register(app, leafwiki.Options{Version: "test"}))
 	require.NoError(t, flarum.Register(app, flarum.Options{BasePath: flarum.DefaultBasePath}))
 	require.NoError(t, bark.RegisterWithOptions(app, bark.Options{Version: "test"}))
+	// The reader declares its tools over its own Miniflux-dialect REST API, so it
+	// is registered here for the same reason as the other three.
+	require.NoError(t, miniflux.Register(app, miniflux.Options{Version: "test"}))
 
 	require.NoError(t, mcp.Register(app, nil, specPath,
 		mcp.WithTools(leafwiki.MCPTools("")...),
 		mcp.WithTools(flarum.MCPTools(flarum.DefaultBasePath)...),
 		mcp.WithTools(bark.MCPTools("")...),
+		mcp.WithTools(miniflux.MCPTools("")...),
 	))
 
 	baseRouter, err := apis.NewRouter(app)
@@ -473,6 +478,8 @@ func TestMCP_DeclaredModuleToolsAreCallable(t *testing.T) {
 		"forum_list_discussions",
 		"forum_create_discussion",
 		"bark_push_notification",
+		"miniflux_list_feeds",
+		"miniflux_subscribe_feed",
 	} {
 		require.True(t, names[expected], "the catalog must carry %q; got %v", expected, names)
 	}
@@ -497,6 +504,18 @@ func TestMCP_DeclaredModuleToolsAreCallable(t *testing.T) {
 		"name":      "bark_check_device",
 		"arguments": map[string]any{"device_key": "does-not-exist"},
 	})
+	// The reader needs a signed-in caller, so an unauthenticated call is its own
+	// 401 as a tool error — not a 404 from an unrouted path, which is the
+	// distinction this whole test exists to draw.
+	unauthenticated := mcpCall(t, mux, "tools/call", map[string]any{
+		"name":      "miniflux_list_feeds",
+		"arguments": map[string]any{},
+	})
+	require.NotContains(t, unauthenticated.Body.String(), "<!doctype",
+		"the reader path must be mounted, not answered by the SPA shell; got %s", unauthenticated.Body.String())
+	require.Contains(t, unauthenticated.Body.String(), `"isError":true`,
+		"an anonymous reader call must be refused by the module, not by a missing route; got %s", unauthenticated.Body.String())
+
 	require.Contains(t, missing.Body.String(), `"isError":true`,
 		"a missing device is Bark's 400, reported as a tool error; got %s", missing.Body.String())
 }

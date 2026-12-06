@@ -13884,3 +13884,49 @@ and readability were ported earlier and the entry page's "fetch original
 content" button uses them — and the first is false now. Both corrected. A doc
 that under-reports what works is less dangerous than one that over-reports, but
 it still sends the next reader looking for a feature that is already there.
+
+## MINIFLUX, PART NINE: THE READER IN THE MCP CATALOG (2026-12-06)
+
+**13 tools, declared by hand like the other three non-proto modules, wired in
+`main.go` with the prefix the module was actually registered with.**
+
+### They call the API, not the pages
+
+The reader's HTML pages are forms protected by a double-submit CSRF token, and
+their answers are markup. An MCP caller carries a bearer token and cannot carry
+a cookie, so a tool aimed at the pages would be refused by the CSRF check and
+would then hand the adapter HTML. Every declared tool points at `/flux/v1`
+instead: same per-user scoping, JSON in and JSON out, and the credential is the
+caller's own.
+
+This is the same reasoning that made the forum's `session.VerifyCSRF` skip the
+double submit for a bearer caller — the difference here is that the reader
+already HAS a credential-accepting JSON surface, so no rule had to change.
+
+### The pin test asserts on the shape, because an unrouted path is not a 404
+
+Under `/flux/` an unknown path is answered by the reader's own root handler (a
+302 to `/flux/unread`), and in the full binary the Memos SPA catch-all would
+answer `index.html` with a 200. Either way the adapter receives something that
+is not the API. `TestMCPTools_PathsAreRouted` therefore checks for a redirect
+and for markup, not for a status code.
+
+Mutation-checked: renaming one tool's path to `/flux/v1/feedz` fails with
+`answered a redirect to "/flux/unread", so the path is not mounted`.
+
+The test authenticates with a **bearer token**, not a session cookie — that is
+the credential an agent presents, and a cookie would leave the actual transport
+unexercised.
+
+### Two things the first run caught
+
+1. **`fetch-content` really scrapes.** The module wires a content fetcher
+   unconditionally, so a seeded entry whose URL pointed at a real public host
+   made the pin test wait on the internet: **9.7s for one subtest**. The entry's
+   URL is now a closed loopback port, which the SSRF guard refuses with no DNS
+   and no connect — 10.2s → 0.47s for the whole test. Same class of mistake as
+   the feed-icon one earlier: a fixture that reaches the network.
+2. **The docs said "three hand-written modules".** `AGENTS.md`, `main.go` and
+   `internal/mcptools` all counted three; there are four now. Corrected in all
+   three places, because a doc that under-counts the declared modules is how the
+   next one gets missed.

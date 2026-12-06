@@ -1,10 +1,11 @@
 // Package mcptools describes the MCP tools a module declares for itself.
 //
 // The MCP service derives its catalog from the generated OpenAPI document,
-// which covers the Connect/gRPC surface (`/api/v1/...`). Three modules are
+// which covers the Connect/gRPC surface (`/api/v1/...`). Four modules are
 // NOT generated from a proto document — the wiki (an upstream LeafWiki
-// port), the forum (Flarum's JSON:API) and Bark (a push-notification
-// server) — so their tools have to be declared by hand.
+// port), the forum (Flarum's JSON:API), Bark (a push-notification server)
+// and the reader (a Miniflux port speaking Miniflux's own REST dialect)
+// — so their tools have to be declared by hand.
 //
 // This package is that declaration, and nothing else: a tool is the same
 // shape as an OpenAPI operation (method, path, parameters, optional JSON

@@ -435,7 +435,7 @@ func main() {
 	// forwarded so the origin allow-list can match the
 	// canonical instance URL (server/mcp/origin.go).
 	// The MCP catalog is the OpenAPI-derived toolset PLUS the tools the
-	// three hand-written modules declare for themselves. They have no proto
+	// hand-written modules declare for themselves. They have no proto
 	// document to derive a catalog from, so each module declares its tools
 	// next to the routes they call (`pb/<module>/mcptools.go`), and the MCP
 	// service executes them through the same in-process adapter the
@@ -446,6 +446,10 @@ func main() {
 		mcp.WithTools(leafwiki.MCPTools("")...),
 		mcp.WithTools(flarum.MCPTools(forumBasePath)...),
 		mcp.WithTools(bark.MCPTools("")...),
+		// The reader speaks Miniflux's own REST dialect, so its tools are declared
+		// too. The prefix is the one the module was registered with above, so a
+		// tool can never name a path that is not mounted.
+		mcp.WithTools(miniflux.MCPTools(minifluxOptions.Prefix)...),
 	}
 	if err := mcp.Register(app, prof, mcpSpecPath(), mcpOptions...); err != nil {
 		log.Fatal(err)
