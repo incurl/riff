@@ -77,6 +77,7 @@ type Module struct {
 	app       core.App
 	opts      Options
 	router    *llm.Router
+	progress  *progressBroker
 	booksRoot string
 }
 
@@ -103,6 +104,7 @@ func NewModule(app core.App, opts Options) *Module {
 		app:       app,
 		opts:      opts,
 		router:    buildRouter(opts),
+		progress:  newProgressBroker(),
 		booksRoot: filepath.Join(app.DataDir(), "storage", "inkos", "books"),
 	}
 

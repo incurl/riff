@@ -118,7 +118,10 @@ func TestMCPTools_ThereIsNoSnapshotWriter(t *testing.T) {
 			continue
 		}
 
-		properties, _ := tool.Body.Schema["properties"].(map[string]any)
+		properties, isMap := tool.Body.Schema["properties"].(map[string]any)
+		if !isMap {
+			continue
+		}
 		for field := range properties {
 			assert.NotEqual(t, "snapshot", field,
 				"%s must not accept a whole snapshot", tool.Name)

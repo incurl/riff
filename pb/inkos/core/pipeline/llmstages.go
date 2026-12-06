@@ -38,7 +38,7 @@ func (s *LLMStage) Run(ctx context.Context, input Input) (Output, error) {
 	response, err := s.client.Chat(ctx, []llm.Message{
 		{Role: llm.RoleSystem, Content: s.instructions},
 		{Role: llm.RoleUser, Content: s.compose(input)},
-	}, llm.Options{}, nil)
+	}, llm.Options{}, input.Progress)
 	if err != nil {
 		return Output{}, err
 	}
