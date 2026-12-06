@@ -4,7 +4,13 @@
 package subscription
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/incurl/riff/pb/miniflux/reader/fetcher"
+	"github.com/incurl/riff/pb/miniflux/reader/parser"
 )
 
 func TestFindYoutubeFeed(t *testing.T) {
@@ -584,5 +590,63 @@ func TestFindGitHubFeed(t *testing.T) {
 				t.Errorf(`Unexpected feed for %q, got %s, instead of %s`, scenario.websiteURL, subscriptions[i].URL, scenario.feedURLs[i])
 			}
 		}
+	}
+}
+
+// TestFindSubscriptionsFromRSSBridge is upstream's step 6: a site that
+// advertises no feed of its own can still have one, if the operator runs a
+// bridge that knows how to build it.
+//
+// Without this step such a site is reported as having NO feed — a wrong answer,
+// not a missing feature.
+func TestFindSubscriptionsFromRSSBridge(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"url":"./?action=display&bridge=Example","bridgeMeta":{"name":"Example bridge"}}]`))
+	}))
+	defer server.Close()
+
+	builder := fetcher.NewRequestBuilder().AllowPrivateNetworks(true).WithTimeout(5 * time.Second)
+	finder := NewSubscriptionFinder(builder, 1<<20)
+
+	subscriptions, localizedError := finder.findSubscriptionsFromRSSBridge("https://example.org/", server.URL+"/", "")
+	if localizedError != nil {
+		t.Fatalf("unexpected error: %v", localizedError)
+	}
+
+	if len(subscriptions) != 1 {
+		t.Fatalf("expected 1 subscription, got %d", len(subscriptions))
+	}
+
+	// The bridge's name becomes the subscription's title, and its feed is Atom.
+	if subscriptions[0].Title != "Example bridge" {
+		t.Errorf("expected the bridge name as the title, got %q", subscriptions[0].Title)
+	}
+	if subscriptions[0].URL != server.URL+"/?action=display&bridge=Example" {
+		t.Errorf("expected the rewritten bridge URL, got %q", subscriptions[0].URL)
+	}
+	if subscriptions[0].Type != parser.FormatAtom {
+		t.Errorf("expected an Atom feed, got %q", subscriptions[0].Type)
+	}
+}
+
+// TestFindSubscriptionsFromRSSBridge_NoBridgesMeansNone pins that a bridge which
+// knows nothing about a site answers empty rather than failing the whole
+// discovery: the well-known-URL step still runs after this one.
+func TestFindSubscriptionsFromRSSBridge_NoBridgesMeansNone(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	builder := fetcher.NewRequestBuilder().AllowPrivateNetworks(true).WithTimeout(5 * time.Second)
+	finder := NewSubscriptionFinder(builder, 1<<20)
+
+	subscriptions, localizedError := finder.findSubscriptionsFromRSSBridge("https://example.org/", server.URL+"/", "")
+	if localizedError != nil {
+		t.Fatalf("a bridge that answers 404 is not a failure, got %v", localizedError)
+	}
+	if len(subscriptions) != 0 {
+		t.Errorf("expected no subscriptions, got %d", len(subscriptions))
 	}
 }

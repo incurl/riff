@@ -73,6 +73,9 @@ const (
 	fieldYouTubeEmbedDomain    = "youtube_embed_domain"
 	fieldInvidiousInstance     = "invidious_instance"
 	fieldYouTubeEmbedOverride  = "youtube_embed_url_override"
+	fieldRSSBridgeEnabled      = "rssbridge_enabled"
+	fieldRSSBridgeURL          = "rssbridge_url"
+	fieldRSSBridgeToken        = "rssbridge_token"
 )
 
 // Upstream's installed defaults, which a fresh instance gets.
@@ -153,6 +156,23 @@ type Settings struct {
 	YouTubeEmbedDomain      string
 	InvidiousInstance       string
 	YouTubeEmbedURLOverride string
+
+	// The RSS-Bridge instance, used by feed DISCOVERY (upstream's step 6).
+	//
+	// # Why this is an instance setting, where upstream keeps it per user
+	//
+	// Upstream stores the bridge URL and token on the user's integrations row,
+	// edited from `/integrations`. That page's other 30 sections are the delivery
+	// integrations this port does not have, so the page is not served — and a
+	// setting with no form is a setting nobody can change. Putting the bridge
+	// here means one bridge per INSTANCE, configured where every other setting
+	// lives, which is also how an operator would deploy it.
+	//
+	// The token is a credential. It is stored like the SMTP password and never
+	// logged: rssbridge redacts the request URL before it logs it.
+	RSSBridgeEnabled bool
+	RSSBridgeURL     string
+	RSSBridgeToken   string
 
 	// InstanceURL is the instance's public origin, used where a page needs an
 	// ABSOLUTE URL. It comes from the deployment (RIFF_INSTANCE_URL) rather than
@@ -401,6 +421,16 @@ func applySettingsPayload(settings *Settings, payload map[string]any) {
 	if value, ok := stringValue(payload[fieldYouTubeEmbedOverride]); ok {
 		settings.YouTubeEmbedURLOverride = value
 	}
+
+	if value, ok := boolValue(payload[fieldRSSBridgeEnabled]); ok {
+		settings.RSSBridgeEnabled = value
+	}
+	if value, ok := stringValue(payload[fieldRSSBridgeURL]); ok {
+		settings.RSSBridgeURL = value
+	}
+	if value, ok := stringValue(payload[fieldRSSBridgeToken]); ok {
+		settings.RSSBridgeToken = value
+	}
 }
 
 // parseProxyURL parses a proxy URL, returning nil for an empty or invalid one.
@@ -504,6 +534,9 @@ func settingsPayload(settings Settings) map[string]any {
 		fieldYouTubeEmbedDomain:    settings.YouTubeEmbedDomain,
 		fieldInvidiousInstance:     settings.InvidiousInstance,
 		fieldYouTubeEmbedOverride:  settings.YouTubeEmbedURLOverride,
+		fieldRSSBridgeEnabled:      settings.RSSBridgeEnabled,
+		fieldRSSBridgeURL:          settings.RSSBridgeURL,
+		fieldRSSBridgeToken:        settings.RSSBridgeToken,
 	}
 	return payload
 }

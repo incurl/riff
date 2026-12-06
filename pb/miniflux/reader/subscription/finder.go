@@ -14,6 +14,7 @@ import (
 	"github.com/incurl/riff/pb/miniflux/reader/encoding"
 	"github.com/incurl/riff/pb/miniflux/reader/fetcher"
 	"github.com/incurl/riff/pb/miniflux/reader/parser"
+	"github.com/incurl/riff/pb/miniflux/reader/rssbridge"
 	"github.com/incurl/riff/pb/miniflux/urllib"
 
 	"github.com/PuerkitoBio/goquery"
@@ -50,6 +51,7 @@ func (f *subscriptionFinder) FeedResponseInfo() *model.FeedCreationRequestFromSu
 }
 
 func (f *subscriptionFinder) FindSubscriptions(websiteURL, rssBridgeURL string, rssBridgeToken string) (Subscriptions, *locale.LocalizedErrorWrapper) {
+	//nolint:bodyclose // the response handler owns the body and Close() releases it.
 	responseHandler := fetcher.NewResponseHandler(f.requestBuilder.ExecuteRequest(websiteURL))
 	defer responseHandler.Close()
 
@@ -238,6 +240,7 @@ func (f *subscriptionFinder) findSubscriptionsFromWellKnownURLs(websiteURL strin
 			// here doesn't leak into the finder's other requests.
 			requestBuilder := f.requestBuilder.Clone().WithoutRedirects()
 
+			//nolint:bodyclose // the response handler owns the body and Close() releases it.
 			responseHandler := fetcher.NewResponseHandler(requestBuilder.ExecuteRequest(fullURL))
 			localizedError := responseHandler.LocalizedError()
 			responseHandler.Close()
@@ -267,26 +270,47 @@ func (f *subscriptionFinder) findSubscriptionsFromWellKnownURLs(websiteURL strin
 	return subscriptions
 }
 
-func (*subscriptionFinder) findSubscriptionsFromRSSBridge(websiteURL, rssBridgeURL string, rssBridgeToken string) (Subscriptions, *locale.LocalizedErrorWrapper) {
+// findSubscriptionsFromRSSBridge asks the operator's RSS-Bridge instance which of
+// its bridges can produce a feed for this site.
+//
+// This is upstream's step 6, and it is the only discovery source that can find a
+// feed for a site that advertises none — a page whose content a bridge knows how
+// to turn into a feed. Without it such a site is reported as having no feed at
+// all, which is a wrong answer rather than a missing feature.
+func (f *subscriptionFinder) findSubscriptionsFromRSSBridge(websiteURL, rssBridgeURL string, rssBridgeToken string) (Subscriptions, *locale.LocalizedErrorWrapper) {
 	slog.Debug("Trying to detect feeds using RSS-Bridge",
 		slog.String("website_url", websiteURL),
 		slog.String("rssbridge_url", rssBridgeURL),
 	)
 
-	// RSS-Bridge is NOT ported: it is one of the 30+ third-party integrations
-	// this port defers, and a finder that silently answered "no bridges" would
-	// be a discovery path that looks implemented and is not. An empty answer
-	// is the honest one, and FindSubscriptions already treats it as "nothing
-	// found here, try the next source".
-	if rssBridgeURL == "" {
-		return nil, nil
+	bridges, err := rssbridge.DetectBridges(f.requestBuilder, f.maxBodySize, rssBridgeURL, rssBridgeToken, websiteURL)
+	if err != nil {
+		return nil, locale.NewLocalizedErrorWrapper(err, "error.unable_to_detect_rssbridge", err)
 	}
-	slog.Debug("RSS-Bridge discovery is not available in this port",
+
+	slog.Debug("RSS-Bridge results",
 		slog.String("website_url", websiteURL),
 		slog.String("rssbridge_url", rssBridgeURL),
+		slog.Int("nb_bridges", len(bridges)),
 	)
-	_ = rssBridgeToken
-	return nil, nil
+
+	if len(bridges) == 0 {
+		return nil, nil
+	}
+
+	subscriptions := make(Subscriptions, 0, len(bridges))
+	for _, bridge := range bridges {
+		if bridge == nil {
+			continue
+		}
+		subscriptions = append(subscriptions, &subscription{
+			Title: bridge.BridgeMeta.Name,
+			URL:   bridge.URL,
+			Type:  parser.FormatAtom,
+		})
+	}
+
+	return subscriptions, nil
 }
 
 func (*subscriptionFinder) findSubscriptionsFromYouTube(websiteURL string) (Subscriptions, *locale.LocalizedErrorWrapper) {

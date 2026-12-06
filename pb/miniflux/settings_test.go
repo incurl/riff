@@ -68,6 +68,9 @@ func TestSettings_RoundTrip(t *testing.T) {
 	original.YouTubeEmbedDomain = "yt.example"
 	original.InvidiousInstance = "invidious.example"
 	original.YouTubeEmbedURLOverride = "https://yt.example/embed/"
+	original.RSSBridgeEnabled = true
+	original.RSSBridgeURL = "http://rssbridge.example/"
+	original.RSSBridgeToken = "bridge-secret"
 
 	require.NoError(t, SaveSettings(app, original))
 
@@ -93,6 +96,9 @@ func TestSettings_RoundTrip(t *testing.T) {
 	assert.Equal(t, "yt.example", read.YouTubeEmbedDomain)
 	assert.Equal(t, "invidious.example", read.InvidiousInstance)
 	assert.Equal(t, "https://yt.example/embed/", read.YouTubeEmbedURLOverride)
+	assert.True(t, read.RSSBridgeEnabled, "the bridge switch must survive a round trip")
+	assert.Equal(t, "http://rssbridge.example/", read.RSSBridgeURL)
+	assert.Equal(t, "bridge-secret", read.RSSBridgeToken)
 }
 
 // TestSettings_SaveSurvivesIntoAFreshLoad pins that the cache is dropped by the

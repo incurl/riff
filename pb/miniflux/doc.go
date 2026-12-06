@@ -57,9 +57,15 @@
 // The Fever API and the Google Reader API (each needs its own credential model
 // and wire format), WebAuthn and OAuth2/OIDC (PocketBase owns credentials,
 // including OAuth2 — a second implementation would be weaker), the 30+
-// third-party integrations (each is one HTTP POST, ported on demand), Prometheus
-// metrics, Miniflux's own CLI, RSS-Bridge discovery, and the scraper's
-// readability fallback for sites with no per-domain rule.
+// third-party integrations (each is one HTTP POST, ported on demand), Miniflux's
+// own CLI and Prometheus metrics.
+//
+// RSS-Bridge IS ported, because it is part of feed DETECTION rather than one of
+// those delivery integrations: without it a site that publishes no feed of its
+// own is reported as having none, which is a wrong answer rather than a missing
+// feature. Its URL and token are INSTANCE settings here (upstream keeps them per
+// user on the integration page), for the same reason — a setting with no form is
+// a setting nobody can change. See reader/rssbridge.
 //
 // THE ADMINISTRATIVE UI IS ALSO ABSENT: user management, API keys, sessions and
 // the integration page all edit tables this port does not have. A screen that

@@ -13817,3 +13817,70 @@ cosmetic, but a red console line on every load is worth more than a slightly
 smoother page turn, so the opt-in is removed with the reason in place. `common.css`
 is vendored from upstream, so this is a recorded deviation — re-enable it if the
 cause is ever found.
+
+## MINIFLUX, PART EIGHT: FEED DETECTION IS UPSTREAM'S (2026-12-06)
+
+**Asked to align feed detection with upstream. Most of it already was; one
+real gap remained, and the port's docs were wrong about it in two places.**
+
+### What was already identical
+
+Normalised diffs (`package`/`import` blocks stripped) of the ported sources
+against `miniflux.app/v2`:
+
+- `reader/parser/parser.go` — **zero differences**. The format detector
+  (RSS/Atom/JSON/RDF, the BOM and `<?xml` sniffing, the JSON-Feed probe) is
+  upstream's, character for character.
+- `reader/subscription/finder.go` — only three kinds of difference: the injected
+  `maxBodySize` (upstream reads `config.Opts`), receivers dropped where unused
+  (a lint rule), and the RSS-Bridge step. The detection HEURISTICS — the
+  single DOM walk over `link[type]`, the canonical-URL step, the YouTube channel
+  and playlist rules, the GitHub profile/repository `.atom` rules, the
+  well-known paths — are untouched.
+
+So "align feed detection" reduced to one thing.
+
+### RSS-Bridge, which is detection and not an integration
+
+The port skipped it, filed under the 30+ delivery integrations. That was the
+wrong drawer: those integrations POST a notification somewhere, while
+RSS-Bridge *answers which feeds exist for a site that advertises none*. Without
+it, a page served only by a bridge is reported as having NO feed — a wrong
+answer, not an absent feature, and the reader has no way to tell the two apart.
+
+`pb/miniflux/reader/rssbridge` is upstream's 98 lines. Two deliberate deviations:
+
+1. **It takes a `*fetcher.RequestBuilder` instead of building a client.**
+   Upstream constructs its own `http.Client` here with its own timeout and its
+   own copy of the private-network switch. That is exactly the duplication this
+   port avoids: the builder is where the SSRF guard lives (a dialer `Control`
+   callback that runs after DNS resolution), and a second client is how one path
+   ends up without it. `TestDetectBridges_TheGuardRefusesAPrivateBridge` pins
+   that the bridge request is subject to the same policy as every other fetch.
+2. **The bridge URL and token are INSTANCE settings**, not the per-user
+   `integrations` row upstream uses. That row is edited from `/integrations`,
+   which this port does not serve (its other 30 sections are the integrations it
+   has not ported), and a setting with no form is a setting nobody can change.
+
+One upstream behaviour was kept verbatim rather than "improved": a relative
+bridge URL (`./...`) is rewritten against the CONFIGURED bridge URL, and the
+token is appended with `&` unconditionally. Both are odd, and changing either
+would produce a feed URL that works here and not upstream.
+
+### The status distinction is the point
+
+A bridge that answers 404 does not know the site: no bridges, no error, and
+discovery continues to the well-known-URL step. A bridge that answers 500, or
+answers HTML, IS an error — otherwise a misconfigured bridge is reported as "this
+site has no feed", which is what the operator would spend an afternoon
+debugging. Mutation-checked on both sides (`TestDetectBridges_A404MeansNoBridges`
+and `_AnErrorStatusIsAnError`).
+
+### Two stale claims in the docs
+
+`pb/miniflux/doc.go` listed "RSS-Bridge discovery" **and** "the scraper's
+readability fallback" as not ported. The second was already false — the scraper
+and readability were ported earlier and the entry page's "fetch original
+content" button uses them — and the first is false now. Both corrected. A doc
+that under-reports what works is less dangerous than one that over-reports, but
+it still sends the next reader looking for a feature that is already there.

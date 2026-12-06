@@ -21,16 +21,21 @@ import (
 // from the same options as every other fetch, which is the point of sharing
 // RequestBuilder rather than assembling a client here.
 //
-// The RSS-bridge arguments are empty: that is a third-party service a Miniflux
-// operator configures, and this port has no setting for it. An empty bridge URL
-// makes the finder skip the step rather than fail.
+// The RSS-bridge arguments come from the instance settings, and are only passed
+// when the operator turned the bridge on: an enabled bridge with a blank URL
+// would otherwise be a step that runs and finds nothing.
 func FindSubscriptions(opts Options, websiteURL string) (subscription.Subscriptions, *locale.LocalizedErrorWrapper) {
 	finder := subscription.NewSubscriptionFinder(
 		RequestBuilder(opts, FeedHTTPIdentity{}),
 		opts.HTTPClientMaxBodySize,
 	)
 
-	return finder.FindSubscriptions(websiteURL, "", "")
+	bridgeURL, bridgeToken := "", ""
+	if opts.RSSBridgeEnabled {
+		bridgeURL, bridgeToken = opts.RSSBridgeURL, opts.RSSBridgeToken
+	}
+
+	return finder.FindSubscriptions(websiteURL, bridgeURL, bridgeToken)
 }
 
 // FetchContent re-extracts an article's full text from its own URL.

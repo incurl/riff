@@ -146,5 +146,9 @@ func (m *Module) handlerOptions() handler.Options {
 			InvidiousInstance:       m.settings.InvidiousInstance,
 			YouTubeEmbedURLOverride: m.settings.YouTubeEmbedURLOverride,
 		},
+
+		RSSBridgeEnabled: m.settings.RSSBridgeEnabled,
+		RSSBridgeURL:     m.settings.RSSBridgeURL,
+		RSSBridgeToken:   m.settings.RSSBridgeToken,
 	}
 }

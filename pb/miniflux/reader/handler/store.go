@@ -39,6 +39,16 @@ type Options struct {
 
 	// The sanitizer's settings, applied to every entry this refresh stores.
 	Sanitizer SanitizerOptions
+
+	// RSSBridgeEnabled gates the discovery step that asks an RSS-Bridge instance
+	// for a feed. URL and Token are only meaningful when it is on.
+	//
+	// It lives here rather than in the job worker because DISCOVERY is where it is
+	// used: a refresh never calls a bridge, and the REST API's `POST /v1/discover`
+	// and the reader's own subscribe form both come through FindSubscriptions.
+	RSSBridgeEnabled bool
+	RSSBridgeURL     string
+	RSSBridgeToken   string
 }
 
 // Processor returns the processor's settings, derived from this one value.
