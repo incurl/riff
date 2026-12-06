@@ -249,9 +249,22 @@ func main() {
 	// act on; pb/jobs owns only the durability, the retries and the dashboard.
 	// Installing it BEFORE the hooks register is not required (the enqueue is
 	// resolved at hook-fire time), but installing it before the app serves is.
+	// The InkOS module is BUILT here and mounted further down: its chapter worker has
+	// to reach the queue installed below, and the queue has to exist before anything
+	// can enqueue into it. Building is side-effect free — the routes and hooks mount
+	// in RegisterModule — so the order costs nothing.
+	inkosOptions := inkos.Options{
+		Prefix:  envOr("RIFF_INKOS_BASE_PATH", inkos.DefaultPrefix),
+		Version: version.Version,
+	}
+	inkosModule := inkos.NewModule(app, inkosOptions)
+
+	workers := hooks.Workers(app)
+	workers.InkOSChapter = inkosModule.ChapterWorker()
+
 	if _, err := jobs.Install(app, jobs.Options{
 		BasePath: envOr("RIFF_FORUM_BASE_PATH", flarum.DefaultBasePath),
-		Workers:  hooks.Workers(app),
+		Workers:  workers,
 		Logger:   slog.Default(),
 	}); err != nil {
 		log.Fatal(err)
@@ -403,11 +416,7 @@ func main() {
 	// lays it out so the author can git-init, diff and sync it. The inkos_*
 	// collections hold only the registry, job records and the audit trail —
 	// never story state. See pb/inkos/doc.go for the concept map.
-	inkosOptions := inkos.Options{
-		Prefix:  envOr("RIFF_INKOS_BASE_PATH", inkos.DefaultPrefix),
-		Version: version.Version,
-	}
-	if err := inkos.Register(app, inkosOptions); err != nil {
+	if err := inkos.RegisterModule(inkosModule); err != nil {
 		log.Fatal(err)
 	}
 

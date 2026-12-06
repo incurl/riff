@@ -185,7 +185,8 @@ func (r *Runner) RunChapter(ctx context.Context, request Request) (Result, error
 		return result, pkgerrors.Errorf("inkos/pipeline: the writer produced no draft")
 	}
 
-	settled, observations, rounds, accepted, settleErr := r.settleAndReview(ctx, input, current, draft)
+	settled, observations, rounds, accepted, settleUsage, settleErr := r.settleAndReview(ctx, input, current, draft)
+	result.Usage = result.Usage.Add(settleUsage)
 	if settleErr != nil {
 		return result, settleErr
 	}
@@ -238,10 +239,10 @@ func (r *Runner) settleAndReview(
 	input Input,
 	baseline state.Snapshot,
 	draft string,
-) (state.Snapshot, []string, int, string, error) {
-	settled, observations, blocking, err := r.settleOnce(ctx, input, baseline, draft, false)
+) (state.Snapshot, []string, int, string, Usage, error) {
+	settled, observations, blocking, usage, err := r.settleOnce(ctx, input, baseline, draft, false)
 	if err != nil {
-		return state.Snapshot{}, nil, 0, "", err
+		return state.Snapshot{}, nil, 0, "", usage, err
 	}
 
 	maximumRounds := r.options.MaxRevisionRounds
@@ -256,7 +257,7 @@ func (r *Runner) settleAndReview(
 			break
 		}
 		if err := ctx.Err(); err != nil {
-			return settled, observations, rounds, draft, err
+			return settled, observations, rounds, draft, usage, err
 		}
 
 		rounds++
@@ -270,24 +271,26 @@ func (r *Runner) settleAndReview(
 
 		revision, reviseErr := r.stages[StageReviser].Run(ctx, revisionInput)
 		if reviseErr != nil {
-			return settled, observations, rounds, draft, pkgerrors.Wrap(reviseErr,
+			return settled, observations, rounds, draft, usage, pkgerrors.Wrap(reviseErr,
 				"inkos/pipeline: the reviser stage failed")
 		}
 		if revision.Text == "" {
-			return settled, observations, rounds, draft, pkgerrors.Errorf(
+			return settled, observations, rounds, draft, usage, pkgerrors.Errorf(
 				"inkos/pipeline: the reviser returned empty content")
 		}
 
-		settled, observations, blocking, err = r.settleOnce(ctx, input, settled, revision.Text, true)
+		var roundUsage Usage
+		settled, observations, blocking, roundUsage, err = r.settleOnce(ctx, input, settled, revision.Text, true)
+		usage = usage.Add(revision.Usage).Add(roundUsage)
 		if err != nil {
-			return settled, observations, rounds, draft, err
+			return settled, observations, rounds, draft, usage, err
 		}
 
 		// The revision is now the accepted draft.
 		draft = revision.Text
 	}
 
-	return settled, observations, rounds, draft, nil
+	return settled, observations, rounds, draft, usage, nil
 }
 
 // settleOnce runs the settler, applies its patch, and audits the result.
@@ -297,19 +300,19 @@ func (r *Runner) settleOnce(
 	baseline state.Snapshot,
 	draft string,
 	allowReapply bool,
-) (state.Snapshot, []string, bool, error) {
+) (state.Snapshot, []string, bool, Usage, error) {
 	settleInput := copyInput(input)
 	settleInput.Chapter = baseline
 	settleInput.Artifacts[StageWriter] = Output{Text: draft}
 
 	settler, registered := r.stages[StageSettler]
 	if !registered {
-		return state.Snapshot{}, nil, false, pkgerrors.Errorf("inkos/pipeline: no settler is configured")
+		return state.Snapshot{}, nil, false, Usage{}, pkgerrors.Errorf("inkos/pipeline: no settler is configured")
 	}
 
 	settled, settleErr := settler.Run(ctx, settleInput)
 	if settleErr != nil {
-		return state.Snapshot{}, nil, false, pkgerrors.Wrap(settleErr, "inkos/pipeline: the settler stage failed")
+		return state.Snapshot{}, nil, false, Usage{}, pkgerrors.Wrap(settleErr, "inkos/pipeline: the settler stage failed")
 	}
 
 	if settled.Delta == nil {
@@ -317,23 +320,25 @@ func (r *Runner) settleOnce(
 		// suspicious in practice: it usually means the settler answered in prose
 		// instead of the patch contract. Refusing is honest; writing an empty settle
 		// would silently leave the truth stale.
-		return state.Snapshot{}, nil, false, pkgerrors.Errorf("inkos/pipeline: the settler produced no state patch")
+		return state.Snapshot{}, nil, false, settled.Usage, pkgerrors.Errorf("inkos/pipeline: the settler produced no state patch")
 	}
+
+	usage := settled.Usage
 
 	next, applyErr := state.ApplyDelta(baseline, *settled.Delta, allowReapply)
 	if applyErr != nil {
-		return state.Snapshot{}, nil, false, applyErr
+		return state.Snapshot{}, nil, false, usage, applyErr
 	}
 
 	if err := r.store.Save(next); err != nil {
-		return state.Snapshot{}, nil, false, pkgerrors.Wrap(err, "inkos/pipeline: could not save the settled state")
+		return state.Snapshot{}, nil, false, usage, pkgerrors.Wrap(err, "inkos/pipeline: could not save the settled state")
 	}
 
 	// Audit against the SETTLED truth: the auditor must judge the draft against the
 	// state the draft created.
 	auditor, registered := r.stages[StageAuditor]
 	if !registered {
-		return next, nil, false, nil
+		return next, nil, false, usage, nil
 	}
 
 	auditInput := copyInput(input)
@@ -343,8 +348,8 @@ func (r *Runner) settleOnce(
 
 	audit, auditErr := auditor.Run(ctx, auditInput)
 	if auditErr != nil {
-		return next, nil, false, pkgerrors.Wrap(auditErr, "inkos/pipeline: the auditor stage failed")
+		return next, nil, false, usage, pkgerrors.Wrap(auditErr, "inkos/pipeline: the auditor stage failed")
 	}
 
-	return next, audit.Observations, audit.BlocksSettlement, nil
+	return next, audit.Observations, audit.BlocksSettlement, usage.Add(audit.Usage), nil
 }

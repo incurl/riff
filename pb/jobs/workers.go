@@ -31,6 +31,8 @@ type Workers struct {
 	MotionMedia MotionMediaWorker
 	// MinifluxRefresh polls one feed.
 	MinifluxRefresh MinifluxRefreshWorker
+	// InkOSChapter writes one chapter through the writing pipeline.
+	InkOSChapter InkOSChapterWorker
 }
 
 // EmailWorker delivers a notification email.
@@ -75,6 +77,25 @@ type MotionMediaWorker interface {
 // panic in the parser.
 type MinifluxRefreshWorker interface {
 	RefreshFeed(ctx context.Context, userID, feedID string, force bool) error
+}
+
+// InkOSChapterWorker writes one chapter.
+//
+// It returns an error only for a failure the QUEUE should record: a model that
+// refused, a patch the reducer rejected, a book whose files could not be written.
+// A chapter that is merely uninteresting to the auditor is NOT an error — the run
+// completed, and its observations belong on the job row, not in the queue's
+// failure list.
+type InkOSChapterWorker interface {
+	WriteChapter(ctx context.Context, task InkOSChapterTask) error
+}
+
+// runInkOSChapter is the chapter queue's processor.
+func runInkOSChapter(ctx context.Context, worker InkOSChapterWorker, task InkOSChapterTask) error {
+	if worker == nil || task.BookID == "" || task.Chapter < 1 {
+		return nil
+	}
+	return worker.WriteChapter(ctx, task)
 }
 
 // runEmail is the email queue's processor.
@@ -163,6 +184,13 @@ func EnqueueMotionMedia(app core.App, collection, recordID string) error {
 // A no-op when the app runs no queue, which is the state of a bare test app.
 func EnqueueMinifluxRefresh(app core.App, userID, feedID string, force bool) error {
 	return enqueue(app, MinifluxRefreshTask{FeedID: feedID, UserID: userID, Force: force})
+}
+
+// EnqueueInkOSChapter queues one chapter write.
+//
+// A no-op when the app runs no queue, which is the state of a bare test app.
+func EnqueueInkOSChapter(app core.App, task InkOSChapterTask) error {
+	return enqueue(app, task)
 }
 
 // enqueue adds a task to the app's queue, if it has one.
