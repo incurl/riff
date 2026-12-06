@@ -470,6 +470,10 @@ func main() {
 		mcp.WithTools(leafwiki.MCPTools("")...),
 		mcp.WithTools(flarum.MCPTools(forumBasePath)...),
 		mcp.WithTools(bark.MCPTools("")...),
+		// The writing module serves its own REST dialect, so its tools are declared
+		// too. The prefix is the one it was registered with above, so a tool cannot
+		// name a path that is not mounted.
+		mcp.WithTools(inkos.MCPTools(inkosOptions.Prefix)...),
 		// The reader speaks Miniflux's own REST dialect, so its tools are declared
 		// too. The prefix is the one the module was registered with above, so a
 		// tool can never name a path that is not mounted.

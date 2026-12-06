@@ -22,6 +22,7 @@ import (
 
 	"github.com/incurl/riff/pb/bark"
 	"github.com/incurl/riff/pb/flarum"
+	"github.com/incurl/riff/pb/inkos"
 	"github.com/incurl/riff/pb/leafwiki"
 	_ "github.com/incurl/riff/pb/migrations"
 	"github.com/incurl/riff/pb/miniflux"
@@ -434,12 +435,14 @@ func TestMCP_DeclaredModuleToolsAreCallable(t *testing.T) {
 	// The reader declares its tools over its own Miniflux-dialect REST API, so it
 	// is registered here for the same reason as the other three.
 	require.NoError(t, miniflux.Register(app, miniflux.Options{Version: "test"}))
+	require.NoError(t, inkos.Register(app, inkos.Options{Version: "test"}))
 
 	require.NoError(t, mcp.Register(app, nil, specPath,
 		mcp.WithTools(leafwiki.MCPTools("")...),
 		mcp.WithTools(flarum.MCPTools(flarum.DefaultBasePath)...),
 		mcp.WithTools(bark.MCPTools("")...),
 		mcp.WithTools(miniflux.MCPTools("")...),
+		mcp.WithTools(inkos.MCPTools("")...),
 	))
 
 	baseRouter, err := apis.NewRouter(app)
@@ -480,6 +483,8 @@ func TestMCP_DeclaredModuleToolsAreCallable(t *testing.T) {
 		"bark_push_notification",
 		"miniflux_list_feeds",
 		"miniflux_subscribe_feed",
+		"inkos_list_books",
+		"inkos_apply_delta",
 	} {
 		require.True(t, names[expected], "the catalog must carry %q; got %v", expected, names)
 	}
@@ -507,6 +512,17 @@ func TestMCP_DeclaredModuleToolsAreCallable(t *testing.T) {
 	// The reader needs a signed-in caller, so an unauthenticated call is its own
 	// 401 as a tool error — not a 404 from an unrouted path, which is the
 	// distinction this whole test exists to draw.
+	// The writing module needs a signed-in caller for the same reason, and its PATH
+	// must be mounted: an unrouted one would answer the SPA shell with a 200.
+	inkosCall := mcpCall(t, mux, "tools/call", map[string]any{
+		"name":      "inkos_list_books",
+		"arguments": map[string]any{},
+	})
+	require.NotContains(t, inkosCall.Body.String(), "<!doctype",
+		"the writing module's path must be mounted; got %s", inkosCall.Body.String())
+	require.Contains(t, inkosCall.Body.String(), `"isError":true`,
+		"an anonymous writing-module call must be refused by the module; got %s", inkosCall.Body.String())
+
 	unauthenticated := mcpCall(t, mux, "tools/call", map[string]any{
 		"name":      "miniflux_list_feeds",
 		"arguments": map[string]any{},
