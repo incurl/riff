@@ -50,7 +50,7 @@ func (w *ChapterWorker) WriteChapter(ctx context.Context, task jobs.InkOSChapter
 		return nil
 	}
 
-	runner, err := module.runnerFor(store)
+	runner, err := module.runnerFor(store, task.BookID)
 	if err != nil {
 		module.recordJob(task, "failed", 0, err, 0)
 		return err
@@ -94,7 +94,7 @@ func (w *ChapterWorker) WriteChapter(ctx context.Context, task jobs.InkOSChapter
 // It is built per run rather than cached: the router caches its clients internally,
 // so re-resolving costs a map lookup, while holding a runner per book would hold a
 // reference to a folder an operator may have moved.
-func (m *Module) runnerFor(store *state.Store) (*pipeline.Runner, error) {
+func (m *Module) runnerFor(store *state.Store, bookID string) (*pipeline.Runner, error) {
 	if m.router == nil {
 		return nil, errNoModel
 	}
@@ -121,6 +121,9 @@ func (m *Module) runnerFor(store *state.Store) (*pipeline.Runner, error) {
 
 	return pipeline.New(store, pipeline.Options{
 		MaxRevisionRounds: m.opts.MaxRevisionRounds,
+		// The run's events go to whoever is watching this book. The broker drops when
+		// a listener is behind, so this never paces the model.
+		Observer: func(event pipeline.Event) { m.progress.publish(bookID, event) },
 	}, stages...)
 }
 

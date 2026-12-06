@@ -41,7 +41,9 @@ package pipeline
 
 import (
 	"context"
+	"time"
 
+	"github.com/incurl/riff/pb/inkos/core/llm"
 	"github.com/incurl/riff/pb/inkos/core/state"
 )
 
@@ -98,6 +100,9 @@ type Input struct {
 	RevisionRound int
 	// Observations are the auditor's findings for the current draft.
 	Observations []string
+	// Progress receives the model's streaming counters for this stage. It may be
+	// nil, and it must not block: it is called once per streamed delta.
+	Progress llm.ProgressFunc
 }
 
 // Output is what a stage produces.
@@ -148,4 +153,69 @@ func NameOf(runner StageRunner) Stage {
 		return ""
 	}
 	return runner.Name()
+}
+
+// EventKind names what a progress event reports.
+type EventKind string
+
+// The events a run emits.
+//
+// They are coarse on purpose: a client needs to know which stage is running, how
+// much text has arrived, and whether the chapter landed. Anything finer would be a
+// log stream, and a log stream is what the operational row is for.
+const (
+	// EventStageStarted fires when a stage begins.
+	EventStageStarted EventKind = "stage.started"
+	// EventStageProgress carries the streaming character count for a stage.
+	EventStageProgress EventKind = "stage.progress"
+	// EventStageFinished fires when a stage returns.
+	EventStageFinished EventKind = "stage.finished"
+	// EventRunFinished fires when the chapter is settled and written.
+	EventRunFinished EventKind = "run.finished"
+	// EventRunFailed fires when the run stops: a model error, a refused patch, a
+	// cancelled context.
+	EventRunFailed EventKind = "run.failed"
+)
+
+// Event is one progress report from a run.
+//
+// It carries NO STORY TEXT. A progress stream is unauthenticated-by-assumption in
+// most clients (an EventSource cannot set a header), and the author's draft is the
+// most private thing this module holds — so the events describe activity, and the
+// text is fetched from the authenticated endpoints.
+type Event struct {
+	Kind  EventKind
+	Stage Stage
+	// Chapter is the chapter the run is writing.
+	Chapter int
+	// ElapsedMS is how long the stage (or the run) has been going.
+	ElapsedMS int64
+	// TotalChars and ChineseChars are the streaming counters when the stage reports
+	// them. They are counts, never content.
+	TotalChars   int
+	ChineseChars int
+	// Message is a short, non-prose explanation for a failure.
+	Message string
+	// At is when the event happened.
+	At time.Time
+}
+
+// Observer receives a run's events.
+//
+// It is called from the goroutine running the pipeline and MUST NOT BLOCK: a slow
+// observer would pace the model, which is the opposite of what a progress stream is
+// for. Implementations drop rather than wait — see the adapter's broker.
+type Observer func(Event)
+
+// emit reports an event, tolerating a nil observer.
+func emit(observer Observer, event Event) {
+	if observer == nil {
+		return
+	}
+
+	if event.At.IsZero() {
+		event.At = time.Now()
+	}
+
+	observer(event)
 }

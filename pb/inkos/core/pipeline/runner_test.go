@@ -313,3 +313,78 @@ func TestRunChapter_ASettlerWithoutAPatchIsRefused(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no state patch")
 }
+
+// TestRunChapter_ReportsItsProgress pins the observer seam: the stages a run enters
+// and the finish are what a progress stream is made of.
+func TestRunChapter_ReportsItsProgress(t *testing.T) {
+	store := newBook(t)
+
+	var called []Stage
+	var mutex sync.Mutex
+
+	collected := make([]Event, 0, 16)
+	collector := func(event Event) {
+		mutex.Lock()
+		collected = append(collected, event)
+		mutex.Unlock()
+	}
+
+	runner, err := New(store, Options{Observer: collector}, recordingStages(&called, &mutex)...)
+	require.NoError(t, err)
+
+	_, err = runner.RunChapter(context.Background(), Request{BookID: "b", Chapter: 1})
+	require.NoError(t, err)
+
+	stagesStarted := make([]Stage, 0, 4)
+	sawFinished := false
+
+	for _, event := range collected {
+		assert.Equal(t, 1, event.Chapter)
+		assert.False(t, event.At.IsZero(), "every event carries a time")
+
+		switch event.Kind {
+		case EventStageStarted:
+			stagesStarted = append(stagesStarted, event.Stage)
+		case EventRunFinished:
+			sawFinished = true
+		default:
+			// Progress and stage-finished events carry counters; nothing to assert here.
+		}
+	}
+
+	assert.Equal(t, []Stage{StagePlanner, StageComposer, StageWriter}, stagesStarted,
+		"every drafting stage must announce itself, in order")
+	assert.True(t, sawFinished, "the run must report that it finished")
+}
+
+// TestRunChapter_AFailureIsReported pins that a failed run tells the observer rather
+// than only returning: a stream that simply stops is indistinguishable from a hang.
+func TestRunChapter_AFailureIsReported(t *testing.T) {
+	store := newBook(t)
+
+	var called []Stage
+	var mutex sync.Mutex
+
+	stages := recordingStages(&called, &mutex)
+	stages = replaceStage(stages, &fakeStage{name: string(StageWriter), run: func(context.Context, Input) (Output, error) {
+		return Output{}, errors.New("the model went away")
+	}})
+
+	var failure *Event
+	collector := func(event Event) {
+		if event.Kind == EventRunFailed {
+			copyOfEvent := event
+			failure = &copyOfEvent
+		}
+	}
+
+	runner, err := New(store, Options{Observer: collector}, stages...)
+	require.NoError(t, err)
+
+	_, err = runner.RunChapter(context.Background(), Request{BookID: "b", Chapter: 1})
+	require.Error(t, err)
+
+	require.NotNil(t, failure, "a failed run must emit run.failed")
+	assert.Equal(t, StageWriter, failure.Stage)
+	assert.Contains(t, failure.Message, "the model went away")
+}

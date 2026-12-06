@@ -3,8 +3,11 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"time"
 
 	pkgerrors "github.com/pkg/errors"
+
+	"github.com/incurl/riff/pb/inkos/core/llm"
 
 	"github.com/incurl/riff/pb/inkos/core/state"
 )
@@ -19,6 +22,10 @@ type Options struct {
 	// default: the foundation is per BOOK, and re-deriving it every chapter would
 	// drift the rules under the author.
 	RunArchitectForEveryChapter bool
+
+	// Observer receives the run's progress events. It may be nil, and it must not
+	// block: it is called from the pipeline goroutine, once per streamed delta.
+	Observer Observer
 }
 
 // Result is what one chapter produced.
@@ -152,6 +159,7 @@ func (r *Runner) RunChapter(ctx context.Context, request Request) (Result, error
 		return Result{}, pkgerrors.Wrap(err, "inkos/pipeline: could not take the snapshot")
 	}
 
+	runStarted := time.Now()
 	result := Result{Chapter: request.Chapter}
 	input := Input{
 		Request:   request,
@@ -171,10 +179,25 @@ func (r *Runner) RunChapter(ctx context.Context, request Request) (Result, error
 			return result, err
 		}
 
-		output, runErr := r.stages[stage].Run(ctx, copyInput(input))
+		stageInput := copyInput(input)
+		stageInput.Progress = r.progressFor(stage, request.Chapter)
+
+		stageStarted := time.Now()
+		emit(r.options.Observer, Event{Kind: EventStageStarted, Stage: stage, Chapter: request.Chapter})
+
+		output, runErr := r.stages[stage].Run(ctx, stageInput)
 		if runErr != nil {
+			emit(r.options.Observer, Event{
+				Kind: EventRunFailed, Stage: stage, Chapter: request.Chapter,
+				ElapsedMS: time.Since(stageStarted).Milliseconds(), Message: runErr.Error(),
+			})
 			return result, pkgerrors.Wrapf(runErr, "inkos/pipeline: the %s stage failed", stage)
 		}
+
+		emit(r.options.Observer, Event{
+			Kind: EventStageFinished, Stage: stage, Chapter: request.Chapter,
+			ElapsedMS: time.Since(stageStarted).Milliseconds(),
+		})
 
 		input.Artifacts[stage] = output
 		result.Usage = result.Usage.Add(output.Usage)
@@ -188,6 +211,10 @@ func (r *Runner) RunChapter(ctx context.Context, request Request) (Result, error
 	settled, observations, rounds, accepted, settleUsage, settleErr := r.settleAndReview(ctx, input, current, draft)
 	result.Usage = result.Usage.Add(settleUsage)
 	if settleErr != nil {
+		emit(r.options.Observer, Event{
+			Kind: EventRunFailed, Chapter: request.Chapter,
+			ElapsedMS: time.Since(runStarted).Milliseconds(), Message: settleErr.Error(),
+		})
 		return result, settleErr
 	}
 
@@ -197,6 +224,11 @@ func (r *Runner) RunChapter(ctx context.Context, request Request) (Result, error
 	result.Observations = observations
 	result.Snapshot = settled
 	result.RevisionRounds = rounds
+
+	emit(r.options.Observer, Event{
+		Kind: EventRunFinished, Chapter: result.Chapter,
+		ElapsedMS: time.Since(runStarted).Milliseconds(),
+	})
 
 	return result, nil
 }
@@ -352,4 +384,30 @@ func (r *Runner) settleOnce(
 	}
 
 	return next, audit.Observations, audit.BlocksSettlement, usage.Add(audit.Usage), nil
+}
+
+// progressFor returns a sink that reports a stage's streaming counters.
+//
+// # It drops rather than waits
+//
+// The callback runs once per streamed delta, on the goroutine feeding the model. An
+// observer that blocked would pace the generation, so the sink hands off to the
+// observer and relies on the observer to be non-blocking — the adapter's broker is,
+// by dropping.
+func (r *Runner) progressFor(stage Stage, chapter int) llm.ProgressFunc {
+	observer := r.options.Observer
+	if observer == nil {
+		return nil
+	}
+
+	return func(progress llm.Progress) {
+		emit(observer, Event{
+			Kind:         EventStageProgress,
+			Stage:        stage,
+			Chapter:      chapter,
+			ElapsedMS:    progress.ElapsedMS,
+			TotalChars:   progress.TotalChars,
+			ChineseChars: progress.ChineseChars,
+		})
+	}
 }

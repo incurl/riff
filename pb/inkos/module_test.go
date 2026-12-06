@@ -63,6 +63,16 @@ func mountTestModule(t *testing.T, app core.App) http.Handler {
 
 	require.NoError(t, Register(app, Options{Version: "test-version"}))
 
+	return buildMuxFor(t, app)
+}
+
+// buildMuxFor builds the router's mux after the modules have registered.
+//
+// It is separate from mountTestModule so a test that needs the MODULE ITSELF (to
+// publish a progress event) can register it and still get a mux.
+func buildMuxFor(t *testing.T, app core.App) http.Handler {
+	t.Helper()
+
 	baseRouter, err := apis.NewRouter(app)
 	require.NoError(t, err)
 
