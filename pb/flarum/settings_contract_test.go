@@ -11,6 +11,7 @@ import (
 
 	"github.com/incurl/riff/pb/flarum/api"
 	"github.com/incurl/riff/pb/flarum/plugins/gamification"
+	"github.com/incurl/riff/pb/flarum/plugins/ledger"
 	"github.com/incurl/riff/pb/flarum/plugins/likes"
 	"github.com/incurl/riff/pb/flarum/plugins/nicknames"
 	"github.com/incurl/riff/pb/flarum/plugins/sitemap"
@@ -141,6 +142,21 @@ func TestForum_ThePluginSettingsAreTheOnesTheServerReads(t *testing.T) {
 		nicknames.SettingRegex:  true,
 		nicknames.SettingMin:    true,
 		nicknames.SettingMax:    true,
+		// The ledger's instance-wide switch, read by the rule layer
+		// (`plugins/ledger/rules.go::Decide`) before any individual rule,
+		// so turning the ledger off stops every settlement at once.
+		ledger.SettingLedgerEnabled: true,
+		// The four privilege prices and their durations, read by
+		// `PrivilegeCosts` (`plugins/ledger/redeem.go`) — the same function
+		// the redemption charges from and the shop page renders.
+		ledger.SettingCostPinDiscussion: true,
+		ledger.SettingCostCustomTitle:   true,
+		ledger.SettingCostSignature:     true,
+		ledger.SettingCostSpecialGroup:  true,
+		ledger.SettingDaysPinDiscussion: true,
+		ledger.SettingDaysCustomTitle:   true,
+		ledger.SettingDaysSignature:     true,
+		ledger.SettingDaysSpecialGroup:  true,
 	}
 
 	for _, schema := range module.PluginSettingSchemas() {

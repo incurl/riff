@@ -5,6 +5,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/plugins/chinese"
 	"github.com/incurl/riff/pb/flarum/plugins/french"
 	"github.com/incurl/riff/pb/flarum/plugins/gamification"
+	"github.com/incurl/riff/pb/flarum/plugins/ledger"
 	"github.com/incurl/riff/pb/flarum/plugins/likes"
 	"github.com/incurl/riff/pb/flarum/plugins/lock"
 	"github.com/incurl/riff/pb/flarum/plugins/markdown"
@@ -49,6 +50,7 @@ func defaultPlugins() []plugin.Plugin {
 		mentions.New(),
 		nicknames.New(),
 		gamification.New(),
+		ledger.New(),
 		polls.New(),
 		subscriptions.New(),
 		statistics.New(),

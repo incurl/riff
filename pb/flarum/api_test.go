@@ -241,6 +241,7 @@ func TestForum_ExtensionManifestIsServed(t *testing.T) {
 		"flarum/lock", "flarum/sticky", "flarum/suspend", "flarum/markdown", "flarum/mentions",
 		"flarum/statistics", "flarum/subscriptions", "flarum/nicknames",
 		"fof/gamification", "fof/polls", "fof/sitemap",
+		"riff/ledger",
 	}
 
 	for _, id := range want {

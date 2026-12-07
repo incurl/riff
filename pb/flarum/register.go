@@ -57,6 +57,7 @@ import (
 	"github.com/incurl/riff/pb/flarum/frontend"
 	"github.com/incurl/riff/pb/flarum/migrations"
 	"github.com/incurl/riff/pb/flarum/plugin"
+	"github.com/incurl/riff/pb/flarum/plugins/ledger"
 	"github.com/incurl/riff/pb/flarum/repository"
 	"github.com/incurl/riff/pb/flarum/session"
 )
@@ -131,6 +132,14 @@ type Module struct {
 	// It is created with the rest of the services and started in `mount`,
 	// which is the point at which the app is serving.
 	realtime *realtimeHub
+	// ledgers holds the registered points-ledger plugins, captured while
+	// the plugins are registered and bound in `boot`.
+	//
+	// The ledger needs the app and the group lookup, and `defaultPlugins()`
+	// constructs it before this module exists — so the module keeps a
+	// reference rather than asking the manager for it, which exposes no
+	// plugin instances.
+	ledgers []*ledger.Plugin
 }
 
 // Register mounts the forum on a PocketBase app.
@@ -378,6 +387,14 @@ func newModule(app core.App, opts Options) (*Module, error) {
 		if err := manager.Register(p); err != nil {
 			return nil, err
 		}
+
+		// The ledger needs the app and the group lookup, which only the
+		// module has, and it is constructed by `defaultPlugins()` before
+		// the module exists. So the instances are captured here and bound
+		// in `boot`, once the migrations have run.
+		if candidate, ok := p.(*ledger.Plugin); ok {
+			module.ledgers = append(module.ledgers, candidate)
+		}
 	}
 
 	// The API server is built before the plugins are registered, so the
@@ -529,6 +546,22 @@ func (m *Module) boot(ctx context.Context) error {
 		if err := extenders.Migrate(ctx, m.app, id, m.recordMigration); err != nil {
 			return errors.Wrapf(err, "forum: the %q plugin migrations failed", id)
 		}
+	}
+
+	// The ledger plugin is handed the app and the group lookup once its
+	// migrations have run — its bus handlers and cron tasks both need an
+	// app, and `defaultPlugins()` builds it before the module has one.
+	//
+	// The group lookup is what the rule layer's EXCLUSION check reads, so
+	// it is the module's own repository rather than a second query path.
+	//
+	// A plugin that is registered but DISABLED is bound anyway: its
+	// migrations may already have run on an earlier boot, and a disabled
+	// ledger still has to answer a read.
+	for _, ledgerPlugin := range m.ledgers {
+		ledgerPlugin.Bind(m.app, func(_ core.App, userID string) ([]string, error) {
+			return m.repo.UserGroupIDs(userID)
+		})
 	}
 
 	// The plugin extenders are wired into the API server, so a plugin's

@@ -5,6 +5,82 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE POINTS LEDGER IS DOUBLE-ENTRY, APPEND-ONLY AND DERIVED (2026-12-07)
+
+`pb/flarum/plugins/ledger` is a native forum plugin (id `riff/ledger`) implementing a
+financial-grade points system. Five decisions are load-bearing, and two of them are
+traps this codebase had already paid for elsewhere.
+
+### The balance column is a CACHE, and the ledger is the truth
+
+`ledger_accounts.balance` exists so a page rendering twenty members does not sum twenty
+transaction histories. **Every question that DECIDES something reads the ledger** —
+"may this member afford this?" is `SUM(credits) − SUM(debits)` over the immutable rows.
+A stale cache that authorised a spend would let a member spend value they do not hold,
+so the cache is never the authority. The hourly reconciliation recomputes it, corrects
+drift, and **audits every correction**: a cache that drifted is a defect in this
+package, and a silent fix would hide it.
+
+### Immutability is a DATABASE trigger, not a Go convention
+
+`BEFORE UPDATE` / `BEFORE DELETE` on `ledger_transactions` `RAISE(ABORT, …)`. "We never
+call update" is a habit the next contributor can break, and it is bypassed entirely by
+a migration, a script, PocketBase's own record API or a direct SQL statement. A trigger
+is the only place the property actually holds. A mistake is corrected by a REVERSAL
+entry that names the row it offsets — the original is never touched.
+`TestLedger_TheTransactionsAreImmutable` pins it, and removing the trigger installation
+turns it red (mutation-checked).
+
+### A freeze MOVES value, and the escrow is per member
+
+A freeze could be a flag ("this much is held"), but a flag is not double-entry: the held
+value would exist nowhere and the platform total would disagree with the sum of the
+accounts. So a freeze is a real transaction into a per-member ESCROW account. Per-member
+rather than shared, because a shared escrow would let one member's commit spend value
+frozen for another — the ledger would balance while the members' money was wrong.
+
+### The escrow is NOT a member account, and that is the compliance boundary
+
+`Engine.Post` refuses a transaction between two member accounts, which is what makes "no
+member-to-member transfer" true even if a future route tries to offer one. **The escrow
+is deliberately excluded from that check**: treating it as the member's own would make
+the freeze itself (points → escrow) a member-to-member transfer and refuse every
+redemption. Only the `user` kind is a member account.
+`TestPost_AMemberCannotTransferToAnotherMember` pins it, and deleting the check turns it
+red (mutation-checked).
+
+### `Post` takes the app it writes through, because nesting deadlocks
+
+The composing callers — freeze, redeem, batch — open their own transaction and call
+`Post` from inside it. Opening a SECOND transaction on the outer app **deadlocks**:
+SQLite has one writer, the inner `BEGIN` waits for the outer to commit and the outer
+waits for the inner to return. The freeze hung for the full two-minute test timeout
+before `app` became a parameter. This is the same class as the polls composer note
+(`api.PostContribution.Can` must be built BEFORE the transaction).
+
+### dbx does NOT bind a `{:name}` placeholder in a `Select` fragment that also has a `Where`
+
+Measured on this codebase: `COALESCE(SUM(CASE WHEN to_account = {:account} THEN amount
+ELSE 0 END), 0)` answers **100** with no `Where` and **0** with one. The placeholder
+reaches SQLite unbound, every `CASE` branch is false, and the aggregate silently
+returns zero — which reads as "this account holds nothing", not as an error. Every
+balance sum here is therefore **two indexed queries, one per leg**, which also uses the
+`from_account` / `to_account` indexes that a single both-legs scan could not.
+
+### A required number of ZERO is refused as blank
+
+`ledger_user_levels.threshold` and `ledger_point_rules.amount` are deliberately NOT
+`Required`: zero is the entry level's threshold and the way an operator switches a rule
+off without deleting its history. Marking them required made `seedDefaultLevels` fail
+with `threshold: cannot be blank` on **every fresh install**.
+
+### The settings `value` column arrives as `types.JSONRaw`
+
+A number written as `0` comes back as raw JSON bytes — neither a `string` nor a
+`[]byte`, so a type switch over those two falls through and renders it empty. That made
+the instance-wide "ledger is off" switch read as ON. The reader handles every shape the
+column can arrive as; this is the third copy of the trap `api.SettingTruthy` exists for.
+
 ## INKOS STUDIO IS EMBEDDED UNDER AGPL, AND THE PORT IS BOOKS-FIRST (2026-12-07)
 
 Studio (`packages/studio` upstream) is a React workbench: ~27k lines of client and a
