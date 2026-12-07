@@ -126,6 +126,14 @@ func Run(ctx context.Context, store Store, projectID string, options RunOptions)
 		translated := source
 		if existing, loadErr := store.LoadChapter(ctx, chapter.TranslatedPath); loadErr == nil {
 			translated = existing
+
+			// A translated file with no title is a file whose title was never
+			// translated — the SOURCE's title is the fallback, not an empty
+			// string. A chapter that loses its title on a resume is a chapter
+			// whose contents and heading no longer agree.
+			if strings.TrimSpace(translated.Title) == "" {
+				translated.Title = source.Title
+			}
 		}
 
 		// The pending segments: the ones with no translation yet.

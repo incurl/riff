@@ -26,6 +26,8 @@ type fakeModel struct {
 	review ReviewResult
 	// hasReviewer says whether the port can review.
 	hasReviewer bool
+	// noTitle says the model returns no chapter title, whatever the batch size.
+	noTitle bool
 	// failWith is returned by the translate call, when set.
 	failWith error
 	// failFromCall is the call number the failure starts at. One means the FIRST
@@ -48,7 +50,10 @@ func (f *fakeModel) TranslateSegments(_ context.Context, request TranslateReques
 	}
 
 	// The default: translate every segment into "T<index>".
-	result := TranslateResult{ChapterTitle: "Translated " + request.ChapterTitle}
+	result := TranslateResult{}
+	if !f.noTitle {
+		result.ChapterTitle = "Translated " + request.ChapterTitle
+	}
 	for _, segment := range request.Segments {
 		result.Segments = append(result.Segments, Segment{
 			Index:  segment.Index,
@@ -353,6 +358,44 @@ func TestRun_TheTranslatedFileKeepsItsIdentity(t *testing.T) {
 			t.Errorf("the translated file of chapter %d carries the target language %q",
 				chapter.Number, translated.TargetLanguage)
 		}
+	}
+}
+
+// TestRun_AResumedChapterKeepsItsTitle pins the title fallback.
+//
+// A translated file whose title was never translated — an empty title — falls
+// back to the SOURCE's title. A chapter that loses its title on a resume is a
+// chapter whose contents and heading no longer agree.
+func TestRun_AResumedChapterKeepsItsTitle(t *testing.T) {
+	store := newTestStore(t)
+	manifest := seedProject(t, store)
+
+	// A translated file with segments but no title: the shape a file written
+	// before the title was ever set has.
+	chapter := manifest.Chapters[0]
+	if err := store.SaveChapter(context.Background(), chapter.TranslatedPath, ChapterFile{
+		Number:   chapter.Number,
+		Segments: []Segment{{Index: 0, Source: "First para.", Target: "T0"}},
+	}); err != nil {
+		t.Fatalf("SaveChapter: %v", err)
+	}
+
+	// A model that returns NO chapter title: the case where the title was never
+	// translated. The fake's default answer carries one, which would mask the
+	// fallback.
+	model := &fakeModel{noTitle: true}
+
+	if _, err := Run(context.Background(), store, "book-1", RunOptions{Model: model}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	translated, err := store.LoadChapter(context.Background(), chapter.TranslatedPath)
+	if err != nil {
+		t.Fatalf("LoadChapter: %v", err)
+	}
+
+	if strings.TrimSpace(translated.Title) == "" {
+		t.Errorf("the resumed chapter lost its title: %+v", translated)
 	}
 }
 
