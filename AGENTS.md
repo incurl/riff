@@ -382,6 +382,30 @@ No test asserts on persisted log rows, so the only behaviour change is that
 calls this. See DECISIONS.md "`Logs.MaxDays = 0` in tests: the teardown
 race".
 
+**AND EVERY TEST THAT OWNS A POCKETBASE APP MUST USE `testutil.CloseApp`**
+(`internal/testutil/pocketbase.go`), not a bare
+`t.Cleanup(func() { _ = app.ClearBootstrap() })`. `CloseApp` closes the app AND
+waits for the data directory's file set to settle before the temp directory's
+removal starts.
+
+**SQLITE'S CLOSE IS A WRITE**: it checkpoints the WAL and removes the `-wal` and
+`-shm` sidecars. So the app's teardown and the test framework's
+`t.TempDir()` removal are two writes to the same directory, and the removal does
+not wait for the first one. Whether they collide depends on how loaded the
+machine is — which is why the symptom is
+`TempDir RemoveAll cleanup: directory not empty`, why it is INTERMITTENT, and
+why it lands on WHICHEVER TEST happened to be running.
+
+That last part is what makes it expensive: a red build that says nothing about
+the code costs the whole team's attention, and a suite that fails at random is a
+suite whose green means nothing. The snapshot the wait compares includes the
+file SIZES and not just the names, because a file can keep the same name while
+its size changes — which is exactly what a WAL checkpoint does.
+
+This is a TEST-HARNESS bug, not a product bug: no assertion failed in any of the
+observed failures. It is worth fixing anyway, because the cost of a red build
+is the whole team's attention.
+
 ## CI Reference
 
 - Releases are cut by pushing a `YY.MM[.N][-rc.N]` tag. To cut, promote, or check a release, follow

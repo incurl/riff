@@ -13972,6 +13972,65 @@ is the guard on that side of the change.
 statement of the rule for both surfaces: share token, then identity, then
 the memo's visibility rule.
 
+## THE TEMP DIRECTORY'S REMOVAL RACES SQLITE'S CLOSE (2026-12-07)
+
+The entry above fixed the LOG WRITER's race. A second, independent race was
+still there, and it cost two runs of the full tree before it was attributed.
+
+### The symptom
+
+`TempDir RemoveAll cleanup: directory not empty`, intermittently, landing on
+whichever test happened to be running. It hit
+`TestResourceGuard_RefusesAnOversizeBodyBeforeTheHandler` once and
+`TestCreateMemosFTSIndex_TriggersCreated` once.
+
+In BOTH cases the assertions PASSED. Only the teardown failed. That is the
+detail that matters: a failing assertion is a bug report, and a failing
+teardown is a bug report about the HARNESS.
+
+### The cause
+
+**SQLite's close is a WRITE.** It checkpoints the WAL and removes the `-wal` and
+`-shm` sidecars. So `app.ClearBootstrap()` and the test framework's
+`t.TempDir()` removal are two writes to the same directory, and the removal
+does not wait for the first one.
+
+Whether they collide depends on how loaded the machine is. That is the whole
+explanation for the intermittency and for the randomness of which test it
+lands on — and it is why it survived 8 clean runs of the package alone, 25
+clean runs of the single test, and only appeared in a whole-tree run where
+every package was competing for the CPU.
+
+### The fix
+
+`testutil.CloseApp(t, app)` closes the app AND waits for the data directory's
+file set to settle before the removal starts. The wait is bounded — a test
+that hangs is worse than a test that flakes.
+
+The snapshot compares the file SIZES and not just the names, because a file can
+keep the same name while its size changes — which is exactly what a WAL
+checkpoint does. A name-only snapshot would report stability while the file was
+still being written, and the wait would be a no-op.
+
+All sixteen test files that own a PocketBase app now use it.
+
+### Why it was worth fixing, when it is not a product bug
+
+Nothing shipped wrong. No assertion failed. The product was never involved.
+
+But a red build that says nothing about the code costs the whole team's
+attention, and a suite that fails at random is a suite whose green means
+nothing — which is worse than a suite that is always red, because the always-red
+one gets ignored and the random one gets investigated every time.
+
+### A note on the search
+
+The obvious hypothesis — the log writer, which the entry above already
+documented — was checked FIRST and was WRONG. `MaxDays` was traced across the
+whole lifecycle of a test app and stayed 0, so the writer was genuinely off. The
+cause was a different write in a different place, found by asking what SQLite
+does when it closes rather than by reading PocketBase's logger.
+
 ## `Logs.MaxDays = 0` in tests: the teardown race
 
 Two intermittent failures shared a root cause in PocketBase's
