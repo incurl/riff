@@ -146,7 +146,7 @@ func TestRecordToMemo_PopulatesPayload(t *testing.T) {
 	})
 	require.NoError(t, app.Bootstrap(), "Bootstrap should succeed without migrations")
 	testutil.DisableLogPersistence(app)
-	t.Cleanup(func() { _ = app.ClearBootstrap() })
+	testutil.CloseApp(t, app)
 
 	got := recordToMemo(context.Background(), app, rec)
 	require.NotNil(t, got)

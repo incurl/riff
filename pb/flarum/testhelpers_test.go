@@ -70,7 +70,7 @@ func newTestApp(t *testing.T) core.App {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_forum_test",
 	})
-	t.Cleanup(func() { _ = app.ClearBootstrap() })
+	testutil.CloseApp(t, app)
 	require.NoError(t, app.Bootstrap(), "Bootstrap should succeed")
 	testutil.DisableLogPersistence(app)
 	require.NoError(t, app.RunAllMigrations(), "RunAllMigrations should succeed")

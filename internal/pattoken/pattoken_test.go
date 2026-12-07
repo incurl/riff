@@ -28,7 +28,7 @@ func newTestApp(t *testing.T) core.App {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_pattoken_test",
 	})
-	t.Cleanup(func() { _ = app.ClearBootstrap() })
+	testutil.CloseApp(t, app)
 	require.NoError(t, app.Bootstrap())
 	testutil.DisableLogPersistence(app)
 
@@ -133,7 +133,7 @@ func TestVerify_MissingCollectionIsNoCredential(t *testing.T) {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_pattoken_missing",
 	})
-	t.Cleanup(func() { _ = app.ClearBootstrap() })
+	testutil.CloseApp(t, app)
 	require.NoError(t, app.Bootstrap())
 	testutil.DisableLogPersistence(app)
 

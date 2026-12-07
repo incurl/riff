@@ -148,7 +148,7 @@ func TestMotionMediaStateGateRejectsAddsAfterTeardown(t *testing.T) {
 	})
 	require.NoError(t, app.Bootstrap())
 	testutil.DisableLogPersistence(app)
-	t.Cleanup(func() { _ = app.ClearBootstrap() })
+	testutil.CloseApp(t, app)
 
 	st := motionMediaStateFor(app)
 	require.True(t, st.begin(), "begin must accept before teardown")

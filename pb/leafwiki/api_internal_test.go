@@ -31,7 +31,7 @@ func newTestAPI(t *testing.T) (*Server, core.App, http.Handler) {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_leafwiki_api_test",
 	})
-	t.Cleanup(func() { _ = app.ClearBootstrap() })
+	testutil.CloseApp(t, app)
 	require.NoError(t, app.Bootstrap(), "Bootstrap should succeed")
 	testutil.DisableLogPersistence(app)
 	require.NoError(t, app.RunAllMigrations(), "RunAllMigrations should succeed")

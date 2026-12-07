@@ -23,7 +23,7 @@ func newTestApp(t *testing.T) core.App {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_forum_migrations_test",
 	})
-	t.Cleanup(func() { _ = app.ClearBootstrap() })
+	testutil.CloseApp(t, app)
 	require.NoError(t, app.Bootstrap(), "Bootstrap should succeed")
 	// PocketBase's log writer flushes into the data directory from a goroutine
 	// that `ClearBootstrap` does not join, so the teardown can race the temp dir's

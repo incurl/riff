@@ -21,7 +21,7 @@ func newTestApp(t *testing.T) core.App {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_proxy_test",
 	})
-	t.Cleanup(func() { _ = app.ClearBootstrap() })
+	testutil.CloseApp(t, app)
 	require.NoError(t, app.Bootstrap())
 	testutil.DisableLogPersistence(app)
 	require.NoError(t, app.RunAllMigrations())
