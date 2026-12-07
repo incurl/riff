@@ -83,6 +83,23 @@ at a sentence boundary and an over-long sentence at a word boundary.
 A decimal point is not a sentence boundary. "3.14" cut into "3." and "14" is a
 translation of half a number, and the test pins it.
 
+### Two things the translated file must carry
+
+The translated chapter file carries the chapter's NUMBER, TITLE and LANGUAGE PAIR,
+not just its segments. A file with no number and two empty languages cannot be
+attributed to a chapter or to a language pair, and so cannot be checked — the
+whole point of writing it down.
+
+And a translated file whose title was never translated falls back to the SOURCE's
+title. A chapter that loses its heading on a resume is a chapter whose contents
+and heading disagree, and the resume is exactly when that happens.
+
+Both were found by reading the code after it worked, not by a failing test. The
+second one was found because the first version of its test was WRONG: it used
+the fake model's default answer, which carries a chapter title, so the fallback
+never mattered and the mutation did not reproduce. The fake has a `noTitle` mode
+now, and the mutation fails with "the resumed chapter lost its title".
+
 ### The source is never overwritten
 
 The source chapters live under `source/` and the translations under
