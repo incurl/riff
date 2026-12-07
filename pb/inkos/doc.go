@@ -71,15 +71,34 @@ package inkos
 //
 // ## What this adapter exposes today
 //
-//	GET  /ink/health                          public liveness
-//	GET  /ink/api/books                       the caller's books
-//	POST /ink/api/books                       register a book + create its folder
-//	GET  /ink/api/books/{id}                  registry row + state summary
-//	GET  /ink/api/books/{id}/state            the authoritative snapshot (JSON)
-//	GET  /ink/api/books/{id}/projections      the derived Markdown views
-//	POST /ink/api/books/{id}/delta            apply a PATCH (the only write path)
-//	POST /ink/api/books/{id}/rollback/{n}     restore a chapter snapshot
+//	GET  /ink/health                              public liveness
+//	GET  /ink/api/books                           the caller's books
+//	POST /ink/api/books                           register a book + create its folder
+//	GET  /ink/api/books/{id}                      registry row + state summary
+//	GET  /ink/api/books/{id}/state                the authoritative snapshot (JSON)
+//	GET  /ink/api/books/{id}/projections          the derived Markdown views
+//	POST /ink/api/books/{id}/delta                apply a PATCH (the only truth write)
+//	POST /ink/api/books/{id}/rollback/{n}         restore a chapter snapshot
+//	POST /ink/api/books/{id}/chapters/{n}/write   ENQUEUE a chapter (202: it does not exist yet)
+//	POST /ink/api/books/{id}/import               import an EPUB's chapters (binary body)
+//	GET  /ink/api/books/{id}/events               the run's progress stream
+//	GET  /ink/api/books/{id}/export.epub          export the book as an EPUB
+//	GET  /ink/api/books/{id}/translations          list translation projects
+//	POST /ink/api/books/{id}/translations          create one from the book's chapters
+//	POST /ink/api/books/{id}/translations/run      ENQUEUE the translation (resumable)
+//	POST /ink/api/books/{id}/reconstruct           ENQUEUE a manuscript reconstruction
+//	GET  /ink/api/books/{id}/reconstruction        what the reconstruction found
+//	GET  /ink/api/books/{id}/styles                the book's style references
+//	POST /ink/api/books/{id}/styles                store + analyse a reference
+//	GET  /ink/api/skills[/{id}]                   the declared skill catalogue
+//	GET  /ink/api/settings, PUT /ink/api/settings the model configuration (administrators only)
 //
-// The delta endpoint is the whole mutation surface. There is deliberately no
+// The delta endpoint is the whole TRUTH mutation surface. There is deliberately no
 // endpoint that accepts a snapshot: an agent may propose facts and hooks, and the
 // core decides whether the book accepts them.
+//
+// The endpoints that place a PROSE write on the queue answer 202 rather than 200 —
+// a chapter, a translation run and a reconstruction are minutes of model calls, so
+// the caller polls the book (or the events stream) rather than holding a request
+// open. Everything else answers synchronously because everything else is a
+// transform of files already on disk.
