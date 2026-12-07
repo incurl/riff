@@ -46,6 +46,7 @@ import (
 
 	pkgerrors "github.com/pkg/errors"
 
+	"github.com/incurl/riff/pb/inkos/core/evidence"
 	"github.com/incurl/riff/pb/inkos/core/state"
 )
 
@@ -338,42 +339,10 @@ func Reconstruct(ctx context.Context, model ModelPort, chapters []Chapter) (Resu
 
 // EvidenceIsVerbatim reports whether every quote appears in the text.
 //
-// The quotes are matched VERBATIM: a paraphrase is not evidence, because a
-// paraphrase is the model writing prose rather than the text speaking.
-//
-// The match is on the whitespace-normalised text, because a quote that
-// reproduced the text's line breaks but not its indentation is still the same
-// words.
+// The rule lives in the evidence package because the style analysis enforces
+// the SAME one, and two copies of a rule that must not drift are two rules.
 func EvidenceIsVerbatim(text string, quotes []string) bool {
-	if len(quotes) == 0 {
-		return false
-	}
-
-	normalised := NormalizeEvidenceText(text)
-
-	for _, quote := range quotes {
-		if strings.TrimSpace(quote) == "" {
-			return false
-		}
-
-		if !strings.Contains(normalised, NormalizeEvidenceText(quote)) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// NormalizeEvidenceText puts a text into the form the evidence match uses.
-//
-// The line endings are unified and the runs of whitespace collapse, so a quote
-// that reproduced the text's wrapping but not its spacing still matches. The
-// WORDS are what must match; the layout is not evidence.
-func NormalizeEvidenceText(value string) string {
-	value = strings.ReplaceAll(value, "\r\n", "\n")
-	value = strings.ReplaceAll(value, "\r", "\n")
-
-	return strings.Join(strings.Fields(value), " ")
+	return evidence.IsVerbatim(text, quotes)
 }
 
 // findConflicts spots the facts the manuscript contradicts.

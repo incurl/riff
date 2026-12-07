@@ -33,6 +33,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/incurl/riff/pb/inkos/core/evidence"
+
 	pkgerrors "github.com/pkg/errors"
 )
 
@@ -264,34 +266,10 @@ func CarriesSourceContent(trait Trait) bool {
 
 // EvidenceIsVerbatim reports whether every quote appears in the text.
 //
-// The WORDS must match; the layout is not evidence. A quote that reproduced the
-// text's wrapping but not its indentation is still the same words.
+// The rule lives in the evidence package because the reconstruction enforces
+// the SAME one, and two copies of a rule that must not drift are two rules.
 func EvidenceIsVerbatim(text string, quotes []string) bool {
-	if len(quotes) == 0 {
-		return false
-	}
-
-	normalised := NormalizeEvidenceText(text)
-
-	for _, quote := range quotes {
-		if strings.TrimSpace(quote) == "" {
-			return false
-		}
-
-		if !strings.Contains(normalised, NormalizeEvidenceText(quote)) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// NormalizeEvidenceText puts a text into the form the evidence match uses.
-func NormalizeEvidenceText(value string) string {
-	value = strings.ReplaceAll(value, "\r\n", "\n")
-	value = strings.ReplaceAll(value, "\r", "\n")
-
-	return strings.Join(strings.Fields(value), " ")
+	return evidence.IsVerbatim(text, quotes)
 }
 
 // orderTraits puts the traits into the fingerprint's dimension order.
