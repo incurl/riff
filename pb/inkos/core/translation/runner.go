@@ -178,7 +178,7 @@ func Run(ctx context.Context, store Store, projectID string, options RunOptions)
 
 				// The progress is written BEFORE the next batch, so a run that dies
 				// between batches leaves the work it finished on disk.
-				merged := mergeSegments(source.Segments, translatedByIndex)
+				merged := mergeSegments(source, translatedByIndex)
 				merged.Title = translated.Title
 
 				if err := store.SaveChapter(ctx, chapter.TranslatedPath, merged); err != nil {
@@ -190,7 +190,7 @@ func Run(ctx context.Context, store Store, projectID string, options RunOptions)
 		}
 
 		// The chapter as it now stands.
-		final := mergeSegments(source.Segments, translatedByIndex)
+		final := mergeSegments(source, translatedByIndex)
 		final.Title = translated.Title
 
 		// The review, when the port has one.
@@ -308,10 +308,15 @@ func findSegment(segments []Segment, index int) (Segment, bool) {
 // The SOURCE's order and count are authoritative: a translated segment for an index
 // the source does not have is dropped, because a chapter with a segment the source
 // never had is a chapter whose segments no longer line up.
-func mergeSegments(source []Segment, translatedByIndex map[int]Segment) ChapterFile {
-	merged := make([]Segment, 0, len(source))
+//
+// The chapter's IDENTITY comes from the source file too. A translated file that
+// carried only its segments would be a file with no number and no languages — and
+// a chapter file nobody can attribute to a chapter or to a language pair is a
+// chapter file that cannot be checked.
+func mergeSegments(source ChapterFile, translatedByIndex map[int]Segment) ChapterFile {
+	merged := make([]Segment, 0, len(source.Segments))
 
-	for _, original := range source {
+	for _, original := range source.Segments {
 		segment := original
 		if translated, found := translatedByIndex[original.Index]; found {
 			segment.Target = translated.Target
@@ -320,7 +325,13 @@ func mergeSegments(source []Segment, translatedByIndex map[int]Segment) ChapterF
 		merged = append(merged, segment)
 	}
 
-	return ChapterFile{Segments: merged}
+	return ChapterFile{
+		Number:         source.Number,
+		Title:          source.Title,
+		SourceLanguage: source.SourceLanguage,
+		TargetLanguage: source.TargetLanguage,
+		Segments:       merged,
+	}
 }
 
 // countTranslated counts the segments that have a translation.

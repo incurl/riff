@@ -320,6 +320,42 @@ func TestRun_WithoutAModelIsRefused(t *testing.T) {
 	}
 }
 
+// TestRun_TheTranslatedFileKeepsItsIdentity pins what the translated file carries.
+//
+// A translated file with only its segments is a file with no number and no
+// languages — and a chapter file nobody can attribute to a chapter or to a
+// language pair is a chapter file that cannot be checked.
+func TestRun_TheTranslatedFileKeepsItsIdentity(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store)
+
+	model := &fakeModel{}
+	result, err := Run(context.Background(), store, "book-1", RunOptions{Model: model})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	for _, chapter := range result.Manifest.Chapters {
+		translated, loadErr := store.LoadChapter(context.Background(), chapter.TranslatedPath)
+		if loadErr != nil {
+			t.Fatalf("the translation of chapter %d is missing: %v", chapter.Number, loadErr)
+		}
+
+		if translated.Number != chapter.Number {
+			t.Errorf("the translated file of chapter %d carries the number %d",
+				chapter.Number, translated.Number)
+		}
+		if translated.SourceLanguage != "en" {
+			t.Errorf("the translated file of chapter %d carries the source language %q",
+				chapter.Number, translated.SourceLanguage)
+		}
+		if translated.TargetLanguage != "zh" {
+			t.Errorf("the translated file of chapter %d carries the target language %q",
+				chapter.Number, translated.TargetLanguage)
+		}
+	}
+}
+
 // TestMergeGlossaryTerms pins the merge.
 //
 // A term already present is UPDATED, not added twice: a glossary with two entries
