@@ -9,9 +9,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"path/filepath"
-	"time"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/filesystem"
@@ -178,7 +178,7 @@ type uploadSketchResponse struct {
 //     (version_no) — 1 on a fresh author, +1
 //     over the author's max so far. Stash it
 //     on the sketch JSON column.
-// 10. Return 201 with the new memo's resource
+//  10. Return 201 with the new memo's resource
 //     name and the version number.
 //
 // The pre-2026-10-19 path inserted a row
@@ -281,9 +281,9 @@ func uploadSketchHandler(e *core.RequestEvent) error {
 		if dec := packageLimiter.Consume(
 			ratelimit.ScopeUploadSketchDevice,
 			device.Id, 1); !dec.Allowed {
-		return NewAPIError(http.StatusTooManyRequests,
-			fmt.Sprintf("device upload rate limit exceeded; retry in %s",
-				dec.RetryAfter.Round(time.Second)))
+			return NewAPIError(http.StatusTooManyRequests,
+				fmt.Sprintf("device upload rate limit exceeded; retry in %s",
+					dec.RetryAfter.Round(time.Second)))
 		}
 	}
 
@@ -738,7 +738,6 @@ func writeFileToRecord(app core.App, coll, recID, filename string, body []byte) 
 	}
 	return fsys.UploadFile(f, key)
 }
-
 
 // dirForFilenames is a local copy of the
 // helper in pb/connect/upload_session.go.

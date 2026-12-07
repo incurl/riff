@@ -335,14 +335,14 @@ func TestPairFinishHandler_UnknownCodeRejected(t *testing.T) {
 	require.NoError(t, err)
 
 	body, _ := json.Marshal(pairFinishRequest{
-		UserCode:         "NOSUCH",
-		AuthorizationID:  "x",
+		UserCode:          "NOSUCH",
+		AuthorizationID:   "x",
 		DeviceFingerprint: "abc",
-		IssuedAtUnix:     time.Now().Unix(),
-		ExpiresAtUnix:    time.Now().Add(time.Hour).Unix(),
-		Nonce:            "n",
-		PublicKey:        hex.EncodeToString(pub),
-		Signature:        hex.EncodeToString(ed25519.Sign(priv, []byte("anything"))),
+		IssuedAtUnix:      time.Now().Unix(),
+		ExpiresAtUnix:     time.Now().Add(time.Hour).Unix(),
+		Nonce:             "n",
+		PublicKey:         hex.EncodeToString(pub),
+		Signature:         hex.EncodeToString(ed25519.Sign(priv, []byte("anything"))),
 	})
 	e, _ := newAPIRequest(app, http.MethodPost, "/api/po33/pair/finish", body, nil)
 	err = pairFinishHandler(e)

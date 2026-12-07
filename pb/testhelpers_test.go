@@ -18,9 +18,7 @@ func newPhase2App(t *testing.T) core.App {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_test_env_riff_p2",
 	})
-	t.Cleanup(func() {
-		_ = app.ClearBootstrap()
-	})
+	testutil.CloseApp(t, app)
 
 	require.NoError(t, app.Bootstrap(), "Bootstrap should succeed")
 	testutil.DisableLogPersistence(app)

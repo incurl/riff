@@ -82,12 +82,12 @@ func pairStartHandler(e *core.RequestEvent) error {
 	// storage error we can retry.
 	const maxAttempts = 5
 	var (
-		userCode   string
-		authID     string
-		nonce      string
-		rec        *core.Record
-		publicKey  = strings.TrimSpace(body.PublicKey)
-		saveErr    error
+		userCode  string
+		authID    string
+		nonce     string
+		rec       *core.Record
+		publicKey = strings.TrimSpace(body.PublicKey)
+		saveErr   error
 	)
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		userCode, err = random.Crockford(6)
@@ -216,13 +216,13 @@ func pairQRCoreHandler(e *core.RequestEvent) error {
 // itself, so a server that re-orders the fields
 // cannot break the signature.
 type pairFinishRequest struct {
-	UserCode         string `json:"user_code"`
-	AuthorizationID  string `json:"authorization_id"`
+	UserCode          string `json:"user_code"`
+	AuthorizationID   string `json:"authorization_id"`
 	DeviceFingerprint string `json:"device_fingerprint"`
-	IssuedAtUnix     int64  `json:"issued_at_unix"`
-	ExpiresAtUnix    int64  `json:"expires_at_unix"`
-	Nonce            string `json:"nonce"`
-	PublicKey        string `json:"public_key"`
+	IssuedAtUnix      int64  `json:"issued_at_unix"`
+	ExpiresAtUnix     int64  `json:"expires_at_unix"`
+	Nonce             string `json:"nonce"`
+	PublicKey         string `json:"public_key"`
 	// Signature is hex-encoded 64 raw bytes.
 	Signature string `json:"signature"`
 }

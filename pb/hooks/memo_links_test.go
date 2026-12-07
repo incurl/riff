@@ -135,9 +135,7 @@ func newUnmigratedApp(t *testing.T) core.App {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_hooks_memo_links_test",
 	})
-	t.Cleanup(func() {
-		_ = app.ClearBootstrap()
-	})
+	testutil.CloseApp(t, app)
 	require.NoError(t, app.Bootstrap())
 	testutil.DisableLogPersistence(app)
 	return app

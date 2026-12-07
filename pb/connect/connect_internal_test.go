@@ -36,9 +36,7 @@ func newTestApp(t *testing.T) core.App {
 		DataDir:       t.TempDir(),
 		EncryptionEnv: "pb_connect_internal_test",
 	})
-	t.Cleanup(func() {
-		_ = app.ClearBootstrap()
-	})
+	testutil.CloseApp(t, app)
 
 	require.NoError(t, app.Bootstrap(), "Bootstrap should succeed")
 	testutil.DisableLogPersistence(app)

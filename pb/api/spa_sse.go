@@ -43,7 +43,7 @@ import (
 // spaSSEEventMemoChanged and spaSSEEventSpaceChanged are the event
 // types the SPA dispatches on.
 const (
-	spaSSEEventMemoChanged = "memo.changed"
+	spaSSEEventMemoChanged  = "memo.changed"
 	spaSSEEventSpaceChanged = "space.changed"
 )
 
