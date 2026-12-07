@@ -49,8 +49,8 @@ func (m *Module) importBookHandler(e *core.RequestEvent) error {
 
 	// An import is not a merge. Overwriting prose the author already has would be
 	// data loss reported as success, so a book with chapters refuses — and says so,
-	// because "the import failed" and "there is nothing to import into" are
-	// different problems.
+	// because "the archive could not be read" and "the book is not empty" are
+	// different problems with different fixes.
 	existing, readErr := m.readChapters(record.Id)
 	if readErr != nil {
 		return e.InternalServerError("could not read the book's chapters", readErr)
