@@ -20,34 +20,7 @@ import (
 func buildMinimalEPUB(t *testing.T, opf string, documents map[string]string) []byte {
 	t.Helper()
 
-	var buffer bytes.Buffer
-	archive := zip.NewWriter(&buffer)
-
-	write := func(name, content string) {
-		entry, err := archive.Create(name)
-		if err != nil {
-			t.Fatalf("Create %s: %v", name, err)
-		}
-		if _, writeErr := entry.Write([]byte(content)); writeErr != nil {
-			t.Fatalf("Write %s: %v", name, writeErr)
-		}
-	}
-
-	write("mimetype", "application/epub+zip")
-	write("META-INF/container.xml",
-		`<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">`+
-			`<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`)
-	write("OEBPS/content.opf", opf)
-
-	for name, content := range documents {
-		write(name, content)
-	}
-
-	if err := archive.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	return buffer.Bytes()
+	return buildMinimalEPUBAt(t, "OEBPS/content.opf", opf, documents)
 }
 
 // TestRead_TheNavIsNotAChapter pins the table-of-contents skip.
@@ -93,4 +66,75 @@ func TestRead_TheNavIsNotAChapter(t *testing.T) {
 	if !strings.Contains(chapters[0].Text, "Real prose.") {
 		t.Errorf("the real chapter must import; got %q", chapters[0].Text)
 	}
+}
+
+// TestRead_AnOPFAtTheRootIsRead pins the base-path derivation.
+//
+// # Why this is a separate case
+//
+// `OEBPS/content.opf` is one layout. An archive that puts the package document at
+// the ROOT is equally valid, and the hrefs inside it resolve against that root. A
+// reader that hardcoded the OEBPS prefix would find the OPF and then fail to find a
+// single chapter, which reads as "the book is empty".
+func TestRead_AnOPFAtTheRootIsRead(t *testing.T) {
+	const opf = `<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title><dc:language>en</dc:language><dc:identifier id="bookid">x</dc:identifier></metadata>
+  <manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>`
+
+	payload := buildMinimalEPUBAt(t, "content.opf", opf, map[string]string{
+		"ch1.xhtml": `<html><body><h1>Root Layout</h1><p>At the root.</p></body></html>`,
+	})
+
+	chapters, err := epub.Read(bytes.NewReader(payload), int64(len(payload)))
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	if len(chapters) != 1 {
+		t.Fatalf("expected 1 chapter, got %d", len(chapters))
+	}
+
+	if chapters[0].Title != "Root Layout" {
+		t.Errorf("title = %q, want %q", chapters[0].Title, "Root Layout")
+	}
+	if !strings.Contains(chapters[0].Text, "At the root.") {
+		t.Errorf("the prose must import; got %q", chapters[0].Text)
+	}
+}
+
+// buildMinimalEPUBAt assembles an archive whose package document is at opfPath.
+func buildMinimalEPUBAt(t *testing.T, opfPath, opf string, documents map[string]string) []byte {
+	t.Helper()
+
+	var buffer bytes.Buffer
+	archive := zip.NewWriter(&buffer)
+
+	write := func(name, content string) {
+		entry, err := archive.Create(name)
+		if err != nil {
+			t.Fatalf("Create %s: %v", name, err)
+		}
+		if _, writeErr := entry.Write([]byte(content)); writeErr != nil {
+			t.Fatalf("Write %s: %v", name, writeErr)
+		}
+	}
+
+	write("mimetype", "application/epub+zip")
+	write("META-INF/container.xml",
+		`<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">`+
+			`<rootfiles><rootfile full-path="`+opfPath+`" media-type="application/oebps-package+xml"/></rootfiles></container>`)
+	write(opfPath, opf)
+
+	for name, content := range documents {
+		write(name, content)
+	}
+
+	if err := archive.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	return buffer.Bytes()
 }
