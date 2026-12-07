@@ -44,11 +44,29 @@ func (m *Module) styleReferencePath(bookID, referenceID string) (string, error) 
 
 	// The id names a file, so it must BE a name: a path with a separator in it
 	// would read outside the book's own folder.
-	if referenceID != filepath.Base(referenceID) || strings.ContainsAny(referenceID, `/\`) || referenceID == "." || referenceID == ".." {
-		return "", pkgerrors.New("inkos: the style reference id is not a name")
+	if err := validateStyleReferenceID(referenceID); err != nil {
+		return "", err
 	}
 
 	return filepath.Join(directory, styleDir, referenceID+".md"), nil
+}
+
+// validateStyleReferenceID refuses an id that is not a plain file name.
+//
+// # Why both path builders share it
+//
+// A reference's text and its fingerprint are TWO files named from the SAME
+// caller-supplied id, and a guard on only one of them is a guard on neither:
+// the fingerprint path is read by the chapter worker, which never sees the
+// create route's validation. So the rule lives here, and both builders call it.
+func validateStyleReferenceID(referenceID string) error {
+	if referenceID != filepath.Base(referenceID) ||
+		strings.ContainsAny(referenceID, `/\`) ||
+		referenceID == "." || referenceID == ".." {
+		return pkgerrors.New("inkos: the style reference id is not a name")
+	}
+
+	return nil
 }
 
 // listStyleReferencesHandler lists a book's style references.
@@ -181,6 +199,12 @@ func (m *Module) styleFingerprintPath(bookID, referenceID string) (string, error
 		return "", err
 	}
 
+	// Same rule as the reference's own path: this one is READ by the chapter
+	// worker from a queued id, so it cannot rely on the create route's validation.
+	if err := validateStyleReferenceID(referenceID); err != nil {
+		return "", err
+	}
+
 	return filepath.Join(directory, styleDir, referenceID+".style.json"), nil
 }
 
@@ -256,6 +280,60 @@ func (m *Module) readStyleReferences(bookID string) ([]styleReference, error) {
 	}
 
 	return references, nil
+}
+
+// styleGuideFor renders a style reference's analysis as an operational guide.
+//
+// # Why it returns "" instead of an error for a missing analysis
+//
+// An author can create a reference and write a chapter before (or without) the
+// analysis running — and an absent analysis is a book written without a
+// reference, not a failure. Returning an error would refuse a chapter the caller
+// is entitled to write. A reference that exists but has no fingerprint is the
+// same case one step further along.
+//
+// A reference ID that names nothing IS an error the caller must see, but the
+// caller supplies it, so the route validates it before the task is queued; by
+// the time the worker runs, the only honest answer is "no guide".
+func (m *Module) styleGuideFor(bookID, referenceID string) string {
+	if strings.TrimSpace(referenceID) == "" {
+		return ""
+	}
+
+	path, err := m.styleFingerprintPath(bookID, referenceID)
+	if err != nil {
+		return ""
+	}
+
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+
+	var fingerprint style.Fingerprint
+	if err := json.Unmarshal(content, &fingerprint); err != nil {
+		// A corrupt fingerprint is not a reason to refuse the chapter: the guide is
+		// an improvement to the prose, not a precondition for it.
+		return ""
+	}
+
+	return fingerprint.Format()
+}
+
+// styleReferenceExists reports whether a book has a reference with this ID.
+//
+// The route uses it to refuse a task that names a reference the book does not
+// have BEFORE the task is queued — because a queued chapter that silently drafts
+// without the guide its author chose is worse than a refusal that says so.
+func (m *Module) styleReferenceExists(bookID, referenceID string) bool {
+	path, err := m.styleReferencePath(bookID, referenceID)
+	if err != nil {
+		return false
+	}
+
+	info, statErr := os.Stat(path)
+
+	return statErr == nil && !info.IsDir()
 }
 
 // styleTitleOf reads a reference's title from its first heading.

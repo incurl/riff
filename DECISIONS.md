@@ -5,7 +5,76 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
-## INKOS: THE EVIDENCE RULE, IN ONE PLACE (2026-12-07)
+## INKOS: THE STYLE ANALYSIS REACHES THE WRITER (2026-12-07)
+
+The style analysis was complete, correct, and inert. An author could store a
+reference, analyse it, list it — and every chapter the pipeline wrote ignored it,
+because no prompt carried it. That is the "a control that changes nothing"
+failure one layer out from a settings page: the capability was reachable, the
+data was right, and the effect was zero.
+
+So a chapter write may now name a style reference, and its analysis travels into
+the writer's prompt.
+
+### The task carries the CHOICE; the worker reads the analysis
+
+`jobs.InkOSChapterTask` gained a `StyleID`, not a rendered guide. A queue
+payload is a record of what was asked for, and a guide baked into it would draft
+from a stale analysis after a re-analysis — so the worker reads the current
+fingerprint at run time and renders it with `style.Fingerprint.Format`.
+
+That also keeps the queue payload small and makes the field backward compatible:
+an empty `StyleID` is a book written without a reference, which is the ordinary
+case and the behaviour of every task enqueued before this change.
+
+### It is the GUIDE, never the reference
+
+The prompt gets `Fingerprint.Format()` — instructions like "keep the narrator
+close to the body's sensations" — and none of the source's names, wording or
+scene order. That is the entire point of analysing a style rather than pasting
+the reference in: a writer handed the source writes a costume, and a writer
+handed the instructions writes its own prose. The style package already refuses
+to keep long quotations, so the guide cannot smuggle one through.
+
+The guide sits AFTER the brief in the prompt, because it governs HOW the chapter
+is written while the brief says WHAT it must accomplish. A model that reads the
+guide first will bend the chapter's events towards its cadence.
+
+### A missing analysis is not an error; an unknown reference is
+
+`styleGuideFor` returns an empty guide when the reference has no fingerprint, or
+a corrupt one: the guide is an improvement to the prose, not a precondition for
+it, and refusing the chapter would deny the author something they are entitled
+to.
+
+A reference id that names NOTHING is different, and the route refuses it with a
+400 **before queueing**. A queued task that silently drafted without the guide
+its author chose would produce a chapter that looks written and is not what was
+asked for — and the dashboard would report success. That is the same rule as the
+model check beside it: refuse at the door rather than queue work that cannot do
+what it says.
+
+### The traversal guard had to move
+
+`styleReferencePath` validated that an id is a plain file name; `styleFingerprintPath`
+did not, and the create route's validation was accidentally the only thing
+protecting both. The chapter worker reads the FINGERPRINT path from a queued id
+and never passes through that route — so the guard is now `validateStyleReferenceID`,
+called by both builders. A guard on one of two files named from the same id is a
+guard on neither.
+
+### Both halves are pinned, and the tests were mutation-checked
+
+`TestWriter_TheStyleGuideReachesTheModel` asserts on the messages the MODEL
+receives — the only place the guide has an effect — and goes red when the prompt
+block is removed. `TestStyle_TheChapterRouteRefusesAnUnknownStyle` pairs a
+refused write with an accepted one that differs only in the `style` field, so it
+cannot pass against a route that refuses everything. And
+`TestStyle_TheAnalysisBecomesAGuide` asserts the guide carries the instruction
+and NOT the reference's own prose, which fails if the renderer hands back the
+raw file.
+
+
 
 The reconstruction and the style analysis make the SAME promise to their
 callers — a claim about a text is either supported by the text or it is

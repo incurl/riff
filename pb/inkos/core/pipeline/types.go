@@ -83,6 +83,18 @@ type Request struct {
 	Brief string
 	// TargetWords bounds the draft, as a hint to the model.
 	TargetWords int
+	// StyleGuide is the operational guide a reference's style analysis produced,
+	// already rendered for a writer to read (see style.Fingerprint.Format).
+	//
+	// It is a GUIDE, not the source: it carries transferable instructions
+	// ("keep the narrator close to the body's sensations") and none of the
+	// reference's own names, wording or scene order. That is the whole point of
+	// analysing a style rather than pasting the reference into the prompt — a
+	// writer handed the source writes a costume, and a writer handed the
+	// instructions writes its own prose.
+	//
+	// Empty means "no reference", which is a valid way to write a book.
+	StyleGuide string
 }
 
 // Input is what a stage receives.

@@ -228,6 +228,17 @@ type InkOSChapterTask struct {
 	Brief string `json:"brief,omitempty"`
 	// TargetWords bounds the draft.
 	TargetWords int `json:"target_words,omitempty"`
+	// StyleID names a style reference under the book's `styles/` folder whose
+	// analysis should guide the drafting.
+	//
+	// It travels as an ID rather than as the rendered guide, because the guide is
+	// derived from a file that can be re-analysed: a task queue carries the
+	// author's CHOICE, and the worker reads the current analysis. A task that
+	// carried the guide itself would draft from a stale one after a re-analysis.
+	//
+	// An empty StyleID is a book written without a reference, which is the
+	// ordinary case.
+	StyleID string `json:"style_id,omitempty"`
 }
 
 // Config implements backlite.Task.

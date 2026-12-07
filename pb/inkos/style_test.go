@@ -8,6 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/incurl/riff/pb/inkos/core/style"
+	"github.com/incurl/riff/pb/jobs"
 )
 
 // TestStyle_AReferenceIsStoredOnDisk pins the storage.
@@ -177,4 +180,124 @@ func TestStyle_TheListCarriesTheTitle(t *testing.T) {
 	require.True(t, isMap)
 	assert.Equal(t, "harbour", reference["id"])
 	assert.Equal(t, "The Harbour Passage", reference["title"])
+}
+
+// TestStyle_TheAnalysisBecomesAGuide pins the read side of the wiring.
+//
+// # Why a GUIDE and not the source
+//
+// The writer is handed the analysis, never the reference: it carries
+// instructions ("keep the narrator close to the body's sensations") and none of
+// the source's names, wording or scene order. A writer handed the source writes a
+// costume; a writer handed the instructions writes its own prose.
+func TestStyle_TheAnalysisBecomesAGuide(t *testing.T) {
+	app := newTestApp(t)
+	mux := mountTestModule(t, app)
+	_, token := newTestUser(t, app, "author")
+
+	created := call(t, mux, http.MethodPost, "/ink/api/books", token, `{"title":"The Book","language":"en"}`)
+	bookID, isString := decode(t, created)["id"].(string)
+	require.True(t, isString)
+
+	module := NewModule(app, Options{Version: "test"})
+
+	// The fingerprint the analysis would have written. The dimension must be one
+	// Format renders, or the guide would come back empty and this test would pass
+	// for the wrong reason.
+	require.NoError(t, module.writeStyleFingerprint(bookID, "harbour", &style.Fingerprint{
+		Traits: []style.Trait{
+			{
+				Dimension:   style.DimensionNarrativeDistance,
+				Instruction: "Keep the narrator close to the body's sensations.",
+				Evidence:    []string{"Marin arrived before dawn."},
+			},
+		},
+		AnchoredTraits: 1,
+	}))
+
+	guide := module.styleGuideFor(bookID, "harbour")
+
+	require.Contains(t, guide, "Keep the narrator close to the body's sensations",
+		"the guide must carry the trait's INSTRUCTION — that is the thing a writer acts on")
+	assert.NotContains(t, guide, "Marin arrived",
+		"the guide must not carry the source's own prose: an instruction is craft, a quotation is the source")
+}
+
+// TestStyle_AGuideForAMissingAnalysisIsEmpty pins the ordinary case.
+//
+// An author can write a chapter before (or without) an analysis running. That is
+// a book written without a reference, not a failure — so the guide is empty and
+// no error is raised.
+func TestStyle_AGuideForAMissingAnalysisIsEmpty(t *testing.T) {
+	app := newTestApp(t)
+	_, token := newTestUser(t, app, "author")
+	mux := mountTestModule(t, app)
+
+	created := call(t, mux, http.MethodPost, "/ink/api/books", token, `{"title":"The Book","language":"en"}`)
+	bookID, isString := decode(t, created)["id"].(string)
+	require.True(t, isString)
+
+	module := NewModule(app, Options{Version: "test"})
+
+	assert.Empty(t, module.styleGuideFor(bookID, "never-analysed"))
+	assert.Empty(t, module.styleGuideFor(bookID, ""), "no id means no guide")
+}
+
+// TestStyle_AGuideIsRefusedAPathShapedId pins the traversal guard on the READ side.
+//
+// The fingerprint path is read by the chapter worker from a queued id, so it
+// cannot rely on the create route's validation. A guard on only one of the two
+// files named from the same id is a guard on neither.
+func TestStyle_AGuideIsRefusedAPathShapedId(t *testing.T) {
+	app := newTestApp(t)
+	_, token := newTestUser(t, app, "author")
+	mux := mountTestModule(t, app)
+
+	created := call(t, mux, http.MethodPost, "/ink/api/books", token, `{"title":"The Book","language":"en"}`)
+	bookID, isString := decode(t, created)["id"].(string)
+	require.True(t, isString)
+
+	module := NewModule(app, Options{Version: "test"})
+
+	assert.Empty(t, module.styleGuideFor(bookID, "../../../etc/passwd"),
+		"a path-shaped id must not resolve to a file outside the book")
+	assert.False(t, module.styleReferenceExists(bookID, "../../../etc/passwd"))
+}
+
+// TestStyle_TheChapterRouteRefusesAnUnknownStyle pins the door check.
+//
+// # Why the refusal happens before the queue
+//
+// A queued task that silently drafted without the guide its author chose would
+// produce a chapter that LOOKS written and is not what was asked for, and the
+// dashboard would report success. So a named-but-absent reference is a 400 at the
+// door.
+//
+// # Why the SECOND call has no style at all
+//
+// The 202 proves the refusal is about the STYLE rather than about the route
+// refusing writes — the same author, the same book, the same chapter, one field
+// different. (Creating a real reference here would need a live model, because
+// the create route analyses on the spot; the render side is pinned by
+// `TestStyle_TheAnalysisBecomesAGuide` instead.)
+func TestStyle_TheChapterRouteRefusesAnUnknownStyle(t *testing.T) {
+	app := newTestApp(t)
+	_, installErr := jobs.Install(app, jobs.Options{})
+	require.NoError(t, installErr)
+	require.NoError(t, Register(app, fakeOptions("http://127.0.0.1:1")))
+	mux := buildMuxFor(t, app)
+	_, token := newTestUser(t, app, "author")
+
+	created := call(t, mux, http.MethodPost, "/ink/api/books", token, `{"title":"The Book","language":"en"}`)
+	bookID, isString := decode(t, created)["id"].(string)
+	require.True(t, isString)
+
+	refused := call(t, mux, http.MethodPost, "/ink/api/books/"+bookID+"/chapters/1/write", token,
+		`{"brief":"begin","style":"no-such-reference"}`)
+	require.Equal(t, http.StatusBadRequest, refused.Code, refused.Body.String())
+	assert.Contains(t, refused.Body.String(), "style reference does not exist")
+
+	accepted := call(t, mux, http.MethodPost, "/ink/api/books/"+bookID+"/chapters/1/write", token,
+		`{"brief":"begin"}`)
+	require.Equal(t, http.StatusAccepted, accepted.Code, accepted.Body.String())
 }

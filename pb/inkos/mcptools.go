@@ -99,7 +99,8 @@ func MCPTools(prefix string) []mcptools.Tool {
 			Title: "Write a chapter",
 			Description: "Queue a chapter write through the full pipeline (plan, compose, draft, settle, audit, revise). " +
 				"Answers 202: the chapter does not exist yet, so poll inkos_get_book for `last_applied_chapter`. " +
-				"The chapter must be exactly one past the last settled one.",
+				"The chapter must be exactly one past the last settled one. Name a `style` to draft against an " +
+				"analysed reference's guide (see inkos_create_style_reference); an unknown reference is refused.",
 			Method: "POST",
 			Path:   api + "/books/{bookID}/chapters/{chapter}/write",
 			Parameters: []mcptools.Parameter{
@@ -112,6 +113,10 @@ func MCPTools(prefix string) []mcptools.Tool {
 					"properties": map[string]any{
 						"brief":        map[string]any{"type": "string", "description": "The author's direction for this chapter."},
 						"target_words": map[string]any{"type": "integer", "minimum": 1},
+						"style": map[string]any{
+							"type":        "string",
+							"description": "A style reference's id under this book. Its analysed guide shapes HOW the chapter is written; the reference's own prose never reaches the model.",
+						},
 					},
 				},
 			},

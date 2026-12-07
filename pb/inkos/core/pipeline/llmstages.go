@@ -107,6 +107,16 @@ func NewWriter(client llm.Client, instructions string) StageRunner {
 			"\n\n## Plan\n\n" + input.Artifacts[StagePlanner].Text +
 			"\n\n## Brief\n\n" + input.Artifacts[StageComposer].Text
 
+		// The style guide goes AFTER the brief, because it governs HOW the chapter
+		// is written and the brief says WHAT it must accomplish: a model reading
+		// the guide first will bend the chapter's events towards its cadence.
+		//
+		// It carries no source text — the analysis refused to keep any — so this
+		// cannot smuggle the reference in.
+		if guide := strings.TrimSpace(input.Request.StyleGuide); guide != "" {
+			message += "\n\n## Style guide\n\n" + guide
+		}
+
 		if input.Request.TargetWords > 0 {
 			message += fmt.Sprintf("\n\nTarget length: about %d words.", input.Request.TargetWords)
 		}

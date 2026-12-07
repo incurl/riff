@@ -460,13 +460,24 @@ func (m *Module) writeChapterHandler(e *core.RequestEvent) error {
 	var request struct {
 		Brief       string `json:"brief"`
 		TargetWords int    `json:"target_words"`
+		Style       string `json:"style"`
 	}
 	if decodeErr := decodeBody(e.Request, &request); decodeErr != nil {
 		// An empty body is allowed: a brief is optional.
 		request = struct {
 			Brief       string `json:"brief"`
 			TargetWords int    `json:"target_words"`
+			Style       string `json:"style"`
 		}{}
+	}
+
+	// A named style is refused HERE rather than queued, for the same reason the
+	// model check is: a task that drafts without the guide its author chose would
+	// fill the dashboard with books that look written and are not what was asked
+	// for. An author who names nothing gets no guide, which is the ordinary case.
+	styleID := strings.TrimSpace(request.Style)
+	if styleID != "" && !m.styleReferenceExists(record.Id, styleID) {
+		return e.BadRequestError("the style reference does not exist in this book", nil)
 	}
 
 	task := jobs.InkOSChapterTask{
@@ -474,6 +485,7 @@ func (m *Module) writeChapterHandler(e *core.RequestEvent) error {
 		Chapter:     chapter,
 		Brief:       request.Brief,
 		TargetWords: request.TargetWords,
+		StyleID:     styleID,
 	}
 
 	if enqueueErr := jobs.EnqueueInkOSChapter(m.app, task); enqueueErr != nil {

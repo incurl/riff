@@ -62,6 +62,7 @@ func (w *ChapterWorker) WriteChapter(ctx context.Context, task jobs.InkOSChapter
 		Chapter:     task.Chapter,
 		Brief:       task.Brief,
 		TargetWords: task.TargetWords,
+		StyleGuide:  module.styleGuideFor(task.BookID, task.StyleID),
 	})
 	elapsed := time.Since(started)
 
