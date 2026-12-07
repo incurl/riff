@@ -118,6 +118,87 @@ The hex entity prefix was stripped at two different places in the decoder, so
 callee then looked for an `x` that was gone. The base is now a parameter, and
 the caller is the only place it is decided.
 
+## INKOS: THE RECONSTRUCTION AND THE STYLE FINGERPRINT, AND WHAT THEY REFUSE (2026-12-07)
+
+The last two of the three capabilities that were not ported. Both are about
+what a model is ALLOWED to assert about a text, and both refused something.
+
+### The reconstruction is a reconstruction, not an import
+
+Copying a manuscript's files is the easy half of an import. The hard half is
+that a book with prose and no state is a book nobody can continue: the pipeline
+writes chapter N+1 against the truth files, and with no truth files there is
+nothing to write against.
+
+So the manuscript is READ, and its facts, hooks and chapter summaries are
+reconstructed into the SAME `state.RuntimeStateDelta`s the pipeline's settler
+produces. The same reducer, the same files, the same snapshots. The
+reconstruction plugs into the existing machinery rather than duplicating it —
+and that is also what makes a re-run over an already-reconstructed book a
+REFUSAL rather than a double application, because the reducer refuses a delta
+for a chapter that is not exactly one past the last applied one.
+
+### Every claim cites its evidence
+
+A claim about a text is either supported by the text or it is invention. So
+every claim carries the exact quotes it rests on, and a quote that does not
+appear VERBATIM in the cited chapter is refused — and the refusal is REPORTED,
+because a reconstruction that silently discards claims looks complete while
+having lost them.
+
+This is the whole difference between a reconstruction and a fabrication. A model
+asked to reconstruct a manuscript will happily produce a character who "seems
+to prefer winter", and without the citation check that sentence lands in the
+truth files as canon.
+
+The WORDS must match; the layout is not evidence. A quote that reproduced the
+text's wrapping but not its indentation is still the same words — so the match
+is on the whitespace-normalised text.
+
+### Contradictions are marked, not resolved
+
+A manuscript that says two different things about the same fact keeps BOTH
+readings. Silently choosing one is how a reconstruction becomes a lie: the
+reader cannot tell which half the book believes.
+
+### The style fingerprint extracts craft, not content
+
+A style analysis that returns the source's names, its wording, its scene order
+or its recognisable passages is not a style analysis — it is a copy wearing a
+technical vocabulary, and a book written from it is a costume.
+
+So the fingerprint holds TRANSFERABLE features: how far the narrator stands
+from the action, how the sentences move, how the dialogue carries subtext,
+which details the prose chooses to notice.
+
+And the rule that enforces it is a LENGTH: a short concrete phrase can be
+evidence for a rhythm claim, while a paragraph of the source's wording is the
+source. A trait whose quote is too long is refused as CONTENT, not as craft.
+
+Every trait is an INSTRUCTION — "keep the narrator close to the body's
+sensitations", not "the prose stays close to the body". A description of a
+style is admiration; an instruction is something a writer can act on, and it is
+what makes the new work read coherently rather than as a sentence-by-sentence
+costume.
+
+### Two tests that were wrong before they were right
+
+Both mutation checks caught a test that passed for the wrong reason.
+
+The style analysis's content rule: the test's quote was BOTH long and absent
+from the text, so the ANCHORING rule fired first and the content rule was never
+exercised. The quote had to be put INTO the text before the content rule could
+be shown to work.
+
+The reconstruction's "no evidence" rule: a claim with no evidence also failed
+the verbatim check, so the two rules were indistinguishable. The test now pins
+the REASON the report gives, because "no evidence" is a different problem from
+"evidence not found" and an operator reading the report needs to tell them
+apart.
+
+Both are the same lesson as the reconstruction's unknown-segment rule: a test
+that passes is not a test that pins.
+
 ## INKOS, THE WRITING PIPELINE UNDER /ink: A CHAPTER THAT WAS WRITTEN AND THEN FORGOT (2026-12-07)
 
 InkOS's writing core (https://github.com/inkos) is integrated as a module of
