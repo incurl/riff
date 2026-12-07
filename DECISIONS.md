@@ -5,7 +5,82 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
-## INKOS: THE STYLE ANALYSIS REACHES THE WRITER (2026-12-07)
+## INKOS: AN EXISTING MANUSCRIPT CAN BECOME A BOOK (2026-12-07)
+
+The reconstruction turns prose into a book with state — but the prose had to
+already be in the book's own `chapters/` folder, so an author whose manuscript is
+an EPUB had to retype it. That is the capability equivalent of a form with no
+field: the machinery was there and the door was not.
+
+So `pb/inkos/core/epub` now READS the format it writes, and
+`POST /ink/api/books/{id}/import` turns an archive into the book's chapters.
+
+### The reader walks the SPINE
+
+An EPUB's manifest and spine are the book's own statement of what its chapters
+are and what order they come in, and they need not agree with the file names:
+`ch001.xhtml` may be chapter nine. Walking the directory would order by a name
+that means nothing; walking the spine orders by what a reader of the book sees.
+
+The nav document is skipped even when a package puts it in the spine, which
+nothing forbids. Without that skip the table of contents imports as a chapter
+made of chapter titles — prose the author never wrote, at the top of the book.
+
+### The text extraction is a STRIPPER, not an XHTML parser
+
+An EPUB requires XHTML and real libraries are full of files that are not
+well-formed XML. An XML parser would refuse the whole document, and refusing a
+chapter costs the author that chapter — so the text is walked rather than parsed,
+which tolerates broken markup by construction.
+
+Three rules inside it are load-bearing:
+
+- a BLOCK tag ends a paragraph, and an INLINE tag does not. Breaking on `<em>`
+  turns every emphasised word into its own paragraph; failing to break on `</p>`
+  runs two paragraphs together, and a quotation spanning that seam is a sentence
+  the author never wrote.
+- entities are DECODED. `fish &amp; chips` is not the author's prose, and it would
+  also break the evidence rule's promise that the stored text matches what a
+  reader sees.
+- case folding is ASCII-only and byte-by-byte. `strings.ToLower` can change a
+  rune's byte length (Turkish `İ`), so offsets taken from the folded copy point at
+  the wrong place in the original — and this module writes Chinese books.
+
+### The archive is bounded against what is READ
+
+A zip member declares its own uncompressed size, and a hostile archive declares a
+small one while expanding to gigabytes. The reader is reachable from an upload, so
+the ceiling (8 MiB per document, 64 MiB per archive) is enforced against the bytes
+actually read, never against the header's claim.
+
+### The import is ATOMIC, and it is not a merge
+
+Every chapter goes into ONE `fsatomic.Commit`: a book half-imported is worse than
+a book not imported at all, because the author cannot tell which chapters arrived
+and a re-import is then refused.
+
+And a book that already has chapters is REFUSED. Importing over prose the author
+already has would be data loss reported as success.
+
+### The title is moved, not added
+
+The reader leaves a document's heading in its text, so a writer that prepended
+`# Title` would print every imported title twice. The import therefore REPLACES a
+first line that equals the title with the heading, and compares rather than
+assuming a position — a chapter whose document had no heading opens with prose,
+and that prose must survive.
+
+### Pinned by a ROUND TRIP
+
+`TestRead_ARoundTrip` writes a book with this package's own writer and reads it
+back. A checked-in fixture would pin the reader to a stale archive the moment the
+writer changed, and the two halves of one format would drift with a green suite.
+The nav skip, the entity decoding and the title guard were each mutation-checked.
+
+Not ported: PDF (text extraction needs a real library, and a bad extraction is
+worse than a refusal) and the translation export formats.
+
+
 
 The style analysis was complete, correct, and inert. An author could store a
 reference, analyse it, list it — and every chapter the pipeline wrote ignored it,

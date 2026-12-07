@@ -58,6 +58,7 @@ func (m *Module) mount(e *core.ServeEvent) error {
 	e.Router.POST(api+"/books/{bookID}/delta", m.applyDeltaHandler)
 	e.Router.POST(api+"/books/{bookID}/rollback/{chapter}", m.rollbackHandler)
 	e.Router.POST(api+"/books/{bookID}/chapters/{chapter}/write", m.writeChapterHandler)
+	e.Router.POST(api+"/books/{bookID}/import", m.importBookHandler)
 	e.Router.GET(api+"/books/{bookID}/events", m.eventsHandler)
 	e.Router.GET(api+"/books/{bookID}/export.epub", m.exportBookHandler)
 

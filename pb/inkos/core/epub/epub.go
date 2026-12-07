@@ -1,4 +1,4 @@
-// Package epub writes an EPUB 3 book from a book's chapters.
+// Package epub writes an EPUB 3 book from a book's chapters, and reads one back.
 //
 // # It is pure, and it is deterministic
 //
