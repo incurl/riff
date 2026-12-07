@@ -6,6 +6,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/stretchr/testify/require"
 
+	"github.com/incurl/riff/internal/testutil"
+
 	// The blank import registers PocketBase's system migrations, which
 	// create the _collections / _migrations tables the bootstrap needs.
 	// Without it the bootstrap fails with "no such table: _collections".
@@ -26,7 +28,7 @@ import (
 // Log persistence is disabled the way PocketBase expects in tests: the
 // logger flushes into the data directory on a timer that the teardown
 // does not join, which makes a t.TempDir() cleanup fail with "directory
-// not empty".
+// not empty". The helper carries the reasoning.
 func newTestApp(t *testing.T) core.App {
 	t.Helper()
 	app := core.NewBaseApp(core.BaseAppConfig{
@@ -35,6 +37,6 @@ func newTestApp(t *testing.T) core.App {
 	})
 	t.Cleanup(func() { _ = app.ClearBootstrap() })
 	require.NoError(t, app.Bootstrap(), "Bootstrap should succeed")
-	app.Settings().Logs.MaxDays = 0
+	testutil.DisableLogPersistence(app)
 	return app
 }

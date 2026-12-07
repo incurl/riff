@@ -6,6 +6,8 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/stretchr/testify/require"
 
+	"github.com/incurl/riff/internal/testutil"
+
 	// The blank import registers PocketBase's own init migration, which
 	// creates the base tables (including the `users` auth collection).
 	_ "github.com/pocketbase/pocketbase/migrations"
@@ -23,6 +25,10 @@ func newTestApp(t *testing.T) core.App {
 	})
 	t.Cleanup(func() { _ = app.ClearBootstrap() })
 	require.NoError(t, app.Bootstrap(), "Bootstrap should succeed")
+	// PocketBase's log writer flushes into the data directory from a goroutine
+	// that `ClearBootstrap` does not join, so the teardown can race the temp dir's
+	// removal. See internal/testutil.DisableLogPersistence.
+	testutil.DisableLogPersistence(app)
 	require.NoError(t, app.RunAllMigrations(), "RunAllMigrations should succeed")
 
 	return app
