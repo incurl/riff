@@ -297,3 +297,16 @@ func TestModule_TheChapterRouteRefusesWithoutAModel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, store.Manifest.LastAppliedChapter)
 }
+
+// moduleFor builds a module bound to the same app and data directory as the mounted
+// one, so a test can call the module's own file-level helpers (writing a chapter,
+// seeding a style) against the books the mounted routes created.
+//
+// It is a SEPARATE instance on purpose: the mounted module is reached only through
+// the mux, and a test that needs both a real HTTP round trip and direct file access
+// would otherwise have to re-derive the folder layout.
+func moduleFor(t *testing.T, app core.App) *Module {
+	t.Helper()
+
+	return NewModule(app, Options{Version: "test-version"})
+}

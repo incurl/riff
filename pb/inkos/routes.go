@@ -88,6 +88,25 @@ func (m *Module) mount(e *core.ServeEvent) error {
 	e.Router.GET(api+"/settings", m.getSettingsHandler)
 	e.Router.PUT(api+"/settings", m.updateSettingsHandler)
 
+	// The Studio-compatible surface. It serves the vendored SPA's own wire format
+	// so the front end needs no fork; see studio_api.go for why that matters more
+	// than reusing this module's own shapes.
+	if err := m.mountStudioAPI(e); err != nil {
+		return err
+	}
+
+	// The explicit refusals, which must be registered even though they refuse:
+	// an unrouted path under /ink/api/v1 answers 200 with the Memos SPA's shell,
+	// and a client that parses that markup as data reports a rendering fault rather
+	// than a missing capability.
+	if err := m.mountStudioRefusals(e); err != nil {
+		return err
+	}
+
+	if err := m.mountStudioSPA(e); err != nil {
+		return err
+	}
+
 	return nil
 }
 

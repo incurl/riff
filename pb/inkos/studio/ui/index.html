@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>InkOS Studio</title>
+    <style>
+      body {
+        font-family: ui-sans-serif, system-ui, sans-serif;
+        max-width: 40rem;
+        margin: 4rem auto;
+        padding: 0 1.5rem;
+        line-height: 1.6;
+        color: #1c1c1c;
+      }
+      code {
+        background: #f3f3f3;
+        padding: 0.1em 0.35em;
+        border-radius: 3px;
+      }
+      @media (prefers-color-scheme: dark) {
+        body { color: #e8e8e8; background: #161616; }
+        code { background: #2a2a2a; }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>InkOS Studio is not built into this binary</h1>
+    <p>
+      This is the tracked fallback shell. The real Studio front end is build output
+      and is not present in a fresh clone.
+    </p>
+    <p>To build it:</p>
+    <pre><code>sh scripts/build_inkos_studio.sh</code></pre>
+    <p>
+      The module's own API is served regardless, at <code>/ink/api</code>. Its tools
+      are also reachable through the instance's MCP catalogue.
+    </p>
+  </body>
+</html>

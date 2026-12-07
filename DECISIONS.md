@@ -5,6 +5,82 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## INKOS STUDIO IS EMBEDDED UNDER AGPL, AND THE PORT IS BOOKS-FIRST (2026-12-07)
+
+Studio (`packages/studio` upstream) is a React workbench: ~27k lines of client and a
+~7.4k-line Hono server with **122 routes**. This port embeds the CLIENT and serves the
+book subset of the API. Three decisions are load-bearing.
+
+### The licence is AGPL-3.0-only, and riff is MIT
+
+Every module ported so far is permissive (Flarum MIT, LeafWiki MIT, Miniflux
+Apache-2.0). Studio is AGPL, so embedding its built assets makes the combined binary
+subject to AGPL terms. **This was raised as a decision for the operator rather than
+assumed**, and the answer was to proceed. What follows from that:
+
+- `scripts/build_inkos_studio.sh` copies upstream's `LICENSE` next to the built
+  assets, so the terms travel with the bytes instead of living in a commit message.
+- `VENDORED.txt` names the project, the licence and the upstream URL, so an operator
+  who finds these bytes in a binary is not left guessing.
+
+### Upstream's server has NO authentication, and that is the whole security gap
+
+`server.ts` protects itself with a loopback host check plus CORS — correct for a
+desktop app bound to `127.0.0.1`, and unsafe for a module mounted on a shared router
+beside the forum and the wiki. Every Studio route in this port goes through
+`requireOwner`, so a book is reachable only by the account that owns it, and a
+refusal answers 401 before it names a capability.
+
+### The prefix rewrite, and why it is a byte rewrite
+
+Vite emits `/assets/...` and the SPA hardcodes `/api/v1/...`. **Both collide with the
+host**: `/assets` is the Memos SPA's and `/api` is PocketBase's own namespace, so
+Studio's `/api/v1/books` would shadow framework routes and `http.ServeMux` would
+panic on the overlap. The build rewrites both to `/ink/studio/assets` and
+`/ink/api/v1`.
+
+The rewrite is safe because the bundle's 27 `/api/v1` occurrences are all ROUTE ROOTS
+(the `BASE` constant, the SSE URL, the invalidation table) — none is a substring of
+an unrelated token. The script REFUSES to build if it finds one it does not
+recognise, because a future upstream change that introduced a false positive would
+otherwise be silently corrupted.
+
+### An unrouted Studio path is the SPA shell with a 200, so a missing capability must be refused
+
+The host's catch-all is a method-less `/{path...}` — the least specific route in the
+mux — so an unrouted path under `/ink/api/v1/` answers **200 with the Memos SPA's
+index.html**, and Studio's request helper only throws on a non-2xx. A missing
+capability would therefore present as a rendering fault with a clean console. The 18
+unported work types answer an explicit **501** naming the capability and the reason
+(`studio_refusals.go`); 501 rather than 404 because the route exists upstream, and
+rather than 400 because the caller did nothing wrong.
+
+### The truth view is READ-ONLY, and that is the delta-only rule at the edge
+
+Studio's truth view can PUT a file back. Writing `current_state.json` directly would
+bypass the reducer, skip the snapshot that makes rollback possible, and leave the
+projections stale beside it. Every entry is marked `readonly` with the
+machine-readable reason `delta-only`, so the control is refused rather than
+half-offered — a file the SPA believes it may edit and the server ignores is worse
+than one it knows it may not.
+
+### Two defects the fallback shell hid, and the test that now pins them
+
+`//go:embed all:studio/ui` embeds the tracked fallback shell, which serves happily
+whether or not a build is present. The asset route prepended `assets/` to a wildcard
+that already sat beneath `assets/`, so **every real asset answered 404 while the
+suite was green** — a workbench that boots and cannot load its own script.
+`TestStudio_TheBuiltAssetsAreServedFromTheEmbeddedTree` now reads the script name out
+of the served shell and fetches it, and SKIPS rather than passes when no build is
+embedded.
+
+The traversal guard had a subtler story. `fs.ValidPath` returns **true** for a
+percent-encoded `..%2f` (it contains no `..` element), so the handler decodes before
+checking. What actually keeps a read inside the tree is `embed.FS` itself, which
+rejects any name that is not a literal embedded path — verified against `os.DirFS`,
+where the decode+`ValidPath` pair refuses a name that would otherwise resolve. The
+comment says exactly that rather than crediting the check with more than it does.
+
 ## INKOS: AN EXISTING MANUSCRIPT CAN BECOME A BOOK (2026-12-07)
 
 The reconstruction turns prose into a book with state — but the prose had to
