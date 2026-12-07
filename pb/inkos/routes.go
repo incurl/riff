@@ -67,6 +67,11 @@ func (m *Module) mount(e *core.ServeEvent) error {
 	e.Router.POST(api+"/books/{bookID}/translations", m.createTranslationHandler)
 	e.Router.POST(api+"/books/{bookID}/translations/run", m.runTranslationHandler)
 
+	// The reconstruction surface. It turns an existing manuscript into a book
+	// WITH STATE, which is the hard half of an import.
+	e.Router.POST(api+"/books/{bookID}/reconstruct", m.reconstructManuscriptHandler)
+	e.Router.GET(api+"/books/{bookID}/reconstruction", m.reconstructReportHandler)
+
 	e.Router.GET(api+"/skills", m.skillsHandler)
 	e.Router.GET(api+"/skills/{skillID}", m.skillHandler)
 

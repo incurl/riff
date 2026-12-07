@@ -43,6 +43,12 @@ const (
 	// continues from there. A task per chapter would be a task per resume, and
 	// the queue would have to know which chapter a failure left off at.
 	QueueInkOSTranslation = "inkos_translation"
+	// QueueInkOSReconstruction reconstructs one book's state.
+	//
+	// One task per BOOK: the reconstruction is a model call per chapter, and a
+	// task that dies half way leaves the chapters it finished applied — so the
+	// next task continues from there rather than starting over.
+	QueueInkOSReconstruction = "inkos_reconstruction"
 )
 
 // Retention keeps every finished task for a week, with its payload only when
@@ -264,6 +270,36 @@ type InkOSTranslationTask struct {
 func (InkOSTranslationTask) Config() backlite.QueueConfig {
 	return backlite.QueueConfig{
 		Name:        QueueInkOSTranslation,
+		MaxAttempts: 1,
+		Timeout:     60 * time.Minute,
+		Retention:   retainedForAWeek,
+	}
+}
+
+// InkOSReconstructionTask reconstructs one book's state.
+//
+// # Why MaxAttempts is 1
+//
+// Because the reconstruction goes through the SAME reducer the pipeline uses,
+// and the reducer refuses a delta for a chapter that is not exactly one past
+// the last applied one. So a retry after a failure that happened AFTER a
+// chapter was applied would find the next chapter refused as a gap — the same
+// reason the chapter queue does not retry.
+//
+// The recovery path is explicit instead: the operator inspects the failure in
+// the dashboard and enqueues again.
+type InkOSReconstructionTask struct {
+	// BookID names the book folder.
+	BookID string `json:"book_id"`
+}
+
+// Config implements backlite.Task.
+//
+// The timeout is long on purpose: a reconstruction is a model call per chapter,
+// and a long book is many chapters.
+func (InkOSReconstructionTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{
+		Name:        QueueInkOSReconstruction,
 		MaxAttempts: 1,
 		Timeout:     60 * time.Minute,
 		Retention:   retainedForAWeek,

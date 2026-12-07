@@ -239,6 +239,12 @@ func (s *Service) start(opts Options) error {
 		}
 		return runInkOSTranslation(ctx, workers.InkOSTranslation, task)
 	}))
+	client.Register(backlite.NewQueue[InkOSReconstructionTask](func(ctx context.Context, task InkOSReconstructionTask) error {
+		if held, err := s.holdIfPaused(QueueInkOSReconstruction, task); held || err != nil {
+			return err
+		}
+		return runInkOSReconstruction(ctx, workers.InkOSReconstruction, task)
+	}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	client.Start(ctx)

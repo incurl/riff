@@ -35,6 +35,8 @@ type Workers struct {
 	InkOSChapter InkOSChapterWorker
 	// InkOSTranslation translates one book.
 	InkOSTranslation InkOSTranslationWorker
+	// InkOSReconstruction reconstructs one book's state.
+	InkOSReconstruction InkOSReconstructionWorker
 }
 
 // EmailWorker delivers a notification email.
@@ -217,6 +219,31 @@ func runInkOSTranslation(ctx context.Context, worker InkOSTranslationWorker, tas
 //
 // A no-op when the app runs no queue, which is the state of a bare test app.
 func EnqueueInkOSTranslation(app core.App, task InkOSTranslationTask) error {
+	return enqueue(app, task)
+}
+
+// InkOSReconstructionWorker reconstructs one book's state.
+//
+// It returns an error only for a failure the QUEUE should record: a model that
+// refused, a delta the reducer rejected, a book whose files could not be
+// written. A book with no chapters is NOT an error — the caller enqueued a
+// reconstruction for a book that has nothing to reconstruct.
+type InkOSReconstructionWorker interface {
+	ReconstructBook(ctx context.Context, task InkOSReconstructionTask) error
+}
+
+// runInkOSReconstruction is the reconstruction queue's processor.
+func runInkOSReconstruction(ctx context.Context, worker InkOSReconstructionWorker, task InkOSReconstructionTask) error {
+	if worker == nil || task.BookID == "" {
+		return nil
+	}
+	return worker.ReconstructBook(ctx, task)
+}
+
+// EnqueueInkOSReconstruction queues one book's reconstruction.
+//
+// A no-op when the app runs no queue, which is the state of a bare test app.
+func EnqueueInkOSReconstruction(app core.App, task InkOSReconstructionTask) error {
 	return enqueue(app, task)
 }
 

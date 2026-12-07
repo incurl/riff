@@ -262,6 +262,7 @@ func main() {
 	workers := hooks.Workers(app)
 	workers.InkOSChapter = inkosModule.ChapterWorker()
 	workers.InkOSTranslation = inkosModule.TranslationWorker()
+	workers.InkOSReconstruction = inkosModule.ReconstructionWorker()
 
 	if _, err := jobs.Install(app, jobs.Options{
 		BasePath: envOr("RIFF_FORUM_BASE_PATH", flarum.DefaultBasePath),
