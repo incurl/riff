@@ -45,7 +45,6 @@ import (
 // real route is the bug this file exists to prevent.
 var studioUnportedGroups = map[string]string{
 	"services":          "model service configuration is not ported; this instance configures providers in the administrator settings",
-	"project":           "project-wide configuration is not ported; this instance configures the model in the administrator settings",
 	"projects":          "multi-project management is not ported; books are scoped to the signed-in account",
 	"works":             "the works registry is not ported; books are served directly",
 	"episodes":          "episodes are not ported",
@@ -59,6 +58,7 @@ var studioUnportedGroups = map[string]string{
 	"imitation":         "imitation books are not ported",
 	"spinoff":           "spinoff books are not ported",
 	"logs":              "the log viewer is not ported; read the instance's own logs",
+	"translations":      "the Studio's translation surface is not ported; this module's own translation pipeline is at /ink/api/translations",
 	"doctor":            "the doctor view is not ported",
 	"agent":             "the agent chat surface is not ported",
 	"skills":            "skills are served by this module's own catalogue at /ink/api/skills",
@@ -87,6 +87,32 @@ func (m *Module) mountStudioRefusals(e *core.ServeEvent) error {
 		}
 	}
 
+	// The PROJECT SUBRESOURCES are refused one level in, because the group itself is
+	// now served (studio_project.go). Upstream's own shell reaches for `detection`,
+	// `model-overrides`, `default-model`, `notify`, `research-search`, `files` and
+	// `artifacts`; every one of them would otherwise answer the Memos SPA's
+	// index.html with a 200 for a client that parses JSON.
+	//
+	// These patterns do not shadow the routes above: Go's mux prefers a literal
+	// segment (`/project/language`) over a wildcard (`/project/{rest...}`).
+	const projectSubresources = "the Studio's project subresources (detection, model overrides, notify, research search, project files) " +
+		"are not ported; the instance's configuration lives in the administrator settings"
+
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		registerStudioRefusal(e, method, api+"/project/{rest...}", projectSubresources)
+	}
+
+	// The BOOK subresources are the same trap one level in: the Studio's book pages
+	// read `/books/{id}/analytics` and the reader page reads a preview, and neither is
+	// ported. Their first path segment is a SERVED group, so the capability is named
+	// explicitly rather than derived ("books is not implemented" would be a lie).
+	const bookSubresources = "this book subresource is not ported; the Studio's book pages read /books, /books/{id}, " +
+		"its chapters and its truth listing"
+
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		registerStudioRefusalFor(e, method, api+"/books/{bookID}/{rest...}", "book subresource", bookSubresources)
+	}
+
 	return nil
 }
 
@@ -105,6 +131,15 @@ func (m *Module) studioAPIRoot() string {
 
 // registerStudioRefusal registers one refusing route for one method.
 func registerStudioRefusal(e *core.ServeEvent, method, pattern, reason string) {
+	registerStudioRefusalFor(e, method, pattern, studioCapabilityOf(pattern), reason)
+}
+
+// registerStudioRefusalFor registers a refusal that names its own capability.
+//
+// A subresource's first path segment is the SERVED group (`books`, `project`), so
+// deriving the capability from the pattern would report "books is not implemented"
+// for a books route that is missing one level in. This variant says what is missing.
+func registerStudioRefusalFor(e *core.ServeEvent, method, pattern, capability, reason string) {
 	handler := func(e *core.RequestEvent) error {
 		// Authentication first, so an anonymous caller learns nothing about which
 		// capabilities an instance has.
@@ -114,7 +149,7 @@ func registerStudioRefusal(e *core.ServeEvent, method, pattern, reason string) {
 
 		return e.JSON(http.StatusNotImplemented, map[string]any{
 			"error":      "not implemented on this instance",
-			"capability": studioCapabilityOf(pattern),
+			"capability": capability,
 			"reason":     reason,
 		})
 	}

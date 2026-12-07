@@ -78,7 +78,7 @@ func TestStudio_AnUnportedRouteIsRefusedNotServedTheSPA(t *testing.T) {
 		"/ink/api/v1/daemon",
 		"/ink/api/v1/daemon/start",
 		"/ink/api/v1/services",
-		"/ink/api/v1/project",
+		"/ink/api/v1/doctor",
 		"/ink/api/v1/works",
 	} {
 		response := call(t, mux, http.MethodGet, path, token, "")

@@ -21,6 +21,10 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+# PocketBase's data directory: `main.go` pins it to the relative "./pb_data", so a
+# local `go run . serve` writes the database, uploads and the modules' own storage
+# trees here. It holds a live instance's data, never source.
+/pb_data/
 /.worktrees/
 # Project-scoped pnpm store, created under whichever directory pnpm runs in
 # when --config.store-dir is set without an existing store; it contains a

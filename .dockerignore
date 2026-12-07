@@ -49,3 +49,9 @@ coverage.out
 /.vscode/
 /.claude/
 **/.DS_Store
+
+# PocketBase's data directory. `main.go` pins it to the relative "./pb_data", so a
+# local `go run . serve` (or a checkout that has run one) carries a live database,
+# uploads and the modules' own storage trees — a development instance's data, never
+# a build input. The runtime image writes its own under the /var/opt/riff volume.
+/pb_data/

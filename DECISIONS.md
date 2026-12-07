@@ -5,6 +5,58 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## THE STUDIO'S BOOT CONFIG IS A PROJECT FILE, NOT A REFUSAL (2026-12-07)
+
+`/ink/studio` rendered "Failed to load project config … check that inkos.json in the
+project root exists and is valid JSON" on every visit, and the hint could not be
+followed: Studio's root component fetches `GET /api/v1/project` BEFORE it renders
+anything, and this port had that route on its unported list, answering 501. No code in
+riff read `inkos.json`, so creating one changed nothing — the message was upstream's
+generic text for a route this port refused.
+
+### The route is served from the file upstream uses, in the same place
+
+Upstream answers `/project` from `<projectRoot>/inkos.json`. This module's project root
+is `<DataDir>/storage/inkos` — the directory its `books/` hangs off — so the manifest is
+read from `<DataDir>/storage/inkos/inkos.json` (on the Fly deployment,
+`/var/opt/riff/pb_data/storage/inkos/inkos.json`, inside the data volume). **An absent
+file is a DEFAULT, not an error**: refusing to boot without one tells a reader of a
+hosted instance to create a file on a machine they may not control. The defaults are
+what `inkos init` writes, with the model, base URL, stream flag and temperature taken
+from the administrator settings, so the Studio shows the model the instance actually
+writes with instead of an empty string.
+
+### An EMPTY string in the manifest means unset
+
+`inkos init` writes `"baseUrl": ""` and `"model": ""` on purpose — upstream fills them
+from its own service configuration. Decoding a manifest into the defaults would let
+those empty strings ERASE a configured model, and the Studio would report an empty model
+on an instance that writes chapters perfectly well, so every field falls back when it is
+blank (`mergeProjectDefaults`). Pinned by `TestStudioProject_AnEmptyModelMeansUnset`.
+
+### The file is shared, so only an administrator may write it
+
+`PUT /project` (language, stream, temperature) and `POST /project/language` write the
+manifest, and the write MERGES into the decoded document rather than re-marshalling a
+struct, so a key this port does not model (`detection`, `llm.services`) survives. Every
+account reads the same project root, so a member's write would change the Studio's
+language for everybody: the writes are administrator-only. The reads are open to ANY
+signed-in caller, deliberately not `requireOwner` — that refuses a PocketBase superuser,
+who would then see the config-error screen with no clue that the account, not the file,
+was the problem. `languageExplicit` is reported true whenever a language can be named,
+because the first-run picker would ask a member for a value only an administrator may
+write.
+
+### The subresources are refused one level in
+
+`/project/detection`, `/project/model-overrides`, `/project/files/…` and the book routes'
+missing siblings (`/books/{id}/analytics`) would otherwise answer the Memos SPA's
+index.html with a 200, which the Studio parses as JSON — the trap this package's refusal
+file exists for, one level below a group that is now served. They answer an explicit 501,
+`translations` joined the unported groups for the same reason, and the refusal's
+`capability` is passed in for the book subresources because their first path segment
+(`books`) is a group that IS implemented.
+
 ## THE POINTS LEDGER IS DOUBLE-ENTRY, APPEND-ONLY AND DERIVED (2026-12-07)
 
 `pb/flarum/plugins/ledger` is a native forum plugin (id `riff/ledger`) implementing a

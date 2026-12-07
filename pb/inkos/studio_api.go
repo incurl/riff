@@ -68,6 +68,14 @@ func (m *Module) mountStudioAPI(e *core.ServeEvent) error {
 	e.Router.POST(api+"/books/{bookID}/write-next", m.studioWriteNextHandler)
 	e.Router.GET(api+"/events", studioEventsHandler)
 
+	// The project config the SPA fetches before it renders anything, plus the two
+	// writes upstream's own shell uses. See studio_project.go: an absent file is a
+	// DEFAULT rather than the error screen, and the writes are the administrator's
+	// because the manifest is shared by every account.
+	e.Router.GET(api+"/project", m.studioProjectHandler)
+	e.Router.PUT(api+"/project", m.studioUpdateProjectHandler)
+	e.Router.POST(api+"/project/language", m.studioProjectLanguageHandler)
+
 	return nil
 }
 
