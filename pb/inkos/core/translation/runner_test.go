@@ -373,10 +373,11 @@ func TestRun_AResumedChapterKeepsItsTitle(t *testing.T) {
 	// A translated file with segments but no title: the shape a file written
 	// before the title was ever set has.
 	chapter := manifest.Chapters[0]
-	if err := store.SaveChapter(context.Background(), chapter.TranslatedPath, ChapterFile{
+	titleless := ChapterFile{
 		Number:   chapter.Number,
 		Segments: []Segment{{Index: 0, Source: "First para.", Target: "T0"}},
-	}); err != nil {
+	}
+	if err := store.SaveChapter(context.Background(), chapter.TranslatedPath, titleless); err != nil {
 		t.Fatalf("SaveChapter: %v", err)
 	}
 
