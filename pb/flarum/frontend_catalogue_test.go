@@ -38,7 +38,7 @@ import (
 // for `flarum-subscriptions.forum.…` keys, and the shell adds the core
 // catalogue plus the ACTIVE locale's — neither of which carries an
 // extension's namespace.
-var localePlugins = []string{"polls", "lock", "sticky", "suspend", "likes", "subscriptions"}
+var localePlugins = []string{"polls", "lock", "sticky", "suspend", "likes", "subscriptions", "ledger"}
 
 // TestFrontendBundles_EveryPluginWithLabelsShipsItsCatalogue pins that the
 // catalogue is embedded and advertised.

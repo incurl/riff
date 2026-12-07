@@ -133,6 +133,45 @@ A number written as `0` comes back as raw JSON bytes — neither a `string` nor 
 the instance-wide "ledger is off" switch read as ON. The reader handles every shape the
 column can arrive as; this is the third copy of the trap `api.SettingTruthy` exists for.
 
+### The frontend must agree with the server on three strings, and nothing checks two of them
+
+The ledger's member surface is a Flarum extension bundle
+(`pb/flarum/frontend/packages/plugins/ledger/`). Three of its identifiers are
+CROSS-LANGUAGE, so neither compiler sees both halves, and each failure is silent:
+
+1. **The store type equals the resource type.** `app.store` keys a resource by its
+   exact type and REFUSES one it does not know (`Pushing object of type … not
+   allowed`), dropping the whole response — a page that renders empty with a clean
+   console and every request answering 200. `frontend_types_test.go` reads the
+   frontend SOURCE and requires its `Extend.Store().add(…)` strings to equal the
+   server's `TypeLedger*` constants, which is the only place the two can be
+   compared.
+2. **A store type's URL is DERIVED FROM THE TYPE.** `app.store.find('ledger-entries')`
+   requests `apiUrl + '/' + type` — `/api/ledger-entries` — even though the human
+   spelling is `/api/ledger/history`. An unrouted one falls through to the forum's
+   JSON:API catch-all, which the store reports as "not found". So each paged type is
+   ALSO served at its own path by the SAME handler (the query parameters are read
+   from the request, so an alias adds no logic) — the arrangement the gamification
+   port already uses for `leaderboard-entries`. `TestLedger_TheStoreShapedPathsAnswerTheirOwnTypes`
+   walks exactly the URLs the store builds.
+3. **Every `trans()` key must exist in a catalogue the client loads.** An
+   extension's keys reach the client only through its own `Locale` bundle, so the
+   catalogue (`locale/flarum-ledger.yml`) is declared in the `AssetBundle` and
+   compiled by the package's `build-locale.cjs`. Without it every label renders its
+   raw key, with a clean console, and `clientTranslationKeys.test.js` is the only
+   thing that would notice.
+
+**THE ADMIN BUNDLE USES PLAIN STRINGS, NOT `trans()`**: the module emits an
+   extension's FORUM catalogue for BOTH frontends and the core's `admin-en.js`
+   carries only `core.*`, so a translated admin label renders raw however many keys
+   the catalogue holds — and `clientTranslationKeys` cannot catch it, because the key
+   does exist in the forum catalogue. The failure is that the admin app never loads
+   that file.
+
+**THE LINK IS PART OF THE FEATURE**: the page shipped with a route and no entry
+   point is the failure this repo has already paid for once (`/rankings`), so the
+   forum bundle adds the sidebar item in the same commit as the page.
+
 ## INKOS STUDIO IS EMBEDDED UNDER AGPL, AND THE PORT IS BOOKS-FIRST (2026-12-07)
 
 Studio (`packages/studio` upstream) is a React workbench: ~27k lines of client and a

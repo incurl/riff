@@ -186,3 +186,48 @@ const (
 // disable each rule. It is the control the admin portal's top toggle binds
 // to, and it is declared because the plugin READS it.
 const SettingLedgerEnabled = "riff-ledger.enabled"
+
+// The JSON:API resource types the plugin's API answers with.
+//
+// **THEY ARE KEBAB-CASE, AND THE FRONTEND REGISTERS THE SAME STRINGS.** The
+// store keys a resource by its EXACT type, so a mismatch is not a cosmetic
+// problem: `app.store` refuses an unknown type with "Pushing object of type
+// `x` not allowed" and the whole response is DROPPED — the page renders
+// empty, the console stays clean and every request answered 200. The
+// spelling is upstream's own convention for a plugin type
+// (`leaderboard-entries`), and each constant here has a matching entry in
+// `frontend/packages/plugins/ledger/js/models.js`.
+const (
+	// TypeLedgerBalance is a member's balance summary.
+	TypeLedgerBalance = "ledger-balance"
+	// TypeLedgerEntry is one row of a member's history.
+	TypeLedgerEntry = "ledger-entries"
+	// TypeLedgerFreeze is one two-phase hold.
+	TypeLedgerFreeze = "ledger-freezes"
+	// TypeLedgerLevel is a member's standing on the ladder.
+	TypeLedgerLevel = "ledger-level"
+	// TypeLedgerEntitlement is one granted privilege.
+	TypeLedgerEntitlement = "ledger-entitlements"
+	// TypeLedgerPrivilege is one entry in the shop.
+	TypeLedgerPrivilege = "ledger-privileges"
+	// TypeLedgerRedemption is a completed redemption.
+	TypeLedgerRedemption = "ledger-redemptions"
+	// TypeLedgerAdjustment is an administrator's manual adjustment.
+	TypeLedgerAdjustment = "ledger-adjustments"
+	// TypeLedgerBatchAdjustment is a batch adjustment's outcome.
+	TypeLedgerBatchAdjustment = "ledger-batch-adjustments"
+	// TypeLedgerReversal is a correction entry.
+	TypeLedgerReversal = "ledger-reversals"
+	// TypeLedgerAward is a featured or pinned award.
+	TypeLedgerAward = "ledger-awards"
+	// TypeLedgerReconciliation is a reconciliation run's outcome.
+	TypeLedgerReconciliation = "ledger-reconciliations"
+	// TypeLedgerRule is one settlement rule.
+	TypeLedgerRule = "ledger-rules"
+	// TypeLedgerLevelDefinition is one rung of the ladder, for the admin.
+	TypeLedgerLevelDefinition = "ledger-levels"
+	// TypeLedgerAuditLog is one audit row.
+	TypeLedgerAuditLog = "ledger-audit-logs"
+	// TypeLedgerSummary is the instance-wide ledger summary.
+	TypeLedgerSummary = "ledger-summary"
+)

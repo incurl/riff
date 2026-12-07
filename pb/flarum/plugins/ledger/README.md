@@ -112,6 +112,51 @@ threshold change re-levels everybody at once and spending never demotes.
 | `riff-ledger:platform-total` | daily | Measures the total supply against the last baseline; a change means a row was written outside the engine. |
 | `riff-ledger:release-expired` | every 15 min | Returns the value of every lapsed hold, so a stuck redemption cannot strand points. |
 
+## Frontend
+
+`pb/flarum/frontend/packages/plugins/ledger/` holds the extension's own
+bundles, built by `scripts/build_flarum_spa.sh` into
+`pb/flarum/frontend/ui/dist/plugins/ledger/` and embedded by the forum's
+`//go:embed`.
+
+| File | Does |
+| --- | --- |
+| `js/forum.js` | Registers the three store types, the `/points` route, the `User` model accessors and the sidebar link. |
+| `js/components/PointsPage.js` | The member's balance, level, shop, held value and history. |
+| `js/models.js` | The three JSON:API models (`ledger-entries`, `ledger-freezes`, `ledger-privileges`). |
+| `js/addPointsInfo.js` | The points and level pills beside a name on a post and on the user card. |
+| `js/utils/points.js` | The pure arithmetic: formatting, the sign, `canAfford`, the progress clamp, the idempotency key. Unit-tested. |
+| `js/admin.js` | The nine settings the server reads. |
+| `style.css` | Styles, all from the forum's theme variables. |
+
+`pb/flarum/plugins/ledger/locale/flarum-ledger.yml` is the English
+catalogue, compiled by this package's `build-locale.cjs`. **It is
+load-bearing**: the shell adds the core catalogue plus the active locale's,
+and neither carries an extension's namespace, so without it every label
+renders its raw key (`flarum-ledger.forum.balance.available`) with a clean
+console and every request answering 200.
+
+**The admin bundle deliberately uses plain strings, not `trans()`.** The
+module emits an extension's FORUM catalogue for both frontends and the
+core's `admin-en.js` holds only `core.*`, so a translated admin label would
+render raw however many keys the catalogue carried.
+
+### Three things the frontend must agree with the server on
+
+1. **The store type equals the resource type.** The store keys by the exact
+   string and REFUSES an unknown one (`Pushing object of type … not
+   allowed`), dropping the whole response — a page that renders empty with
+   nothing in the console. `frontend_types_test.go` reads the frontend
+   source and requires the two to match.
+2. **A store type's URL is derived from the type.** `app.store.find('ledger-entries')`
+   asks for `/api/ledger-entries`, not `/api/ledger/history` — so each paged
+   type is ALSO routed at its own path, by the same handler.
+   `TestLedger_TheStoreShapedPathsAnswerTheirOwnTypes` walks exactly those
+   URLs.
+3. **Every `trans()` key must exist in the catalogue.** A key with no entry
+   renders the raw key; `clientTranslationKeys.test.js` reads the source and
+   the catalogues and requires them to agree.
+
 ## Two traps this package documents, because both were hit
 
 **dbx does not substitute a `{:name}` placeholder in a `Select` fragment

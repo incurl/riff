@@ -1,0 +1,194 @@
+/*
+ * The Points Ledger extension's styles.
+ *
+ * Everything is expressed with the forum's own theme variables
+ * (`--control-bg`, `--muted-color`, `--primary-color`) so an operator's
+ * colour scheme applies without the extension knowing it. There are no
+ * hard-coded colours except the level badge, whose colour is the
+ * OPERATOR's per-level choice and therefore arrives inline from the API.
+ */
+
+/* The points and level pills beside a name. */
+.Points-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  margin-inline-start: 0.5em;
+  font-size: 0.85em;
+  color: var(--muted-color);
+  white-space: nowrap;
+}
+
+.Points-badge--points .icon,
+.Points-badge--points .fas {
+  font-size: 0.9em;
+  opacity: 0.8;
+}
+
+.Post-Ledger {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* The points page. */
+.PointsPage-content {
+  padding-block: 20px 40px;
+}
+
+.PointsPage-section {
+  margin-bottom: 30px;
+}
+
+.PointsPage-heading {
+  margin-bottom: 10px;
+  font-size: 1.1em;
+}
+
+.PointsPage-empty {
+  color: var(--muted-color);
+}
+
+/* The balance: the number a member came for, and its breakdown. */
+.PointsPage-balance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px;
+  padding: 20px;
+  border-radius: var(--border-radius);
+  background: var(--control-bg);
+}
+
+.PointsPage-balance-amount {
+  font-size: 2.4em;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.PointsPage-balance-breakdown {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px 24px;
+  margin: 0;
+}
+
+.PointsPage-balance-row dt {
+  font-size: 0.8em;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted-color);
+}
+
+.PointsPage-balance-row dd {
+  margin: 0;
+  font-size: 1.1em;
+  font-weight: 600;
+}
+
+/* The level and its progress bar. */
+.PointsPage-level-name {
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+
+.PointsPage-progress {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--control-bg);
+  overflow: hidden;
+}
+
+.PointsPage-progress-bar {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--primary-color);
+  /* The width comes from the API's own fraction, so the transition is
+   * what makes a re-read visible rather than a jump. */
+  transition: width 0.3s ease;
+}
+
+.PointsPage-level-next {
+  margin-top: 8px;
+  color: var(--muted-color);
+}
+
+/* The privilege shop. */
+.PointsPage-privilege-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.PointsPage-privilege {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--control-bg);
+}
+
+.PointsPage-privilege-info {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex: 1 1 200px;
+}
+
+.PointsPage-privilege-name {
+  font-weight: 600;
+}
+
+.PointsPage-privilege-cost {
+  color: var(--muted-color);
+}
+
+.PointsPage-privilege-value {
+  flex: 1 1 160px;
+}
+
+/* The frozen holds. */
+.PointsPage-freeze-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.PointsPage-freeze {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  color: var(--muted-color);
+}
+
+/* The ledger history. */
+.PointsPage-history-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.PointsPage-history-row {
+  border-bottom: 1px solid var(--control-bg);
+}
+
+.PointsPage-history-row td {
+  padding: 8px 6px;
+  vertical-align: top;
+}
+
+.PointsPage-history-amount {
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.PointsPage-history-date {
+  color: var(--muted-color);
+  white-space: nowrap;
+}
+
+.PointsPage-history-more {
+  margin-top: 12px;
+}

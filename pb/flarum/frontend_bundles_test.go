@@ -50,6 +50,12 @@ var requiredBundleAssets = []string{
 	"plugins/uploads/style.css",
 	"plugins/mentions/forum.js",
 	"plugins/mentions/style.css",
+	// The FORUM shell's assets. `admin.js` is deliberately absent: it is
+	// emitted by the ADMIN shell (`/forum/admin`), which
+	// `TestFrontendBundles_EveryAssetURLIsBustedByItsContent` walks too.
+	"plugins/ledger/forum.js",
+	"plugins/ledger/style.css",
+	"plugins/ledger/forum-en.js",
 }
 
 // coreFrontendAssetsUnderTest are the bundles the shell loads before the

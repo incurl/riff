@@ -1,0 +1,63 @@
+# The Points Ledger extension's English catalogue.
+#
+# The namespace is `flarum-ledger:`, which is the composer name `riff/ledger`
+# with its vendor rewritten the way every first-party extension here spells
+# it. The frontend's `trans()` calls name these keys verbatim.
+#
+# **THE CATALOGUE IS LOAD-BEARING, NOT DECORATION.** The shell adds the core
+# catalogue plus the ACTIVE locale's, and neither carries an extension's
+# namespace — so without this file every `trans()` in the bundle renders the
+# raw key, and the points page reads
+# "flarum-ledger.forum.balance.available" where "Available" belongs. Nothing
+# errors, the console stays clean, and the element is still there.
+#
+# **THE ADMIN BUNDLE IS NOT IN HERE, ON PURPOSE.** `Module.scriptURLs` emits
+# an extension's FORUM catalogue for BOTH frontends, and the core's
+# `admin-en.js` carries only `core.*` — so a `trans()` in the admin bundle
+# would render its raw key however many `admin:` keys this file held. The
+# admin settings therefore use plain strings (see
+# `frontend/packages/plugins/ledger/js/admin.js`).
+#
+# Only the keys THIS PORT renders are carried. A key for a surface that does
+# not exist is a key nothing reads.
+flarum-ledger:
+  forum:
+    # The sidebar link.
+    nav_link: Points
+
+    page:
+      title: Points
+
+    # The balance summary: the figure and its four parts.
+    balance:
+      available: Available
+      frozen: Held
+      earned: Earned
+      spent: Spent
+
+    # The level and the distance to the next one.
+    level:
+      current: 'Level {level}'
+      to_next: '{points} points to the next level'
+      top: You have reached the highest level.
+
+    # The privilege shop.
+    privileges:
+      heading: Spend your points
+      empty: There is nothing to redeem right now.
+      redeem: Redeem
+      too_expensive: Not enough points
+
+    # Value held for a redemption in progress.
+    freezes:
+      heading: Held for a redemption
+
+    # The ledger history.
+    history:
+      heading: Your points history
+      empty: Nothing here yet. Earn points by taking part in the forum.
+      load_more: Load more
+
+    # The one message a failed request falls back to, when the server's own
+    # detail could not be read.
+    error: Something went wrong. Please try again.

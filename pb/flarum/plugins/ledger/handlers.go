@@ -32,6 +32,24 @@ const (
 	pathPrivileges   = "/api/ledger/privileges"
 	pathRedeem       = "/api/ledger/redeem"
 
+	// THE REST-SHAPED ALIASES THE STORE'S find() BUILDS.
+	//
+	// `app.store.find('ledger-entries')` derives its URL from the TYPE
+	// (`apiUrl + '/' + type`), so the store asks for `/api/ledger-entries`
+	// — not the `/api/ledger/history` spelling a human would write. A
+	// type with no route at its own path is a request that falls through to
+	// the forum's JSON:API catch-all, which the store reports as "not
+	// found" and the page renders empty.
+	//
+	// So each PAGED type is served at its own path as well, by the SAME
+	// handler: the query parameters (`page[limit]`, `page[offset]`,
+	// `filter[action]`, `filter[status]`) are read from the request, so an
+	// alias adds no logic. This is the arrangement the gamification port
+	// uses for `leaderboard-entries`.
+	pathLedgerEntries    = "/api/ledger-entries"
+	pathLedgerFreezes    = "/api/ledger-freezes"
+	pathLedgerPrivileges = "/api/ledger-privileges"
+
 	pathAdminAdjust    = "/api/ledger/admin/adjust"
 	pathAdminBatch     = "/api/ledger/admin/batch"
 	pathAdminFreeze    = "/api/ledger/admin/freeze"
@@ -66,6 +84,11 @@ func (p *Plugin) declareRoutes(ext *plugin.Extenders) {
 	ext.AddRoute(plugin.RouteDef{Method: http.MethodGet, Path: pathEntitlements, Handler: p.entitlementsHandler})
 	ext.AddRoute(plugin.RouteDef{Method: http.MethodGet, Path: pathPrivileges, Handler: p.privilegesHandler})
 	ext.AddRoute(plugin.RouteDef{Method: http.MethodPost, Path: pathRedeem, Handler: p.redeemHandler})
+
+	// The store's own spellings of the three paged types.
+	ext.AddRoute(plugin.RouteDef{Method: http.MethodGet, Path: pathLedgerEntries, Handler: p.historyHandler})
+	ext.AddRoute(plugin.RouteDef{Method: http.MethodGet, Path: pathLedgerFreezes, Handler: p.freezesHandler})
+	ext.AddRoute(plugin.RouteDef{Method: http.MethodGet, Path: pathLedgerPrivileges, Handler: p.privilegesHandler})
 
 	// --- the administrator's surface -----------------------------------
 	ext.AddRoute(plugin.RouteDef{Method: http.MethodPost, Path: pathAdminAdjust, Handler: p.adminAdjustHandler})
@@ -119,7 +142,7 @@ func (p *Plugin) balanceHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerBalance",
+			"type": TypeLedgerBalance,
 			"id":   actor.ID(),
 			"attributes": map[string]any{
 				"balance":   summary.Balance,
@@ -188,7 +211,7 @@ func (p *Plugin) historyHandler(e *core.RequestEvent) error {
 // and the action are what a member needs.
 func entryResource(entry Entry) map[string]any {
 	return map[string]any{
-		"type": "ledgerEntries",
+		"type": TypeLedgerEntry,
 		"id":   entry.ID,
 		"attributes": map[string]any{
 			"amount":           entry.Amount,
@@ -232,7 +255,7 @@ func (p *Plugin) freezesHandler(e *core.RequestEvent) error {
 // freezeResource renders one hold.
 func freezeResource(freeze FreezeRecord) map[string]any {
 	return map[string]any{
-		"type": "ledgerFreezes",
+		"type": TypeLedgerFreeze,
 		"id":   freeze.ID,
 		"attributes": map[string]any{
 			"freezeSn":      freeze.FreezeSN,
@@ -261,7 +284,7 @@ func (p *Plugin) levelHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerLevel",
+			"type": TypeLedgerLevel,
 			"id":   actor.ID(),
 			"attributes": map[string]any{
 				"level":      progress.Current.Number,
@@ -311,7 +334,7 @@ func (p *Plugin) entitlementsHandler(e *core.RequestEvent) error {
 // entitlementResource renders one granted privilege.
 func entitlementResource(entitlement Entitlement) map[string]any {
 	return map[string]any{
-		"type": "ledgerEntitlements",
+		"type": TypeLedgerEntitlement,
 		"id":   entitlement.ID,
 		"attributes": map[string]any{
 			"privilege": entitlement.Privilege,
@@ -336,7 +359,7 @@ func (p *Plugin) privilegesHandler(e *core.RequestEvent) error {
 	data := make([]any, 0, len(costs))
 	for _, cost := range costs {
 		data = append(data, map[string]any{
-			"type": "ledgerPrivileges",
+			"type": TypeLedgerPrivilege,
 			"id":   cost.Privilege,
 			"attributes": map[string]any{
 				"privilege": cost.Privilege,
@@ -399,7 +422,7 @@ func (p *Plugin) redeemHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerRedemptions",
+			"type": TypeLedgerRedemption,
 			"id":   result.Freeze.FreezeSN,
 			"attributes": map[string]any{
 				"freezeSn":      result.Freeze.FreezeSN,
@@ -491,7 +514,7 @@ func (p *Plugin) adminAdjustHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerAdjustments",
+			"type": TypeLedgerAdjustment,
 			"id":   result.TransactionID,
 			"attributes": map[string]any{
 				"transactionId": result.TransactionID,
@@ -556,7 +579,7 @@ func (p *Plugin) adminBatchHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerBatchAdjustments",
+			"type": TypeLedgerBatchAdjustment,
 			"id":   result.AuditID,
 			"attributes": map[string]any{
 				"adjusted":       result.Adjusted,
@@ -617,7 +640,7 @@ func (p *Plugin) adminFreezeHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerFreezes",
+			"type": TypeLedgerFreeze,
 			"id":   freeze.ID,
 			"attributes": map[string]any{
 				"freezeSn":  freeze.FreezeSN,
@@ -659,7 +682,7 @@ func (p *Plugin) adminUnfreezeHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerFreezes",
+			"type": TypeLedgerFreeze,
 			"id":   freeze.ID,
 			"attributes": map[string]any{
 				"freezeSn": freeze.FreezeSN,
@@ -723,7 +746,7 @@ func (p *Plugin) adminReverseHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerReversals",
+			"type": TypeLedgerReversal,
 			"id":   result.TransactionID,
 			"attributes": map[string]any{
 				"reverses":      transactionID,
@@ -770,7 +793,7 @@ func (p *Plugin) adminAwardHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerAwards",
+			"type": TypeLedgerAward,
 			"id":   postID,
 			"attributes": map[string]any{
 				"allowed":       decision.Allowed,
@@ -816,7 +839,7 @@ func (p *Plugin) adminReconcileHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerReconciliations",
+			"type": TypeLedgerReconciliation,
 			"id":   report.StartedAt.Format(time.RFC3339),
 			"attributes": map[string]any{
 				"checked":       report.Checked,
@@ -852,7 +875,7 @@ func (p *Plugin) adminRulesHandler(e *core.RequestEvent) error {
 // ruleResource renders one rule.
 func ruleResource(rule Rule) map[string]any {
 	return map[string]any{
-		"type": "ledgerRules",
+		"type": TypeLedgerRule,
 		"id":   rule.ID,
 		"attributes": map[string]any{
 			"actionType":       rule.ActionType,
@@ -1023,7 +1046,7 @@ func (p *Plugin) adminLevelsHandler(e *core.RequestEvent) error {
 // levelResource renders one level.
 func levelResource(level Level) map[string]any {
 	return map[string]any{
-		"type": "ledgerLevels",
+		"type": TypeLedgerLevelDefinition,
 		"id":   level.ID,
 		"attributes": map[string]any{
 			"level":      level.Number,
@@ -1149,7 +1172,7 @@ func (p *Plugin) adminAuditHandler(e *core.RequestEvent) error {
 	data := make([]any, 0, len(entries))
 	for _, entry := range entries {
 		data = append(data, map[string]any{
-			"type": "ledgerAuditLogs",
+			"type": TypeLedgerAuditLog,
 			"id":   entry.ID,
 			"attributes": map[string]any{
 				"action":         entry.Action,
@@ -1192,7 +1215,7 @@ func (p *Plugin) adminSummaryHandler(e *core.RequestEvent) error {
 
 	return api.WriteDocument(e, http.StatusOK, api.Document{
 		Data: map[string]any{
-			"type": "ledgerSummary",
+			"type": TypeLedgerSummary,
 			"id":   "instance",
 			"attributes": map[string]any{
 				"totalSupply":  total.Sum,

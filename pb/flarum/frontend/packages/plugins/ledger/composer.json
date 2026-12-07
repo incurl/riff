@@ -1,0 +1,10 @@
+{
+  "name": "riff/ledger",
+  "description": "Earn points for contributing to the riff forum and spend them on privileges.",
+  "type": "flarum-extension",
+  "version": "1.0.0",
+  "license": "MIT",
+  "require": {
+    "flarum/core": "^2.0.0"
+  }
+}

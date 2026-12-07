@@ -302,16 +302,29 @@ func (p *Plugin) Register(_ context.Context, ext *plugin.Extenders) error {
 		Run:      p.scheduledReleaseExpired,
 	})
 
-	// The frontend bundles are declared LAST and only if they are staged:
-	// a bundle path the embedded tree does not carry is a silent 404 that
-	// the module's startup check warns about. The API is complete without
-	// them, so a build without the bundles still serves every route.
+	// The frontend bundles, built by `scripts/build_flarum_spa.sh` into
+	// `ui/dist/plugins/ledger/` and embedded by the forum's `//go:embed`.
+	//
+	// **THE `Locale` ENTRY IS NOT OPTIONAL.** The bundle's every label is a
+	// `trans()` call into the `flarum-ledger.forum.*` namespace, and the
+	// shell adds the core catalogue plus the ACTIVE locale's — neither of
+	// which carries an extension's namespace. Without this the whole page
+	// renders its raw keys ("flarum-ledger.forum.balance.available" where
+	// "Available" belongs), with a clean console and every request answering
+	// 200. `TestFrontendBundles_EveryPluginWithLabelsShipsItsCatalogue` pins
+	// that the file is embedded and advertised.
+	//
+	// The ADMIN bundle carries no `trans()` at all: an extension's forum
+	// catalogue is emitted for both frontends and the core's `admin-en.js`
+	// holds only `core.*`, so a translated admin label would render raw
+	// however many keys the catalogue held. Its labels are plain strings.
 	ext.AddAsset(plugin.AssetBundle{
 		PluginID: PluginID,
 		Version:  Version,
 		Forum:    "plugins/ledger/forum.js",
 		Admin:    "plugins/ledger/admin.js",
 		CSS:      "plugins/ledger/style.css",
+		Locale:   "plugins/ledger/forum-en.js",
 	})
 
 	return nil

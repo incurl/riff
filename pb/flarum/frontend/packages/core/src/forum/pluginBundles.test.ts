@@ -76,6 +76,7 @@ const pluginBundles: { dir: string; id: string }[] = [
   { dir: 'mentions', id: 'flarum-mentions' },
   { dir: 'nicknames', id: 'flarum-nicknames' },
   { dir: 'subscriptions', id: 'flarum-subscriptions' },
+  { dir: 'ledger', id: 'riff-ledger' },
 ];
 
 /** The `<name>/<suffix>` bundle of every plugin, in load order. */
