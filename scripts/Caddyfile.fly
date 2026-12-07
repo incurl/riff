@@ -77,15 +77,35 @@
 		redir * {uri} 308
 	}
 
+	# A BARE /ink is a 308 to the InkOS workbench, exactly as it is in the
+	# other two layouts. riff's inkos module serves /ink/health, /ink/api/...
+	# and /ink/studio — NOT the bare prefix — so the catch-all below hands
+	# `/ink` to riff's own Memos SPA catch-all, which answers index.html with
+	# a 200 for a URL that names a different module. Here riff owns the
+	# hostname, so "riff answered" is true and still the wrong app answered.
+	#
+	# One matcher names both spellings, and it is declared BEFORE the
+	# wildcard catch-all: caddy takes the first matching handle block, and
+	# this one must not be the catch-all.
+	@inkRoot {
+		path /ink
+		path /ink/
+	}
+	handle @inkRoot {
+		redir * /ink/studio 308
+	}
+
 	# Everything else: the SPA, the PocketBase REST + Connect API, the
 	# admin UI under /_/, the MCP endpoint at /mcp, /api/files/*, and the
-	# modules riff mounts under their own prefixes (/wiki, /forum).
+	# modules riff mounts under their own prefixes (/wiki, /forum, /flux,
+	# /ink).
 	#
 	# The module prefixes ride this catch-all verbatim, which is what they
 	# need: riff mounts each module at its prefix on its own listener, and
-	# both SPAs build ABSOLUTE /wiki/... and /forum/... URLs from the base
-	# path the server hands them. Stripping a prefix here would break them,
-	# so only the two back-compat aliases above are ever rewritten.
+	# their front ends build ABSOLUTE /wiki/..., /forum/... and
+	# /ink/studio/... URLs from the base path the server hands them.
+	# Stripping a prefix here would break them, so only the two back-compat
+	# aliases above are ever rewritten.
 	handle {
 		import proxy
 	}

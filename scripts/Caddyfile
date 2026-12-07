@@ -15,6 +15,12 @@
 #   https://${SITE_DOMAIN}/forum/...       ->  the forum module, also on
 #                                             riff (a sibling of
 #                                             /memos/, not a child)
+#   https://${SITE_DOMAIN}/ink/studio/...  ->  the InkOS module: the writing
+#                                             pipeline's API under /ink/api/
+#                                             and the Studio workbench under
+#                                             /ink/studio/ (also a sibling;
+#                                             a bare /ink or /ink/ is a 308
+#                                             to the workbench)
 #   https://${SITE_DOMAIN}/_/...          ->  the PocketBase dashboard, on
 #                                             riff, path VERBATIM
 #   https://${SITE_DOMAIN}/api/...        ->  the PocketBase REST API, on
@@ -152,6 +158,47 @@
 		path /flux/*
 	}
 	handle @flux {
+		reverse_proxy localhost:8090 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# /ink/* is the InkOS module, a SIBLING of /memos/ — the public URLs
+	# are https://<host>/ink/studio/ (the Studio workbench) and
+	# https://<host>/ink/api/... (the writing pipeline's API).
+	#
+	# The path is NOT rewritten: riff mounts the module at /ink on its own
+	# listener (pb/inkos's Prefix), and the Studio SPA ships ABSOLUTE
+	# /ink/studio/assets/... and /ink/api/v1/... URLs — the build script
+	# (scripts/build_inkos_studio.sh) rewrites Vite's `/assets/...` and
+	# upstream's `/api/v1/...` to those two prefixes, because the bare
+	# forms collide with this host's own /assets and PocketBase's /api.
+	# A handle_path that stripped /ink would hand the request to the SPA at
+	# its root and to PocketBase's own API instead.
+	#
+	# The BARE prefix is a 308 to the workbench rather than a proxy. The
+	# module serves no root of its own (/ink/health, /ink/api/... and
+	# /ink/studio are the whole surface), so forwarding `/ink` or `/ink/`
+	# verbatim makes riff answer it from the Memos SPA's catch-all:
+	# index.html with a 200, for a URL that names a different module —
+	# the "unrouted path is not a 404" trap, one layer out.
+	#
+	# @inkRoot is declared BEFORE @ink: caddy runs the first matching handle
+	# block, so the redirect has to be offered first. @ink names only the
+	# subtree because the bare spelling is the redirect above — listing it in
+	# both would leave a path here that can never be reached.
+	@inkRoot {
+		path /ink
+		path /ink/
+	}
+	handle @inkRoot {
+		redir * /ink/studio 308
+	}
+	@ink {
+		path /ink/*
+	}
+	handle @ink {
 		reverse_proxy localhost:8090 {
 			header_up X-Forwarded-For {remote_host}
 			header_up X-Forwarded-Proto {scheme}

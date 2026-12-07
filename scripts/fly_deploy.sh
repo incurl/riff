@@ -24,7 +24,7 @@
 # It is caddy-routed, exactly like the `[http_service.checks].path`
 # setting in fly.toml, so it proves the whole chain: Fly edge -> caddy ->
 # prefix strip -> riff -> PocketBase. A root `/api/health` is routed too
-# (see smoke test 4), but it exercises a different chain and would not
+# (see smoke test 5), but it exercises a different chain and would not
 # catch a broken /memos/* strip.
 
 set -eu
@@ -41,6 +41,18 @@ set -eu
 # the same in EVERY caddy layout (it is a riff mount point, not a caddy
 # layout choice). It is a knob only so a future re-mount stays testable.
 : "${RIFF_FLY_FORUM_PATH:=/forum/}"
+# The InkOS Studio workbench. Like the forum's path this is a riff mount
+# point (pb/inkos's Prefix + /studio) rather than a caddy layout choice, so
+# it is the same everywhere. It is the path that proves /ink is being
+# PROXIED VERBATIM and not 308'd into /memos.
+: "${RIFF_FLY_INK_PATH:=/ink/studio}"
+# The BARE prefix, which every layout 308s to RIFF_FLY_INK_PATH. riff's
+# inkos module serves /ink/health, /ink/api/... and /ink/studio and nothing
+# at the bare prefix, so without the redirect the request falls through to
+# riff's own Memos SPA catch-all, which answers index.html with a 200 for a
+# URL that names a different module — the "something answered" shape that a
+# status-only check cannot tell from "the right app answered".
+: "${RIFF_FLY_INK_BARE:=/ink}"
 : "${RIFF_FLY_SMOKE_TIMEOUT:=10}"
 
 # --- Preconditions -----------------------------------------------------------
@@ -110,13 +122,13 @@ fly deploy -a "${RIFF_FLY_APP}" --image "${RIFF_FLY_REGISTRY}" -y
 # slashes on the static site itself).
 
 echo
-echo ">> Smoke test 1/5: curl -fsS -m ${RIFF_FLY_SMOKE_TIMEOUT} https://${RIFF_FLY_SMOKE_HOST}${RIFF_FLY_SMOKE_PATH}"
+echo ">> Smoke test 1/6: curl -fsS -m ${RIFF_FLY_SMOKE_TIMEOUT} https://${RIFF_FLY_SMOKE_HOST}${RIFF_FLY_SMOKE_PATH}"
 curl -fsS -m "${RIFF_FLY_SMOKE_TIMEOUT}" "https://${RIFF_FLY_SMOKE_HOST}${RIFF_FLY_SMOKE_PATH}"
 echo
 echo "OK: ${RIFF_FLY_SMOKE_PATH} on ${RIFF_FLY_SMOKE_HOST} is healthy."
 
 echo
-echo ">> Smoke test 2/5: curl -sS -m ${RIFF_FLY_SMOKE_TIMEOUT} -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}\\n' https://${RIFF_FLY_SMOKE_HOST}/"
+echo ">> Smoke test 2/6: curl -sS -m ${RIFF_FLY_SMOKE_TIMEOUT} -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}\\n' https://${RIFF_FLY_SMOKE_HOST}/"
 _root_probe=$(curl -sS -m "${RIFF_FLY_SMOKE_TIMEOUT}" -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}' "https://${RIFF_FLY_SMOKE_HOST}/" || true)
 echo "${_root_probe}"
 _root_code=$(echo "${_root_probe}" | sed -n 's/^http_code=\([0-9][0-9][0-9]\).*/\1/p')
@@ -149,7 +161,7 @@ case "${_root_code}" in
 esac
 
 echo
-echo ">> Smoke test 3/5: curl -sS -m ${RIFF_FLY_SMOKE_TIMEOUT} -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}\n' https://${RIFF_FLY_SMOKE_HOST}${RIFF_FLY_FORUM_PATH}"
+echo ">> Smoke test 3/6: curl -sS -m ${RIFF_FLY_SMOKE_TIMEOUT} -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}\n' https://${RIFF_FLY_SMOKE_HOST}${RIFF_FLY_FORUM_PATH}"
 _forum_probe=$(curl -sS -m "${RIFF_FLY_SMOKE_TIMEOUT}" -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}' "https://${RIFF_FLY_SMOKE_HOST}${RIFF_FLY_FORUM_PATH}" || true)
 echo "${_forum_probe}"
 _forum_code=$(echo "${_forum_probe}" | sed -n 's/^http_code=\([0-9][0-9][0-9]\).*/\1/p')
@@ -181,9 +193,82 @@ case "${_forum_code}" in
     exit 1
     ;;
 esac
+echo
+echo ">> Smoke test 4/6: a bare ${RIFF_FLY_INK_BARE} must 308 to ${RIFF_FLY_INK_PATH}, and ${RIFF_FLY_INK_PATH} must serve the InkOS Studio shell"
+
+# The SHORT spelling first. Every layout redirects it to the workbench, and
+# the thing this pins is WHICH app answers: without the redirect the request
+# reaches riff and its Memos SPA catch-all answers index.html with a 200 —
+# a green status for a URL that belongs to another module.
+_ink_bare_probe=$(curl -sS -m "${RIFF_FLY_SMOKE_TIMEOUT}" -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}' "https://${RIFF_FLY_SMOKE_HOST}${RIFF_FLY_INK_BARE}" || true)
+echo "${_ink_bare_probe}"
+_ink_bare_code=$(echo "${_ink_bare_probe}" | sed -n 's/^http_code=\([0-9][0-9][0-9]\).*/\1/p')
+_ink_bare_redirect=$(echo "${_ink_bare_probe}" | sed -n 's/^.*redirect_url=\(.*\)$/\1/p')
+case "${_ink_bare_code}" in
+  308)
+    case "${_ink_bare_redirect}" in
+      *"${RIFF_FLY_INK_PATH}")
+        echo "OK: ${RIFF_FLY_INK_BARE} on ${RIFF_FLY_SMOKE_HOST} 308s to the workbench."
+        ;;
+      *)
+        echo "FAIL: ${RIFF_FLY_INK_BARE} on ${RIFF_FLY_SMOKE_HOST} 308s to ${_ink_bare_redirect}, not ${RIFF_FLY_INK_PATH}." >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  200)
+    echo "FAIL: ${RIFF_FLY_INK_BARE} on ${RIFF_FLY_SMOKE_HOST} answered 200 instead of redirecting." >&2
+    echo "      No layout serves the bare prefix, so a 200 here is riff's Memos SPA" >&2
+    echo "      catch-all answering index.html for a URL that names the InkOS module." >&2
+    echo "      Add the @inkRoot redirect to the caddy config in use (all three carry it)." >&2
+    exit 1
+    ;;
+  *)
+    echo "FAIL: ${RIFF_FLY_INK_BARE} on ${RIFF_FLY_SMOKE_HOST} returned ${_ink_bare_code} -> ${_ink_bare_redirect}" >&2
+    echo "      (expected 308 to ${RIFF_FLY_INK_PATH})." >&2
+    exit 1
+    ;;
+esac
+
+_ink_probe=$(curl -sS -m "${RIFF_FLY_SMOKE_TIMEOUT}" -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}' "https://${RIFF_FLY_SMOKE_HOST}${RIFF_FLY_INK_PATH}" || true)
+echo "${_ink_probe}"
+_ink_code=$(echo "${_ink_probe}" | sed -n 's/^http_code=\([0-9][0-9][0-9]\).*/\1/p')
+_ink_redirect=$(echo "${_ink_probe}" | sed -n 's/^.*redirect_url=\(.*\)$/\1/p')
+case "${_ink_code}" in
+  200)
+    echo "OK: ${RIFF_FLY_INK_PATH} on ${RIFF_FLY_SMOKE_HOST} serves the InkOS Studio shell."
+    ;;
+  3[0-9][0-9])
+    case "${_ink_redirect}" in
+      *"/memos"*)
+        echo "FAIL: ${RIFF_FLY_INK_PATH} on ${RIFF_FLY_SMOKE_HOST} is being redirected into the SPA." >&2
+        echo "      The Caddyfile.fly.community @spa matcher is missing /ink and" >&2
+        echo "      /ink/* from its 'not path' exclusion list, so the InkOS sibling" >&2
+        echo "      is 308'd to the wrong app. Add them next to /wiki and /forum." >&2
+        exit 1
+        ;;
+      *)
+        echo "FAIL: ${RIFF_FLY_INK_PATH} on ${RIFF_FLY_SMOKE_HOST} returned ${_ink_code} -> ${_ink_redirect}" >&2
+        echo "      (expected 200; the InkOS module is a verbatim-proxied sibling of" >&2
+        echo "      /memos/ and /ink/studio is a leaf of it, so nothing should redirect here.)" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo "FAIL: ${RIFF_FLY_INK_PATH} on ${RIFF_FLY_SMOKE_HOST} returned ${_ink_code}" >&2
+    echo "      (expected 200). Check the caddy /ink matcher and that riff's inkos" >&2
+    echo "      module is registered (RIFF_INKOS_BASE_PATH / pb/inkos's Prefix" >&2
+    echo "      defaults to /ink) and that the Studio assets are embedded" >&2
+    echo "      (sh scripts/build_inkos_studio.sh)." >&2
+    exit 1
+    ;;
+esac
+
+
 
 echo
-echo ">> Smoke test 4/5: curl -sS -m ${RIFF_FLY_SMOKE_TIMEOUT} -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}\\n' https://${RIFF_FLY_SMOKE_HOST}/_/ and /api/health"
+echo ">> Smoke test 5/6: curl -sS -m ${RIFF_FLY_SMOKE_TIMEOUT} -o /dev/null -w 'http_code=%{http_code} redirect_url=%{redirect_url}\\n' https://${RIFF_FLY_SMOKE_HOST}/_/ and /api/health"
 
 # PocketBase's own surface, at the ROOT of the host. Both paths are
 # served VERBATIM by the caddy blocks for /_ , /_/* , /api and /api/* ,
@@ -215,7 +300,7 @@ done
 echo "OK: /_/ and /api/health on ${RIFF_FLY_SMOKE_HOST} reach riff at the root."
 
 echo
-echo ">> Smoke test 5/5: an MCP initialize handshake against https://${RIFF_FLY_SMOKE_HOST}/mcp"
+echo ">> Smoke test 6/6: an MCP initialize handshake against https://${RIFF_FLY_SMOKE_HOST}/mcp"
 
 # A real JSON-RPC initialize. The endpoint answers application/json (or an
 # event stream) for a POST, so a 200 carrying the SPA's index.html is the

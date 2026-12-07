@@ -54,6 +54,18 @@
 #                                                internally and the SPA
 #                                                builds absolute /forum/...
 #                                                URLs.
+#   https://<host>/ink/*                   ->  the InkOS module, ALSO on
+#                                                riff, a sibling of /memos/,
+#                                                /wiki/ and /forum/.
+#                                                /ink/api/... is the writing
+#                                                pipeline's API and
+#                                                /ink/studio/ the Studio
+#                                                workbench. The path is NOT
+#                                                rewritten: riff mounts the
+#                                                module at /ink internally and
+#                                                the Studio SPA ships ABSOLUTE
+#                                                /ink/studio/assets/... and
+#                                                /ink/api/v1/... URLs.
 #   https://<host>/_/...                    ->  the PocketBase dashboard,
 #                                                on riff, path VERBATIM
 #   https://<host>/api/...                  ->  the PocketBase REST API,
@@ -237,6 +249,38 @@
 		import proxy
 	}
 
+	# 2c-ter. /ink/*: the InkOS module, mounted by riff at /ink INSIDE the
+	# listener — a SIBLING of /memos, /wiki and /forum. `handle`, not
+	# handle_path: the module serves /ink/health, /ink/api/... (the writing
+	# pipeline) and /ink/studio/... (the Studio workbench), and the Studio
+	# SPA ships ABSOLUTE /ink/studio/assets/... and /ink/api/v1/... URLs —
+	# scripts/build_inkos_studio.sh rewrites Vite's `/assets/...` and
+	# upstream's `/api/v1/...` to those two prefixes precisely because the
+	# bare forms collide with this host's own /assets and PocketBase's
+	# /api. Stripping the prefix would hand the request to the static site
+	# and to PocketBase instead.
+	#
+	# The BARE prefix is a 308 to the WORKBENCH rather than the
+	# trailing-slash form the wiki/forum/flux blocks use. Those three
+	# modules serve their root; this one does not, so `/ink/` forwarded
+	# verbatim is answered by the Memos SPA's catch-all — index.html with a
+	# 200 for a URL that names a different module, which is the "unrouted
+	# path is not a 404" trap this file's @spa notes keep coming back to.
+	#
+	# One matcher names both spellings, and it is declared BEFORE the
+	# wildcard: `path /ink/*` also matches `/ink/` (its `*` may match an
+	# empty remainder), and caddy takes the first matching handle block.
+	@inkRoot {
+		path /ink
+		path /ink/
+	}
+	handle @inkRoot {
+		redir * /ink/studio 308
+	}
+	handle /ink/* {
+		import proxy
+	}
+
 	# 2d. PocketBase's OWN endpoints, at the host root: /_/ is the
 	# dashboard (admin UI) and /api/* the REST API. They are the same
 	# handlers the /memos/* prefix strip reaches at /memos/_/ and
@@ -331,8 +375,13 @@
 	# client POSTs a JSON-RPC handshake to exactly the URL it was
 	# configured with, and a 308 into /memos/mcp is a URL it never asked
 	# for — one that a strict client will not follow with the body intact.
+	#
+	# /ink and /ink/* are excluded for the same reason as /wiki and
+	# /forum: a sibling module with its own handle blocks above. A 308 to
+	# /memos/ink would land on the Memos SPA for a URL under the InkOS
+	# prefix, and its API and asset requests would never reach riff at all.
 	@spa {
-		not path / /memos /memos/* /community /community/* /wiki /wiki/* /forum /forum/* /flux /flux/* /_ /_/* /api /api/* /mcp /mcp/* /assets /assets/* /docs /docs/* /download /download/* /firmware /firmware/* /hardware /hardware/* /reader /reader/* /workflow /workflow/* /youtube /youtube/* /favicon.svg /CNAME /index.html
+		not path / /memos /memos/* /community /community/* /wiki /wiki/* /forum /forum/* /flux /flux/* /ink /ink/* /_ /_/* /api /api/* /mcp /mcp/* /assets /assets/* /docs /docs/* /download /download/* /firmware /firmware/* /hardware /hardware/* /reader /reader/* /workflow /workflow/* /youtube /youtube/* /favicon.svg /CNAME /index.html
 	}
 	handle @spa {
 		redir * /memos{uri} 308
