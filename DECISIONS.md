@@ -5,6 +5,102 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
+## INKOS: THE TRANSLATION IS A PIPELINE, AND THE MODEL'S ANSWER IS NOT TRUSTED (2026-12-07)
+
+Upstream InkOS ships a translation module. It is the first of the three
+capabilities that were not ported (translation, reverse-spec inference, style
+analysis), and the interesting part is not the model call — it is everything
+around it.
+
+### The model is a seam, because the run is the part that must not be wrong
+
+The run owns three things: which segments are pending, what happens when a batch
+fails, and what is written to disk as it goes. None of that needs a model, and
+all of it can be tested against a fake one. The model owns exactly one thing:
+it returns prose.
+
+So the model is behind a `ModelPort` interface, and the whole runner is
+testable without one. That is not architecture for its own sake — it is what
+made the validation below testable at all.
+
+### A prose answer cannot be matched
+
+The run has to bind a returned translation to its source segment. The only
+thing that can carry that binding is an index, so the model is asked for JSON:
+
+    {"segments":[{"index":0,"target":"..."}]}
+
+A prose answer cannot be matched, and a matched-but-wrong answer is worse than
+an unmatched one: it produces a chapter whose segments are MISALIGNED — the
+target of segment three beside the source of segment four — and the book reads
+as translated while meaning something else. Nothing reports it. The reader
+cannot tell.
+
+### So the answer is validated against the request
+
+Four refusals, each for a way the answer can be wrong in a way that would
+otherwise be written to disk:
+
+- a segment the run did not ask for — the model invented one;
+- the same segment twice;
+- a segment with an empty translation;
+- a segment the run asked for and did not get back — the chapter would be
+  saved with a hole in it, and the manifest would report it as translated.
+
+The unknown-segment rule is mutation-checked, and the first version of that
+test was WRONG: it passed with the rule neutered, because the missing-segment
+rule caught the same input. The test was rewritten so the batch is one segment
+and the answer carries segment 99 INSTEAD of segment 1 — every requested
+segment answered, one unrequested segment returned — so the refusal can come
+from the unknown-segment rule alone. With the rule neutered the test now
+fails with "the error does not name the segment".
+
+### It resumes, and the progress is written BEFORE the next batch
+
+A segment with no target is pending. A segment with a target is left alone. So
+a run that dies half way through chapter nine resumes at chapter nine, and a
+chapter translated yesterday is not translated again today.
+
+The write order matters: the finished batch is written BEFORE the next one
+starts. A run that wrote at the end would lose every batch but the last when
+it died — which is exactly the case the resume exists for.
+
+### The glossary is what makes a translation consistent
+
+The same word must be the same word in every chapter, and a model asked to
+translate chapter nine has no memory of chapter one. So the terms travel
+forward in a glossary, and a term already present is UPDATED rather than added
+twice — a glossary with two entries for one word sends the model two answers to
+the same question, and it picks one.
+
+### The segmentation cuts at sentences, not mid-sentence
+
+The unit is the PARAGRAPH, because a paragraph is the smallest piece that keeps
+its meaning: a sentence split from its paragraph loses its subject, and a
+paragraph split mid-sentence loses its grammar. An over-long paragraph is cut
+at a sentence boundary and an over-long sentence at a word boundary.
+
+A decimal point is not a sentence boundary. "3.14" cut into "3." and "14" is a
+translation of half a number, and the test pins it.
+
+### The source is never overwritten
+
+The source chapters live under `source/` and the translations under
+`translated/`. A translation that overwrote its source would destroy the only
+copy of the text the translation is checked against — and a re-run could no
+longer tell which was which.
+
+### Two things the compiler caught
+
+Comparing a METHOD VALUE to nil is always true, so a port whose reviewer was
+absent would have been called anyway, and the call would have panicked on a nil
+receiver. The optional reviewer is a `HasReviewer()` METHOD, not a nil check.
+
+The hex entity prefix was stripped at two different places in the decoder, so
+`&#x41;` decoded to ")" instead of "A" — the caller stripped `#x` and the
+callee then looked for an `x` that was gone. The base is now a parameter, and
+the caller is the only place it is decided.
+
 ## INKOS, THE WRITING PIPELINE UNDER /ink: A CHAPTER THAT WAS WRITTEN AND THEN FORGOT (2026-12-07)
 
 InkOS's writing core (https://github.com/inkos) is integrated as a module of
