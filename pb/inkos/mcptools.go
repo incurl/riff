@@ -156,6 +156,91 @@ func MCPTools(prefix string) []mcptools.Tool {
 				mcptools.PathParameter("chapter", "The chapter whose snapshot to restore."),
 			},
 		},
+		{
+			Name:  "inkos_create_translation",
+			Title: "Start a translation",
+			Description: "Create a translation project for a book from the book's own chapters. The source is never " +
+				"overwritten: the source chapters live under source/ and the translations under translated/, so the " +
+				"text the translation is checked against is always there.",
+			Method: "POST",
+			Path:   api + "/books/{bookID}/translations",
+			Parameters: []mcptools.Parameter{
+				mcptools.PathParameter("bookID", "The book id."),
+			},
+			Body: &mcptools.Body{
+				Required: true,
+				Schema: map[string]any{
+					"type":     "object",
+					"required": []string{"target_language"},
+					"properties": map[string]any{
+						"target_language": map[string]any{"type": "string", "description": "The language to translate into."},
+						"title":           map[string]any{"type": "string", "description": "The project's title."},
+						"segment_max_chars": map[string]any{
+							"type":        "integer",
+							"minimum":     1,
+							"description": "How many characters one segment holds (default 1200).",
+						},
+					},
+				},
+			},
+		},
+		{
+			Name:  "inkos_run_translation",
+			Title: "Translate a book",
+			Description: "Translate the book's pending segments. The run is enqueued and resumes: a segment with a " +
+				"translation is left alone, so a run that was interrupted continues rather than starting over.",
+			Method: "POST",
+			Path:   api + "/books/{bookID}/translations/run",
+			Parameters: []mcptools.Parameter{
+				mcptools.PathParameter("bookID", "The book id."),
+			},
+		},
+		{
+			Name:  "inkos_reconstruct_book",
+			Title: "Reconstruct a book's state",
+			Description: "Reconstruct a book's facts, hooks and chapter summaries from the prose it already has, " +
+				"so the pipeline has something to continue against. Every claim cites the text it rests on, and a " +
+				"contradiction is marked rather than resolved.",
+			Method: "POST",
+			Path:   api + "/books/{bookID}/reconstruct",
+			Parameters: []mcptools.Parameter{
+				mcptools.PathParameter("bookID", "The book id."),
+			},
+		},
+		{
+			Name:  "inkos_read_reconstruction",
+			Title: "Read a reconstruction report",
+			Description: "Report what a reconstruction found: the facts, the hooks, the contradictions it kept, and " +
+				"the claims the text did not settle.",
+			Method: "GET",
+			Path:   api + "/books/{bookID}/reconstruction",
+			Parameters: []mcptools.Parameter{
+				mcptools.PathParameter("bookID", "The book id."),
+			},
+		},
+		{
+			Name:  "inkos_create_style_reference",
+			Title: "Analyse a reference's style",
+			Description: "Store a reference text and analyse its style into transferable craft: narrative distance, " +
+				"sentence rhythm, dialogue behaviour, detail selection. The fingerprint carries none of the " +
+				"source's names, wording or scene order.",
+			Method: "POST",
+			Path:   api + "/books/{bookID}/styles",
+			Parameters: []mcptools.Parameter{
+				mcptools.PathParameter("bookID", "The book id."),
+			},
+			Body: &mcptools.Body{
+				Required: true,
+				Schema: map[string]any{
+					"type":     "object",
+					"required": []string{"id", "text"},
+					"properties": map[string]any{
+						"id":   map[string]any{"type": "string", "description": "The reference's id: a name, not a path."},
+						"text": map[string]any{"type": "string", "description": "The reference prose."},
+					},
+				},
+			},
+		},
 	}
 }
 
