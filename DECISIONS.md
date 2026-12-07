@@ -5,7 +5,51 @@ while building riff, a PO-33 community site replacing the Memos Go
 backend with PocketBase. New entries are appended at the top, oldest at
 the bottom.
 
-## INKOS: THE TRANSLATION IS A PIPELINE, AND THE MODEL'S ANSWER IS NOT TRUSTED (2026-12-07)
+## INKOS: THE EVIDENCE RULE, IN ONE PLACE (2026-12-07)
+
+The reconstruction and the style analysis make the SAME promise to their
+callers — a claim about a text is either supported by the text or it is
+invention — and both enforced it with their own copy of the same matcher. Two
+copies of a rule that must not drift are two rules, and the drift is silent:
+each copy keeps passing its own tests right up until the day they disagree
+about a claim the caller then publishes as canon.
+
+So the matcher is `pb/inkos/core/evidence`: `IsVerbatim(text, quotes)` and
+`Normalize(value)`, and both packages call it.
+
+### What the rule is, and what it is not
+
+It answers ONE question — do these quotes appear in this text — and it answers
+it on the whitespace-normalised text, because the WORDS are what must match and
+the layout is not evidence: a quote that reproduced the text's wrapping but not
+its indentation is still the same words.
+
+It is deliberately NOT the whole policy. The two callers add their own rule on
+top:
+
+- the style analysis caps a quote's length (`style.MaxEvidenceLength`), because
+  a short concrete phrase can be evidence for a rhythm claim while a paragraph
+  of the source's wording is the source — that is the content-versus-craft
+  distinction, and it belongs to the package that has an opinion about craft;
+- the reconstruction distinguishes "no evidence at all" from "evidence not
+  found", because those are different failures and an operator reading the
+  report has to be able to tell them apart.
+
+`IsVerbatim` refuses an empty quote set for that reason: a claim that cites
+nothing supports nothing, and a matcher that answered `true` there would erase
+the distinction the reconstruction's report depends on.
+
+### The lesson that produced the package
+
+Both callers' content tests had been passing for the WRONG reason — the style
+one because its quote was both long and absent (so the anchoring rule fired
+first and the length rule was never reached), the reconstruction one because a
+claim with no evidence also failed the verbatim check. Extracting the shared
+half into a package with its own mutation-checked tests is what made the
+distinction visible: the shared rule is now pinned once, and each caller's
+extra rule is pinned where it lives.
+
+
 
 Upstream InkOS ships a translation module. It is the first of the three
 capabilities that were not ported (translation, reverse-spec inference, style
@@ -176,7 +220,7 @@ evidence for a rhythm claim, while a paragraph of the source's wording is the
 source. A trait whose quote is too long is refused as CONTENT, not as craft.
 
 Every trait is an INSTRUCTION — "keep the narrator close to the body's
-sensitations", not "the prose stays close to the body". A description of a
+sensations", not "the prose stays close to the body". A description of a
 style is admiration; an instruction is something a writer can act on, and it is
 what makes the new work read coherently rather than as a sentence-by-sentence
 costume.
