@@ -72,6 +72,12 @@ func (m *Module) mount(e *core.ServeEvent) error {
 	e.Router.POST(api+"/books/{bookID}/reconstruct", m.reconstructManuscriptHandler)
 	e.Router.GET(api+"/books/{bookID}/reconstruction", m.reconstructReportHandler)
 
+	// The style surface. A reference text is analysed into a style fingerprint:
+	// transferable craft, anchored to quotes, and carrying none of the source's
+	// names, wording or scene order.
+	e.Router.GET(api+"/books/{bookID}/styles", m.listStyleReferencesHandler)
+	e.Router.POST(api+"/books/{bookID}/styles", m.createStyleReferenceHandler)
+
 	e.Router.GET(api+"/skills", m.skillsHandler)
 	e.Router.GET(api+"/skills/{skillID}", m.skillHandler)
 
