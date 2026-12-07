@@ -36,6 +36,13 @@ const (
 	// one), so two tasks for one book are two tasks where the second can only
 	// fail. Concurrency belongs ACROSS books.
 	QueueInkOSChapter = "inkos_chapter"
+	// QueueInkOSTranslation translates one book.
+	//
+	// One task per BOOK, not per chapter: the translation RUN is resumable, so a
+	// task that dies half way leaves its progress on disk and the next task
+	// continues from there. A task per chapter would be a task per resume, and
+	// the queue would have to know which chapter a failure left off at.
+	QueueInkOSTranslation = "inkos_translation"
 )
 
 // Retention keeps every finished task for a week, with its payload only when
@@ -228,6 +235,37 @@ func (InkOSChapterTask) Config() backlite.QueueConfig {
 		Name:        QueueInkOSChapter,
 		MaxAttempts: 1,
 		Timeout:     30 * time.Minute,
+		Retention:   retainedForAWeek,
+	}
+}
+
+// InkOSTranslationTask translates one book.
+//
+// # Why MaxAttempts is 1, when the work is mostly model calls
+//
+// Because the translation is RESUMABLE: the run writes each finished segment to
+// disk before the next batch, so a retry continues from where the failed one
+// stopped rather than starting over.
+//
+// A retry on its own would still be wrong for a different reason: the run is
+// long, and a provider that is down for an hour would spend the queue's whole
+// budget on the same book. The row owns its retry schedule, not the queue — the
+// same rule the chapter queue and the webhook queue follow.
+type InkOSTranslationTask struct {
+	// BookID names the book folder, and the translation project with it.
+	BookID string `json:"book_id"`
+}
+
+// Config implements backlite.Task.
+//
+// The timeout is long on purpose: a book is a model call per batch, and a long
+// book is many batches. A timeout shorter than the work would kill a run that is
+// progressing normally.
+func (InkOSTranslationTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{
+		Name:        QueueInkOSTranslation,
+		MaxAttempts: 1,
+		Timeout:     60 * time.Minute,
 		Retention:   retainedForAWeek,
 	}
 }

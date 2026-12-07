@@ -33,6 +33,8 @@ type Workers struct {
 	MinifluxRefresh MinifluxRefreshWorker
 	// InkOSChapter writes one chapter through the writing pipeline.
 	InkOSChapter InkOSChapterWorker
+	// InkOSTranslation translates one book.
+	InkOSTranslation InkOSTranslationWorker
 }
 
 // EmailWorker delivers a notification email.
@@ -190,6 +192,31 @@ func EnqueueMinifluxRefresh(app core.App, userID, feedID string, force bool) err
 //
 // A no-op when the app runs no queue, which is the state of a bare test app.
 func EnqueueInkOSChapter(app core.App, task InkOSChapterTask) error {
+	return enqueue(app, task)
+}
+
+// InkOSTranslationWorker translates one book.
+//
+// It returns an error only for a failure the QUEUE should record: a model that
+// refused, a segment the model answered wrongly, a project whose files could not
+// be written. A translation that simply has nothing left to do is NOT an error —
+// the run completed.
+type InkOSTranslationWorker interface {
+	TranslateBook(ctx context.Context, task InkOSTranslationTask) error
+}
+
+// runInkOSTranslation is the translation queue's processor.
+func runInkOSTranslation(ctx context.Context, worker InkOSTranslationWorker, task InkOSTranslationTask) error {
+	if worker == nil || task.BookID == "" {
+		return nil
+	}
+	return worker.TranslateBook(ctx, task)
+}
+
+// EnqueueInkOSTranslation queues one book's translation.
+//
+// A no-op when the app runs no queue, which is the state of a bare test app.
+func EnqueueInkOSTranslation(app core.App, task InkOSTranslationTask) error {
 	return enqueue(app, task)
 }
 

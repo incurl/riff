@@ -61,6 +61,12 @@ func (m *Module) mount(e *core.ServeEvent) error {
 	e.Router.GET(api+"/books/{bookID}/events", m.eventsHandler)
 	e.Router.GET(api+"/books/{bookID}/export.epub", m.exportBookHandler)
 
+	// The translation surface. A translation is a project hanging off a book, and
+	// it runs on the queue like every other model-bound job.
+	e.Router.GET(api+"/books/{bookID}/translations", m.listTranslationsHandler)
+	e.Router.POST(api+"/books/{bookID}/translations", m.createTranslationHandler)
+	e.Router.POST(api+"/books/{bookID}/translations/run", m.runTranslationHandler)
+
 	e.Router.GET(api+"/skills", m.skillsHandler)
 	e.Router.GET(api+"/skills/{skillID}", m.skillHandler)
 
